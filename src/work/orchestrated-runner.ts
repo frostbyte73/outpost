@@ -1,4 +1,5 @@
 import { validateNext, type ActionInfo } from '../steps/orchestrated-policy.js';
+import { VISUAL_REVIEW } from '../steps/visual-loop.js';
 import {
   coalesceExternal, deliverImmediate, drainForDelivery, externalHoldUntil, shouldDeliver,
 } from '../steps/orchestrated-inbox.js';
@@ -42,7 +43,7 @@ export type NewItem =
   | { kind: 'user-message'; body: string }
   | { kind: 'dispatch-done'; dispatchId: string }
   | { kind: 'external'; source: 'pr-watcher'; summary: string; events: WatchedEvent[] }
-  | { kind: 'gate-resolved'; approved: boolean; feedback?: string }
+  | { kind: 'gate-resolved'; approved: boolean; feedback?: string; choice?: string }
   | { kind: 'timer' }
   | { kind: 'policy-rejection'; reason: string };
 
@@ -52,8 +53,10 @@ function stamp(host: OrchestratedHost, item: NewItem): InboxItem {
 
 function recordProgress(s: OrchestratedStep, p: ProgressPayload): OrchestratedStep {
   const specChanged = p.artifacts?.spec !== undefined && p.artifacts.spec !== s.artifacts?.spec;
+  // `visualScores` renders the daemon's ledger (settleDispatch); a submitted one would misreport it.
+  const { visualScores: _ignored, ...submitted } = p.artifacts ?? {};
   // Merge, don't replace: one round must not clobber an earlier round's artifact.
-  const artifacts = p.artifacts ? { ...(s.artifacts ?? {}), ...p.artifacts } : s.artifacts;
+  const artifacts = p.artifacts ? { ...(s.artifacts ?? {}), ...submitted } : s.artifacts;
   // A plan written against the old spec would skip the new spec's gate and plan round
   if (specChanged && artifacts && p.artifacts?.implPlan === undefined) delete artifacts.implPlan;
   return {
@@ -123,7 +126,7 @@ export function applyMove(host: OrchestratedHost, jobId: string, stepId: string,
 
 function openGate(
   host: OrchestratedHost, jobId: string, stepId: string,
-  gate: { draft: string; question: string }, update: UpdateRound,
+  gate: { draft: string; question: string; choices?: string[] }, update: UpdateRound,
 ): void {
   host.mutateStep(jobId, stepId, (s) => ({
     ...update(s),
@@ -133,6 +136,7 @@ function openGate(
     // or a controller reading gateApproved while this gate is still pending (or after it's
     // declined) would see stale approval from an earlier round.
     gateApproved: undefined,
+    gateChoice: undefined,
     // A gated move is a move policy accepted, so it earns the same forgiveness runMove grants —
     // otherwise a strike survives a legitimate move and the next rejection fails the step.
     pendingPolicyStrike: false,
@@ -156,9 +160,10 @@ function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: Ne
     }
 
     case 'dispatch': {
-      const priorDispatches = host.getStep(jobId, stepId)!.dispatches;
+      const before = host.getStep(jobId, stepId)!;
+      const latestSnapshot = before.uiSnapshots?.at(-1)?.id;
       const created: Dispatch[] = move.dispatches.map((d) => {
-        const prior = d.retryOf ? priorDispatches.find((x) => x.id === d.retryOf) : undefined;
+        const prior = d.retryOf ? before.dispatches.find((x) => x.id === d.retryOf) : undefined;
         return {
           id: host.newId(),
           action: d.action,
@@ -166,6 +171,7 @@ function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: Ne
           ...(d.inputs ? { inputs: d.inputs } : {}),
           ...(d.workspace ? { workspace: d.workspace } : {}),
           ...(d.retryOf ? { retryOf: d.retryOf } : {}),
+          ...(d.action === VISUAL_REVIEW && latestSnapshot ? { snapshotId: latestSnapshot } : {}),
           status: 'queued',
           attempts: (prior?.attempts ?? 0) + 1,
         };
@@ -191,7 +197,9 @@ function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: Ne
       return;
 
     case 'gate':
-      openGate(host, jobId, stepId, { draft: move.draft, question: move.question }, update);
+      openGate(host, jobId, stepId, {
+        draft: move.draft, question: move.question, ...(move.choices ? { choices: move.choices } : {}),
+      }, update);
       return;
 
     case 'resolve':
@@ -213,11 +221,13 @@ function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: Ne
 }
 
 export function resolveGate(
-  host: OrchestratedHost, jobId: string, stepId: string, approved: boolean, feedback?: string,
+  host: OrchestratedHost, jobId: string, stepId: string, approved: boolean, feedback?: string, choice?: string,
 ): void {
   const step = host.getStep(jobId, stepId);
   if (!step || step.state !== 'gate_pending_approval') return;
-  const item = stamp(host, { kind: 'gate-resolved', approved, ...(feedback ? { feedback } : {}) });
+  // A choices gate is answered by a pick or a decline, never a bare approve.
+  if (choice !== undefined ? !step.gate?.choices?.includes(choice) : approved && step.gate?.choices?.length) return;
+  const item = stamp(host, { kind: 'gate-resolved', approved, ...(feedback ? { feedback } : {}), ...(choice !== undefined ? { choice } : {}) });
   const round = { id: host.newId(), action: step.controller, delivered: [item] };
 
   host.mutateStep(jobId, stepId, (s) => ({
@@ -227,6 +237,7 @@ export function resolveGate(
     // approve's yes survives in gateApproved — both outlive the transient gate-resolved
     // item below, which the next inbox delivery overwrites in lastDelivered.
     ...(approved ? { gateApproved: true } : {}),
+    ...(choice !== undefined ? { gateChoice: choice } : {}),
     ...(approved && s.artifacts?.spec && !s.artifacts?.implPlan ? { specApprovedAt: host.now() } : {}),
     ...(feedback ? { gateFeedback: [...(s.gateFeedback ?? []), feedback] } : {}),
     pendingRound: round,

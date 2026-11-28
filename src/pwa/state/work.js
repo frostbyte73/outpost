@@ -160,7 +160,7 @@ export const work = {
   async launchStep(id, stepId)   { return workApi.launchStep(id, stepId); },
   async startStepNow(id, stepId) { return workApi.startStepNow(id, stepId); },
   async messageStep(id, stepId, body) { return call(() => workApi.messageStep(id, stepId, body)); },
-  async resolveStepGate(id, stepId, approved, feedback) { return call(() => workApi.resolveStepGate(id, stepId, approved, feedback)); },
+  async resolveStepGate(id, stepId, approved, feedback, choice) { return call(() => workApi.resolveStepGate(id, stepId, approved, feedback, choice)); },
   async markStepResolved(id, stepId) { return call(() => workApi.markStepResolved(id, stepId)); },
   // Draft decisions answer `{ok:true}`, no job payload — same shape as launchStep. The job
   // mutation rides the WS broadcast the accept/revise/deny route triggers server-side, not a

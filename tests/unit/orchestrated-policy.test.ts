@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   validateNext, briefKey, MAX_CONSECUTIVE_SELF_ROUNDS, MAX_DISPATCH_ATTEMPTS,
-  MERGE_ACTION, type ActionInfo,
+  MERGE_ACTION, unkeptVisualLoop, type ActionInfo,
 } from '../../src/steps/orchestrated-policy.js';
-import type { Dispatch, NextMove, OrchestratedStep } from '../../src/work/work-types.js';
+import type { Dispatch, NextMove, OrchestratedStep, UiSnapshot } from '../../src/work/work-types.js';
 
 const info: ActionInfo = {
   sideEffects: (a) => ({
     'code.review-diff': 'none',
+    'code.review-visual': 'none',
     'code.implement': 'worktree-edit',
     'code.fix-ci': 'external-write',
     'code.merge-pr': 'external-write',
@@ -384,5 +385,38 @@ describe('briefKey', () => {
     expect(briefKey('a', 'one')).toBe(briefKey('a', 'one'));
     expect(briefKey('a', 'one')).not.toBe(briefKey('a', 'two'));
     expect(briefKey('a', 'one')).not.toBe(briefKey('b', 'one'));
+  });
+});
+
+describe('the visual loop', () => {
+  const snap = (id: string, tree = `tree-${id}`): UiSnapshot => ({ id, commit: `c-${id}`, tree, takenAt: 0, shots: [] });
+  const pass = (snapshotId: string, total: number): Dispatch =>
+    dispatch({ id: `d-${snapshotId}`, action: 'code.review-visual', brief: snapshotId, snapshotId, output: JSON.stringify({ total, verdict: 'dont-ship', hardFails: [] }) });
+  const visual = (uiSnapshots: UiSnapshot[], dispatches: Dispatch[]) =>
+    step({ inputs: { lenses: ['visual'] }, uiSnapshots, dispatches });
+  const review: NextMove = { kind: 'dispatch', dispatches: [{ action: 'code.review-visual', brief: 'pass n', workspace: { kind: 'none' } }] };
+  const exhausted = (latestTree?: string) => visual(
+    [snap('s1'), snap('s2'), snap('s3'), ...(latestTree ? [snap('s4', latestTree)] : [])],
+    [pass('s1', 15), pass('s2', 12), pass('s3', 11)],
+  );
+
+  it('refuses a visual review the planner did not ask for', () => {
+    expect(validateNext(step({ uiSnapshots: [snap('s1')] }), review, info).kind).toBe('reject');
+  });
+
+  it('refuses another pass once two in a row failed to beat the best', () => {
+    expect(validateNext(exhausted('tree-other'), review, info).kind).toBe('reject');
+  });
+
+  it('refuses re-reviewing a snapshot that already has a pass, and allows a new one', () => {
+    expect(validateNext(visual([snap('s1')], [pass('s1', 15)]), review, info).kind).toBe('reject');
+    expect(validateNext(visual([snap('s1'), snap('s2')], [pass('s1', 15)]), review, info).kind).toBe('allow');
+  });
+
+  it('refuses landing until the worktree is back on the best pass', () => {
+    const push = [{ bash: 'git push origin HEAD:main' }];
+    expect(unkeptVisualLoop(exhausted(), push)).toContain('s1');
+    expect(unkeptVisualLoop(visual([snap('s1')], []), push)).toBeDefined();
+    expect(unkeptVisualLoop(exhausted('tree-s1'), push)).toBeUndefined();
   });
 });

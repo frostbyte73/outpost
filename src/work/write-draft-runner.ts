@@ -3,7 +3,7 @@ import type { JobRecord, Preapprovals, Step } from './work-types.js';
 // would resurrect a terminal step and re-ask the user about something already settled.
 import { isTerminalStep as isTerminal } from '../steps/index.js';
 import { confirmationsRequired } from '../permissions/dangerous-writes.js';
-import { duplicatePrCreate } from '../steps/orchestrated-policy.js';
+import { duplicatePrCreate, unkeptVisualLoop } from '../steps/orchestrated-policy.js';
 import { anyPreapproved, effectivePreapprovals } from './preapprovals.js';
 import { classifyDraft, prNumberOf } from './preapproval-classify.js';
 import { draftEdit, factsFingerprint, type DraftVerdictDetail } from './draft-verdict.js';
@@ -135,6 +135,8 @@ export async function submitDraft(
           + 'submit_step_progress instead.',
       };
     }
+    const unkept = unkeptVisualLoop(step, incoming.calls);
+    if (unkept) return { ok: false, reason: unkept };
   }
 
   const draft: WriteDraft = {

@@ -491,6 +491,7 @@ export function orchestratedRows(step) {
       ? {
         draft: s.gate.draft ?? '',
         question: s.gate.question ?? '',
+        ...(Array.isArray(s.gate.choices) ? { choices: s.gate.choices } : {}),
         feedback: s.gateFeedback ?? [],
       }
       : null,

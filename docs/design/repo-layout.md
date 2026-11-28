@@ -50,6 +50,7 @@ src/
   work/                  # job orchestration
     engine.ts, work-{queue,types}.ts, envelope.ts, reconcile.ts, write-draft{,-runner}.ts
     orchestrated-runner.ts # the controller loop's runtime (see [controller-loop.md](controller-loop.md))
+    ui-snapshots.ts        # the snapshot a code.implement-ui submit takes, with the shots its ui:matrix reported
     launch-governor.ts     # who gets to spawn next, under token headroom
     job-liveness.ts, workspace.ts, pr-url.ts, action-run-{derive,ledger}.ts
   permissions/           # hook plumbing + gates
@@ -69,6 +70,7 @@ src/
   git/                   # worktree + git ops + diff
     worktree-manager.ts, git-ops.ts, diff-{parser,endpoint}.ts
     known-cwd.ts           # is this caller-supplied path one the daemon already knows? gate for spawn/shell-out
+    worktree-snapshot.ts   # the worktree as a commit via a private index, pinned at refs/outpost/ui/<stepId>/<sN>
   integrations/          # external polling
     linear-{api,writer}.ts, pr-watcher.ts, user-prs-watcher.ts, usage-{poller,ledger}.ts
     review-intake.ts       # PRs by others → one review job each, plan generated without the planner
@@ -88,6 +90,7 @@ src/
     action-runs-store.ts, denials-store.ts  # per-round run rows + every allowlist miss — the improvement loop's evidence
   actions/               # registry + types; install.ts, scorecard.ts, improvement-pack.ts, proposal-intake.ts, skill-diff.ts
   steps/                 # step handlers: action.ts, orchestrated{,-policy,-inbox}.ts
+    visual-loop.ts         # the visual lens's score ledger: best pass, when the loop ends, whether the best was kept
   jobs/                  # lifecycle.ts
 
   pwa/                   # static client (plain ES modules, no bundler); DESIGN.md lives here

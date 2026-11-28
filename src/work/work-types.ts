@@ -211,6 +211,8 @@ export interface Dispatch {
   // Id of the prior dispatch this one retries. Set only when the controller named it
   // explicitly via retryOf — the sole way an identical (action, brief) is allowed through.
   retryOf?: string;
+  // The worktree snapshot a `code.review-visual` pass judged, stamped at dispatch.
+  snapshotId?: string;
 }
 
 export type WatchedEvent = 'pr-comments' | 'ci' | 'review-state' | 'pr-state' | 'head-moved';
@@ -226,7 +228,7 @@ export type InboxItem =
   // pick a different move" (a denied draft) call for opposite controller behavior. Absent for a
   // voluntary gate, since every existing consumer (and every controller SKILL already shipped)
   // reads its absence as that case.
-  | { id: string; at: number; kind: 'gate-resolved'; approved: boolean; feedback?: string; source?: 'write-draft' }
+  | { id: string; at: number; kind: 'gate-resolved'; approved: boolean; feedback?: string; choice?: string; source?: 'write-draft' }
   | { id: string; at: number; kind: 'timer' }
   | { id: string; at: number; kind: 'policy-rejection'; reason: string };
 
@@ -244,7 +246,7 @@ export type NextMove =
   | { kind: 'self-round'; action?: string; note?: string }
   | { kind: 'dispatch'; dispatches: Array<{ action: string; brief: string; inputs?: Record<string, unknown>; workspace?: WorkspaceRef; retryOf?: string }> }
   | { kind: 'wait'; wait: WaitSpec }
-  | { kind: 'gate'; draft: string; question: string }
+  | { kind: 'gate'; draft: string; question: string; choices?: string[] }
   | { kind: 'resolve'; output: string }
   | { kind: 'fail'; reason: string }
   | { kind: 'replan'; reason: string; evidence?: string; suggestion?: string };
@@ -252,7 +254,18 @@ export type NextMove =
 export interface GateRequest {
   draft: string;
   question: string;
+  // Labels the user picks between in place of Approve; the pick arrives as gate-resolved.choice.
+  choices?: string[];
   requestedAt: number;
+}
+
+// The worktree as a `code.implement-ui` round left it, pinned at refs/outpost/ui/<stepId>/<id>.
+export interface UiSnapshot {
+  id: string;
+  commit: string;
+  tree: string;
+  takenAt: number;
+  shots: Array<{ cell: string; shot?: string }>;
 }
 
 export interface PrFacts {
@@ -314,6 +327,8 @@ export interface OrchestratedStep extends StepBase {
   // equivalent record, since resolveGate's `gate-resolved` delivery is transient (overwritten
   // by the next inbox delivery) and a controller resuming later still needs to know it said yes.
   gateApproved?: boolean;
+  // Which of the gate's `choices` the user picked; cleared alongside gateApproved.
+  gateChoice?: string;
   gateFeedback?: string[];
   // The action the controller's session is CURRENTLY bound to — the same value
   // resumeControllerRound passes to bindAction(sessionId, ...), mirrored onto the step so it
@@ -329,6 +344,7 @@ export interface OrchestratedStep extends StepBase {
   // Resolved from the worktree at provision; the classifier never takes a base from a draft.
   baseBranch?: string;
   specApprovedAt?: number;
+  uiSnapshots?: UiSnapshot[];
   iterations?: IterationRecord[];
   reviewComments?: ReviewComment[];
   draftedReplies?: DraftedReply[];

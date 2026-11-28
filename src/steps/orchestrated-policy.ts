@@ -1,6 +1,7 @@
 import type { NextMove, OrchestratedStep } from '../work/work-types.js';
 import { workspaceError } from '../work/workspace.js';
 import { GATED_PREAPPROVALS, reviewClears, type EffectivePreapprovals } from '../work/preapprovals.js';
+import { VISUAL_REVIEW, visualLensOn, visualLoop } from './visual-loop.js';
 
 // Counts UNPRODUCTIVE self-rounds in a row — ones that neither moved `phase` nor changed the
 // content of any artifact (see isProductive in orchestrated-runner). A productive round is
@@ -65,6 +66,50 @@ export function duplicatePrCreate(
   if (!pr?.prUrl || pr.prState === 'closed') return undefined;
   if (!calls.some((c) => typeof c.bash === 'string' && opensPr(c.bash.trim()))) return undefined;
   return pr.prUrl;
+}
+
+const LANDS_RE = /^git\s+(?:commit|push)(\s|$)/;
+
+// Why landing this draft would ship a screen the visual loop hasn't settled on, or undefined if it
+// wouldn't. Daemon-derived, so it holds even when the controller's prose doesn't.
+export function unkeptVisualLoop(
+  step: OrchestratedStep, calls: ReadonlyArray<{ bash?: string }>,
+): string | undefined {
+  const loop = visualLoop(step);
+  if (loop.status === 'off' || loop.kept) return undefined;
+  const lands = calls.some((c) => typeof c.bash === 'string' && (LANDS_RE.test(c.bash.trim()) || opensPr(c.bash.trim())));
+  if (!lands) return undefined;
+  if (loop.status === 'running' || !loop.best) {
+    return `this step runs the visual lens and its loop hasn't ended (${loop.passes.length} pass(es) so far). `
+      + 'Run it to a `ship` or until it stops improving (§3c), keep the best, then land.';
+  }
+  const sk = loop.bestSnapshot?.id ?? loop.best.snapshotId;
+  return `the visual loop ended (${loop.status}) with best pass ${loop.best.pass} (${sk}), but the worktree `
+    + `is not on ${sk}'s tree. If no restore has run for it, restore with a \`code.implement-ui\` round; `
+    + 'if one already ran, take the visual loop\'s fallback gate (§3c V9) and have the user make the remaining '
+    + 'paths match. Land once the loop is kept.';
+}
+
+// Refusal for a `code.review-visual` dispatch, or undefined if it may run.
+function visualReviewRefusal(step: OrchestratedStep): string | undefined {
+  if (!visualLensOn(step)) {
+    return '`code.review-visual` runs only when the planner set `inputs.lenses` to include `visual`, '
+      + "and this step's inputs don't. `code.review-diff` is the review here; if the user asked for a "
+      + 'visual review, `replan` with that request.';
+  }
+  const loop = visualLoop(step);
+  if (loop.status === 'shipped' || loop.status === 'exhausted') {
+    const sk = loop.bestSnapshot?.id ?? loop.best?.snapshotId;
+    return `the visual loop is over (${loop.status} at pass ${loop.passes.at(-1)?.pass}; best pass `
+      + `${loop.best?.pass}, ${sk}). Keep the best — a \`code.implement-ui\` round restoring ${sk} if the `
+      + 'worktree is not on it — then run the code review rows.';
+  }
+  if (!loop.unreviewedSnapshot) {
+    return `nothing new to review: the latest snapshot ${loop.latestSnapshot?.id ?? '(none yet)'} already has `
+      + 'a visual pass, or one in flight. Run a `code.implement-ui` round first — its submit is what takes '
+      + 'the next snapshot.';
+  }
+  return undefined;
 }
 
 export const SPEC_GATED_ACTIONS: readonly string[] = ['code.plan', 'code.implement'];
@@ -149,6 +194,10 @@ export function validateNext(
 
   if (move.kind === 'dispatch') {
     if (move.dispatches.length === 0) return { kind: 'reject', reason: 'dispatch with no entries' };
+    // Each entry would be stamped with the same snapshot, so a second one only re-scores one tree.
+    if (move.dispatches.filter((d) => d.action === VISUAL_REVIEW).length > 1) {
+      return { kind: 'reject', reason: 'one `code.review-visual` per dispatch: every entry would judge the same snapshot' };
+    }
     const byKey = new Map(step.dispatches.map((d) => [briefKey(d.action, d.brief), d]));
     const byId = new Map(step.dispatches.map((d) => [d.id, d]));
     // A target that's already been named by a retry is no longer the most recent attempt —
@@ -177,6 +226,10 @@ export function validateNext(
             + 'Make the edit yourself in a self-round bound to an editing action, or dispatch a read-only '
             + 'child that reports what to change and apply it on a self-round.',
         };
+      }
+      if (d.action === VISUAL_REVIEW) {
+        const refusal = visualReviewRefusal(step);
+        if (refusal) return { kind: 'reject', reason: refusal };
       }
       if (d.retryOf) {
         const target = byId.get(d.retryOf);
@@ -212,6 +265,13 @@ export function validateNext(
       }
     }
     return { kind: 'allow', move };
+  }
+
+  if (move.kind === 'gate' && move.choices !== undefined) {
+    const labels = Array.isArray(move.choices) ? move.choices.map((c) => (typeof c === 'string' ? c.trim() : '')) : [];
+    if (labels.length < 2 || labels.length > 4 || labels.some((c) => !c) || new Set(labels).size !== labels.length) {
+      return { kind: 'reject', reason: 'gate `choices` must be 2-4 distinct, non-empty labels — or omit it for a plain approve/decline gate' };
+    }
   }
 
   // A wait naming nothing to wake on can never be satisfied: waitSatisfied has no condition to

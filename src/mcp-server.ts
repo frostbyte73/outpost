@@ -415,6 +415,10 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
                 kind: { const: 'gate' },
                 draft: { type: 'string', description: 'Markdown the user is approving.' },
                 question: { type: 'string' },
+                choices: {
+                  type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4,
+                  description: 'Labels the user picks between instead of Approve. The pick arrives as gate-resolved.choice.',
+                },
               },
             },
             {

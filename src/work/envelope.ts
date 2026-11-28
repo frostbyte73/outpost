@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Dispatch, InboxItem, JobRecord, PlanIteration, PrFacts, Step, StepAttempt, WorkspaceRef } from './work-types.js';
+import type { Dispatch, InboxItem, JobRecord, PlanIteration, PrFacts, Step, StepAttempt, UiSnapshot, WorkspaceRef } from './work-types.js';
+import type { VisualLoop } from '../steps/visual-loop.js';
 import type { JournalEntry } from '../storage/journal-store.js';
 import type { ActionRegistry } from '../actions/registry.js';
 import type { ActionDef } from '../actions/types.js';
@@ -250,7 +251,9 @@ export interface OrchestratedEnvelope extends StepEnvelopeBase {
   roundsSpent: number;
   // Present when the daemon is resuming the controller with work it must act on.
   delivered?: InboxItem[];
-  dispatches?: Array<Pick<Dispatch, 'id' | 'action' | 'brief' | 'status' | 'output' | 'failure'>>;
+  dispatches?: Array<Pick<Dispatch, 'id' | 'action' | 'brief' | 'status' | 'output' | 'failure' | 'snapshotId'>>;
+  // Only on a step whose inputs.lenses includes 'visual'.
+  visualLoop?: VisualLoop & { snapshots: UiSnapshot[] };
   pr?: PrFacts;
   preapprovals: EffectivePreapprovals;
   baseBranch?: string;
@@ -260,6 +263,7 @@ export interface OrchestratedEnvelope extends StepEnvelopeBase {
   // the only durable record of what the user said to a voluntary `gate` move — approve
   // (gateApproved) and decline (gateFeedback) alike.
   gateApproved?: boolean;
+  gateChoice?: string;
   gateFeedback?: string[];
   // Set on a work turn: the controller is wearing this action's hat this turn.
   boundAction?: string;

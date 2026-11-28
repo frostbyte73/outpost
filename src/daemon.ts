@@ -978,7 +978,7 @@ async function main() {
         const refusal = engine.interactiveRefusal(a.jobId as string, a.stepId as string);
         if (refusal) throw new Error(refusal);
         noteRoundOutput('submit_step_progress', a);
-        engine.onStepProgress(a.jobId as string, a.stepId as string, {
+        await engine.onStepProgress(a.jobId as string, a.stepId as string, {
           memo: a.memo as string | undefined,
           phase: a.phase as string | undefined,
           artifacts: a.artifacts as Record<string, string> | undefined,

@@ -15,6 +15,16 @@
     "risks": {
       "type": "string",
       "description": "Known hazards the controller should carry into the spec."
+    },
+    "lenses": {
+      "type": "array",
+      "items": { "enum": ["visual"] },
+      "uniqueItems": true,
+      "description": "Extra review loops to run. 'visual' builds with code.implement-ui and loops code.review-visual over a screenshot matrix until it ships or stops improving. Set it when the step's deliverable is how a PWA screen looks; it is never inferred from the diff."
+    },
+    "surface": {
+      "type": "string",
+      "description": "The ui:matrix surface key the visual lens captures (sessions, tracked, skills, cockpit, runs, schedules, settings)."
     }
   }
 }

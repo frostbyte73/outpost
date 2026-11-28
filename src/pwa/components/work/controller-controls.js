@@ -34,14 +34,19 @@ export function controllerGateActionsHtml(vm) {
   // decline, and the controller had to guess which half to believe (it guessed right, then
   // journalled the contradiction). Two submits, one textarea: an approval with a note is now
   // sayable, and a decline can't be typed by accident.
+  // A gate with choices is answered by picking one; "Respond…" stays for "neither of these".
+  const choices = vm.gate.choices;
+  const approve = choices
+    ? choices.map((c) => `<button class="o-btn o-btn--primary" data-orc-action="choose-gate" data-choice="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')
+    : '<button class="o-btn o-btn--primary" data-orc-action="approve-gate">Approve</button>';
   return `
     <div class="step-actions">
-      <button class="o-btn o-btn--primary" data-orc-action="approve-gate">Approve</button>
+      ${approve}
       <button class="o-btn o-btn--default" data-orc-action="toggle-gate-feedback">Respond…</button>
       <div class="thread-composer" data-composer="orc-gate-feedback" hidden>
         <textarea class="thread-compose-input" data-autogrow placeholder="A note for the controller — then pick a verdict below."></textarea>
         <div class="thread-composer-row">
-          <button class="o-btn o-btn--primary" data-orc-action="approve-gate-note" disabled>Approve with this note</button>
+          ${choices ? '' : '<button class="o-btn o-btn--primary" data-orc-action="approve-gate-note" disabled>Approve with this note</button>'}
           <button class="o-btn o-btn--default" data-orc-action="submit-gate-feedback" disabled>Request changes</button>
         </div>
       </div>
@@ -120,7 +125,7 @@ export function wireArtifactTrail(root) {
   });
 }
 
-const CONTROL_ACTIONS = new Set(['approve-gate', 'toggle-gate-feedback', 'approve-gate-note', 'submit-gate-feedback', 'send-message']);
+const CONTROL_ACTIONS = new Set(['approve-gate', 'choose-gate', 'toggle-gate-feedback', 'approve-gate-note', 'submit-gate-feedback', 'send-message']);
 
 export function wireControllerControls(root, job, step) {
   root.querySelectorAll('[data-orc-action]').forEach((btn) => {
@@ -130,6 +135,8 @@ export function wireControllerControls(root, job, step) {
       e.stopPropagation();
       if (kind === 'approve-gate') {
         void work.resolveStepGate(job.id, step.id, true);
+      } else if (kind === 'choose-gate') {
+        void work.resolveStepGate(job.id, step.id, true, undefined, btn.getAttribute('data-choice'));
       } else if (kind === 'toggle-gate-feedback') {
         root.querySelector('[data-composer="orc-gate-feedback"]')?.toggleAttribute('hidden');
       } else if (kind === 'approve-gate-note' || kind === 'submit-gate-feedback') {

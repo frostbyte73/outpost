@@ -56,9 +56,11 @@ cat "$OUTPOST_ENVELOPE"
 | `memo` | What you wrote last turn. Your only durable memory (§5). Empty on your first turn — and on a job migrated mid-flight. |
 | `artifacts` | Named markdown blobs accumulated across turns, merged and never replaced. The ladder keys on seven of them: `spec` (from `code.spec`), `implPlan` (`code.plan`), `implementation` (`code.implement`), `review` (yours — the latest review pass, §3a), `reviewFixes` (`code.implement`, on a fix round), `draftedReplies` (`code.triage-pr-comments`) and `postedReplies` (`code.reply-pr-comments`). Anything else you store is yours — except `commitMessage`, which is not yours and no ladder row reads: `code.implement` and `code.fix-pr-comment` write it for the user's commit box, and the daemon **deletes** it when the user commits. It is the one artifact that can vanish between turns. Never write it yourself, and never infer from its absence that no implement round has run — read `implementation` for that. |
 | `delivered` | The inbox batch that woke you — why you are running right now. Absent on a plain continuation. |
-| `dispatches` | Every child you have fanned out: `id`, `action`, `brief`, `status`, `output`, `failure`. |
+| `dispatches` | Every child you have fanned out: `id`, `action`, `brief`, `status`, `output`, `failure`, and `snapshotId` on a `code.review-visual` pass. |
+| `visualLoop` | Only when `inputs.lenses` includes `visual` (§3c). Derived by the daemon, never by you: `status` (`running`/`shipped`/`exhausted`), `passes[]` (`pass`, `total`, `verdict`, `hardFails`, `snapshotId`), `best`, `bestSnapshot`, `latestSnapshot`, `kept`, `unreviewedSnapshot`, and `snapshots[]` (`id`, `commit`, `tree`, `shots[]`). The daemon also writes `artifacts.visualScores` from it, one line per pass with the best marked — like `commitMessage`, that artifact is never yours to write. |
 | `pr` | The PR facts as the watcher last observed them: `prUrl`, `prState`, `ciState`, `ciChecks[]`, `reviewState`, `mergeable`, `headRefOid`, `comments[]`. |
 | `gateApproved` | `true` once the user has approved a `gate` of yours. Absent until then (§3). |
+| `gateChoice` | Which of a `choices` gate's labels the user picked (§3c). Cleared, like `gateApproved`, when you open your next gate. |
 | `preapprovals` | What the user pre-approved for this step: `spec` (`gate`/`auto`/`skip`), `push`, `openPr`, `replies`, `merge`, `syncBase`, `rerunCi`, `requireApproval`, and `landing` (`merged`/`approved`/`direct`). Always present; all-gated (`spec: "gate"`, every write boolean `false`, `requireApproval: true`, `landing: "merged"`) is today's behaviour. See §3b. |
 | `baseBranch` | The branch your worktree was cut from — the `--base` of any PR you open, and the target of a `direct` landing. |
 | `prReviewers` | Reviewers the user set in Settings, already narrowed to this repo's org. Absent when none apply. Row 8 passes them as `--reviewer`. |
@@ -108,7 +110,7 @@ Your seven moves:
 | `self-round` | `{kind:"self-round", action?, note?}` | Resumes *your* session, optionally rebound to `action`'s skill and permissions, with `note` as `boundNote`. |
 | `dispatch` | `{kind:"dispatch", dispatches:[{action, brief, inputs?, workspace?, retryOf?}]}` | Spawns one fresh child session per entry and parks you until all settle. Each child sees **only its brief** — no memo, no artifacts, no envelope of yours. |
 | `wait` | `{kind:"wait", wait:{reason, events?, untilAllDispatchesDone?}}` | Parks the step until one of `events` fires or all dispatches settle. `reason` is shown to the user. **You cannot arm a timer** — a wait carrying `resumeAt` is refused (§4). |
-| `gate` | `{kind:"gate", draft, question}` | Parks the step for the user, showing `draft` as the thing being approved. |
+| `gate` | `{kind:"gate", draft, question, choices?}` | Parks the step for the user, showing `draft` as the thing being approved. With `choices` (2-4 labels) the user picks one instead of approving, and the pick arrives as `gate-resolved.choice` (§3c). |
 | `resolve` | `{kind:"resolve", output}` | Step done — **the PR merged** (or, under `landing: "approved"`, approved and green). `output` is the summary the job keeps. Refused while `pr.prUrl` is set and `pr.prState` is not `merged` (§ Budgets), except for that landing. |
 | `fail` | `{kind:"fail", reason}` | Step failed. Only when nothing else can move it forward. |
 | `replan` | `{kind:"replan", reason, evidence?, suggestion?}` | The *plan* is wrong, not your work: the step parks and the job goes back to the planner at once. Refused while dispatches are in flight. |
@@ -151,7 +153,8 @@ as part of its condition.
 | 1 | No `artifacts.spec`, `preapprovals.spec !== "skip"` | the spec round writes it | `self-round` as `code.spec` | `spec` |
 | 2 | `artifacts.spec` present, no `artifacts.implPlan`, `gateApproved` not `true`, `preapprovals.spec === "gate"` | you gate it and the user approves | `gate` with the spec text as `draft` | `spec` |
 | 3 | `artifacts.spec` present, no `artifacts.implPlan`, and `gateApproved === true` or `preapprovals.spec === "auto"` | the plan round writes `implPlan` | `self-round` as `code.plan` | `plan` |
-| 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` | `implement` |
+| 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` — as `code.implement-ui` when `inputs.lenses` includes `visual` | `implement` |
+| 4v | `visualLoop` present and not `kept` | `visualLoop.kept` | the visual loop, §3c — its rows V0-V9 come before row 5 | `review` |
 | 5 | `artifacts.implementation` present, the current pass has no lenses out and no `artifacts.review` for it (§3a) | you dispatch them | `dispatch` the review lenses at your worktree | `review` |
 | 6 | Every lens dispatch for the current pass has settled, `artifacts.review` not yet written for it | this turn's submit writes `review` | synthesize **on this turn**, write `artifacts.review` | `review` |
 | 7 | `artifacts.review` reports blocking findings for pass *n*, `artifacts.reviewFixes` records no pass *n* | the fix round writes `reviewFixes` for pass *n* | `self-round` as `code.implement`, findings verbatim in `note` | `review` |
@@ -294,6 +297,11 @@ for once becomes a tax on every PR. If you think a diff genuinely warrants one, 
 `artifacts.review` and let the user call it — that costs a sentence; guessing costs a session
 every pass.
 
+`code.review-visual` is neither: it runs exactly when `inputs.lenses` includes `visual`, as the
+§3c loop, and never otherwise — not from the diff's shape and not on a mid-step request (the
+daemon refuses it without the lens; a user who wants one mid-step is a `replan`). Rows 5-7 still
+run `code.review-diff` after the visual loop keeps its best round.
+
 Record in `artifacts.review` which lenses you ran, so a cold-resumed you doesn't re-litigate
 the choice.
 
@@ -362,6 +370,92 @@ in `note`, each with its file, line and what needs to change. That round edits t
 writes `artifacts.reviewFixes` naming the pass it addressed, which is what falsifies row 7 and
 re-arms row 5 for the next pass. Findings it deliberately did *not* act on belong in
 `reviewFixes` with the reason, not silently dropped.
+
+### 3c. The visual loop — only when `inputs.lenses` includes `visual`
+
+The step's deliverable is how a PWA screen looks, so after row 4's `code.implement-ui` round the
+screen goes through fresh `code.review-visual` passes before the code review. Three things here
+are the daemon's, not yours, because prose about them didn't hold:
+
+- **Snapshots.** Every submit from a `code.implement-ui` round pins the worktree as a snapshot
+  (`s1`, `s2`, … in `visualLoop.snapshots`, each with its `commit`, `tree` and the `shots` its
+  `ui:matrix` took). Each `code.review-visual` dispatch is stamped with the latest one.
+- **The score.** `visualLoop` ranks passes — a pass with no hard fails beats any pass with one,
+  then the higher `total`, and a tie never beats — and ends the loop: `shipped` when the latest
+  pass says `ship` (that pass is then the best), `exhausted` after two passes in a row that don't
+  beat the best. A pass only exists once its dispatch is `done` with output that parses.
+- **The stop.** A `code.review-visual` dispatch is refused once the loop has ended, and on a
+  snapshot that already has a pass. A commit, push or PR draft is refused until the loop has
+  ended **and** is `kept` — `kept` means the latest snapshot's tree is the best one's. A
+  lens-on step with no scored pass can't land at all.
+
+Rows, first match wins, all in `phase: "review"`. The deletion rows come first, so the next
+comparison never runs on a tree with a stray file. The taste rows come next: a fix round's submit
+always leaves an unreviewed snapshot, so a review row placed above them would always win. V9
+catches every ended, un-kept state the rows above don't. Several rows read a **pick** or a **deletion** your memo records, so record each one
+on the turn you see it, one line each: `pick: visual pass <n> fix <k> = A|B|feedback` and
+`deleted: <best snapshot id>`.
+
+| # | Where the loop stands | No longer true once | Move |
+|---|---|---|---|
+| V0 | your last `code.implement-ui` round's submit added no entry to `visualLoop.snapshots` (the snapshot failed) | a snapshot appears | `self-round` as `code.implement-ui`, note `re-capture: the last snapshot failed`. If that one adds none either, `gate` the user |
+| V1 | the latest restore round (V5's A or V8) listed `could not restore` paths in `implementation`, and your memo records no deletion for it | the user answers | `gate` with those paths, asking the user to delete them by hand. Declined: `fail`, naming the paths |
+| V2 | a V1 or V9 gate was approved (record `deleted:`), no snapshot since | a snapshot appears | `self-round` as `code.implement-ui`, note `re-capture after manual deletion` |
+| V3 | the lowest-numbered `### Taste` entry *k* of the latest pass *n*'s `visualFixes` with no recorded pick, and `artifacts.tasteVariant` doesn't name `visual pass <n> fix <k>` | the variant round writes `tasteVariant` naming it | `self-round` as `code.implement-ui`, note `variant: apply fix <k> of visual pass <n> on top of the current tree` |
+| V4 | `tasteVariant` names pass *n* fix *k*, no pick recorded for it | `gate-resolved` | `gate` with `choices` — below |
+| V5 | a `gate-resolved` for that gate | your memo records the pick | Record it. `gateChoice` B: nothing to change. A: `self-round` as `code.implement-ui` restoring the variant's predecessor snapshot (the V8 note, naming it). Declined with feedback: a `code.implement-ui` round with the feedback verbatim. Declined with no feedback: re-gate once with the same draft, and `fail` on a second bare decline |
+| V6 | `status === "running"`, `unreviewedSnapshot`, every Taste entry of the latest pass has a recorded pick | the dispatch settles | `dispatch` one `code.review-visual` — shape below |
+| V7 | latest pass `dont-ship`, still running, no `artifacts.visualFixes` naming that pass | the fix round writes `visualFixes` for it | `self-round` as `code.implement-ui`, note `visual pass <n>` plus every fix verbatim (`locator`, `cites`, `change`) |
+| V8 | `status` is `shipped` or `exhausted`, not `kept`, and no restore for this best has run yet | the restore round submits | `self-round` as `code.implement-ui`, note `restore snapshot <bestSnapshot.commit> from <latestSnapshot.commit> (git diff --no-renames)` |
+| V9 | `status` is `shipped` or `exhausted`, not `kept`, and no row above matches (a restore or re-capture ran and the tree still differs) | the user answers | Read the remaining paths with `git diff --no-renames --name-status <latestSnapshot.commit> <bestSnapshot.commit>` and `gate`, asking the user to make those files match by hand. Approved: V2. Declined: `fail`, naming them |
+
+Then rows 5-7 run over the kept tree as usual; a `code.review-diff` fix round after that does
+not reopen the loop. The V6 dispatch (one entry: the daemon refuses two visual reviews in one
+move):
+
+```
+{ action: "code.review-visual", brief: "visual pass <n> — <surface> …", workspace: { kind: "none" },
+  inputs: { worktreePath: "<your worktree>", matrix: <artifacts.uiMatrix, parsed>, pass: <n>,
+            previousBest: { pass, total, scores, matrix } /* the best pass's own output and matrix */,
+            context: { goal: "…", spec: "<artifacts.spec>", uiPlan: "<artifacts.uiPlan>" } } }
+```
+
+Re-reviewing the same snapshot after a review whose output didn't parse needs a distinct brief,
+`visual pass <n> (retry <m>)`: the identical-brief guard refuses a repeat, and `retryOf` only
+names a failed dispatch, not a done one. After two unparsed retries on one snapshot, `gate` the
+user.
+
+The brief names the pass and lists every taste decision the user has already made as settled
+(§3a's *who decided*); it never carries your view of the screen.
+
+**V3-V5 — a taste dispute.** The implementer may decline a fix as taste — "I think the current
+one is better because…" — and only for taste: a fix that's merely hard is done or listed as not
+done. Either version could be right, so both get built and the user picks, one Taste entry at a
+time. V7's submit is snapshot A; V3's is B. With a second Taste entry in the same pass, its A is
+whatever V5 left in place. The V4 gate:
+
+```
+{ kind: "gate", question: "Visual pass <n>, fix <k>: keep A or take B?",
+  choices: ["Keep A — implementer", "Take B — reviewer's fix"],
+  draft: "<the reviewer's change, verbatim>\n\n<the implementer's Taste line, verbatim>\n\n
+          ![A — error-375-dark](/api/screenshots/<A's shot for that cell>)\n
+          ![B — error-375-dark](/api/screenshots/<B's shot for that cell>)\n\n…" }
+```
+
+One A/B pair per cell the fix cites — two image lines with nothing between them render side by
+side — or, when it cites none, one pair per state at 375 and 1440. Shots come from each
+snapshot's `shots`. Add nothing of your own to the draft. The pick arrives as
+`gate-resolved.choice` and stays in `gateChoice` until your next gate. Record it in the memo the
+same turn, and the next V6 brief carries it as the user's decision.
+
+**V8 — keeping the best.** You can't restore a tree yourself, and nobody gets a new grant for it.
+The `code.implement-ui` round does it with `git diff --no-renames --name-status <latest> <best>`,
+`git show <best>:<path>` and Write. A file the best snapshot lacks can't be deleted from that
+round. It reports the file, `kept` stays false, and V1 gates the user with the paths. Don't run a
+second restore. Once the user approves (the deletion done), V2 binds one round that changes
+nothing and only re-runs `ui:matrix`; its submit takes the fresh snapshot that makes `kept` true.
+V5's "Keep A" restore takes the same V1/V2 path when it can't delete something. A restore that
+reports nothing but still isn't `kept` (a mode bit, a symlink) is V9's.
 
 ### Row 8 in detail — opening the PR
 
@@ -694,6 +788,8 @@ Other `next` shapes:
 { kind: "wait", wait: { reason: "PR opened — confirming the watcher picked it up",
                         events: ["pr-state"] } }   // after row 8's draft commits — see §3
 { kind: "gate", draft: "<the spec>", question: "Approve this spec?" }
+{ kind: "gate", draft: "<A/B pairs>", question: "Keep A or take B?",
+  choices: ["Keep A — implementer", "Take B — reviewer's fix"] }   // §3c V4; the pick is gate-resolved.choice
 { kind: "resolve", output: "Merged <prUrl>: <what shipped>." }
 { kind: "fail", reason: "<specific, actionable>" }
 ```

@@ -658,12 +658,20 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     const m = (req.url ?? '').match(/^\/api\/work\/jobs\/([\w-][\w.-]*)\/steps\/([\w-]+)\/gate$/);
     if (!m) { res.statusCode = 404; res.end('not found'); return; }
     const [, jobId, stepId] = m;
-    if (!orchestratedStep(jobQueue, jobId!, stepId!)) { res.statusCode = 404; res.end('not found'); return; }
-    const payload = await readJsonObject<{ approved?: unknown; feedback?: unknown }>(req, res);
+    const step = orchestratedStep(jobQueue, jobId!, stepId!);
+    if (!step) { res.statusCode = 404; res.end('not found'); return; }
+    const payload = await readJsonObject<{ approved?: unknown; feedback?: unknown; choice?: unknown }>(req, res);
     if (!payload) return;
     if (typeof payload.approved !== 'boolean') { res.statusCode = 400; res.end('approved (boolean) required'); return; }
     if (payload.feedback !== undefined && typeof payload.feedback !== 'string') { res.statusCode = 400; res.end('feedback must be a string'); return; }
-    engine.resolveStepGate(jobId!, stepId!, payload.approved, payload.feedback);
+    if (payload.choice !== undefined
+        && (payload.approved !== true || typeof payload.choice !== 'string' || !step.gate?.choices?.includes(payload.choice))) {
+      res.statusCode = 400; res.end("choice must be one of the gate's choices, with approved: true"); return;
+    }
+    if (payload.approved && payload.choice === undefined && step.gate?.choices?.length) {
+      res.statusCode = 400; res.end('this gate takes a choice, or a decline with feedback'); return;
+    }
+    engine.resolveStepGate(jobId!, stepId!, payload.approved, payload.feedback, payload.choice);
     res.statusCode = 204; res.end();
   });
 

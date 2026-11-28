@@ -64,6 +64,9 @@ import { clampToCeiling, describePreapprovals, effectivePreapprovals, preapprove
 import type { AllowlistConfig } from '../permissions/allowlist.js';
 import { runGh as defaultRunGh, type RunGh } from '../integrations/gh-cli.js';
 import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
+import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
+import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
+import { takeUiSnapshot } from './ui-snapshots.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
 import {
   currentDraftForRaiser, matchPinnedCall, writeGateFor,
@@ -285,6 +288,7 @@ export class WorkEngine {
   // turn's Stop has landed), the trailing Stop belongs to that old round — not the new one.
   // consumeStaleTurnStop() lets the Stop handler drop it instead of failing the live step.
   private readonly owedStaleStops = new Map<string, number>();
+  private readonly uiSnapshotChain = new Map<string, Promise<void>>();
   private readonly waitSessionOpens = new Map<string, Promise<{ sessionId: string; cwd: string }>>();
   // Start-delay and legacy controller `resumeAt` wakes, re-armed at boot by reconcileStartDelays.
   private readonly startDelayTimers = new Map<string, NodeJS.Timeout>();
@@ -1267,6 +1271,7 @@ export class WorkEngine {
     // worktree is keyed by its own id (see spawnDispatchSession), so it needs its own
     // pass or it outlives the job that spawned it.
     for (const s of j.steps) {
+      await this.dropUiSnapshotRefs(s);
       await this.archiveWorktreeFor(s.id);
       if (s.type === 'orchestrated') {
         for (const d of s.dispatches) await this.archiveWorktreeFor(d.id);
@@ -1282,6 +1287,15 @@ export class WorkEngine {
       this.actionBySession.delete(sid);
       this.owedStaleStops.delete(sid);
     }
+  }
+
+  // Refs live in the shared repo, so the project checkout reaches them once the worktree is gone.
+  private async dropUiSnapshotRefs(step: Step): Promise<void> {
+    if (step.type !== 'orchestrated' || !step.uiSnapshots?.length) return;
+    const rec = this.opts.worktreeManager.get(step.id);
+    if (!rec) return;
+    try { await deleteSnapshotRefs(rec.archivedAt ? rec.projectCwd : rec.worktreePath, step.id); }
+    catch (e) { console.error(`[work] drop ui snapshots ${step.id.slice(0, 8)}: ${(e as Error).message}`); }
   }
 
   // Keyed by the worktree's own key, which is a stepId for a step and a dispatchId for a
@@ -1593,7 +1607,7 @@ export class WorkEngine {
   ): void {
     this.mutateStep(jobId, stepId, (s) => {
       if (s.type !== 'orchestrated') return s;
-      return {
+      const next: OrchestratedStep = {
         ...s,
         dispatches: s.dispatches.map((d) => d.id === dispatchId ? {
           ...d, status, finishedAt: this.ctx.now(),
@@ -1601,6 +1615,11 @@ export class WorkEngine {
           ...(result.failure !== undefined ? { failure: result.failure } : {}),
         } : d),
       };
+      // Daemon-written, like the ledger it renders: the controller never authors its own scores.
+      const visual = next.dispatches.find((d) => d.id === dispatchId)?.action === VISUAL_REVIEW && visualLensOn(next);
+      return visual
+        ? { ...next, artifacts: { ...(next.artifacts ?? {}), visualScores: renderVisualScores(visualLoop(next)) } }
+        : next;
     });
     pushInbox(this.orchestratedHost(), jobId, stepId, { kind: 'dispatch-done', dispatchId });
   }
@@ -2112,7 +2131,7 @@ export class WorkEngine {
       // open your next gate"; this is the other event that has to clear it, or a controller
       // resuming with `gateApproved: true` alongside a same-turn decline item gets two answers
       // to two different questions.
-      const cleared = { ...withItem, gateApproved: undefined };
+      const cleared = { ...withItem, gateApproved: undefined, gateChoice: undefined };
       return s.state === 'gate_pending_approval'
         ? { ...deliverImmediate(cleared, [item]), gate: undefined }
         : cleared;
@@ -2639,15 +2658,58 @@ export class WorkEngine {
 
   // Each of these can park the step on a timed wait, or take it off one — re-sync the armed
   // wake after every move rather than trusting each branch to remember.
-  onStepProgress(jobId: string, stepId: string, p: ProgressPayload): void {
+  // Synchronous unless this round owes a UI snapshot, so every other move lands before it returns.
+  onStepProgress(jobId: string, stepId: string, p: ProgressPayload): void | Promise<void> {
     if (!this.jobAcceptsStepWork(jobId)) return;
     const step = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
     if (step?.type === 'orchestrated' && step.pendingRound && !step.pendingRound.delivery) {
       throw new Error('The next controller round has not started');
     }
+    const cwd = step?.type === 'orchestrated' ? this.uiSnapshotCwd(step) : undefined;
+    if (!cwd) {
+      this.applyProgress(jobId, stepId, p);
+      return;
+    }
+    // Chained per step so each snapshot reads the ids the previous one allocated.
+    const run = (this.uiSnapshotChain.get(stepId) ?? Promise.resolve())
+      .then(() => this.recordUiSnapshot(jobId, stepId, cwd, p));
+    const link = run.catch(() => {});
+    this.uiSnapshotChain.set(stepId, link);
+    return run.then(() => {
+      if (this.uiSnapshotChain.get(stepId) === link) this.uiSnapshotChain.delete(stepId);
+      // The job can be abandoned while git runs; applyMove already ignores a settled step.
+      if (this.jobAcceptsStepWork(jobId)) this.applyProgress(jobId, stepId, p);
+    });
+  }
+
+  private applyProgress(jobId: string, stepId: string, p: ProgressPayload): void {
     applyMove(this.orchestratedHost(), jobId, stepId, p);
     this.syncOrchestratedWake(jobId, stepId);
     void this.refreshUnpushedWork(jobId, stepId);
+  }
+
+  private uiSnapshotCwd(step: OrchestratedStep): string | undefined {
+    if (step.workspace.kind !== 'writable' || step.boundAction !== UI_IMPLEMENT || !visualLensOn(step)) return undefined;
+    const rec = this.opts.worktreeManager.get(step.id);
+    return rec && !rec.archivedAt ? rec.worktreePath : undefined;
+  }
+
+  // Taken before the move applies, so the next turn's `code.review-visual` dispatch already has a
+  // snapshot to name. A failure leaves no snapshot, and the policy then has nothing new to review.
+  private async recordUiSnapshot(jobId: string, stepId: string, cwd: string, p: ProgressPayload): Promise<void> {
+    const step = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
+    if (step?.type !== 'orchestrated') return;
+    try {
+      // Only this round's matrix: an older one would label another tree's screenshots as this one's.
+      const snap = await takeUiSnapshot(cwd, step, p.artifacts?.uiMatrix, this.ctx.now());
+      this.mutateStep(jobId, stepId, (s) => {
+        if (s.type !== 'orchestrated') return s;
+        const next = { ...s, uiSnapshots: [...(s.uiSnapshots ?? []), snap] };
+        return { ...next, artifacts: { ...(next.artifacts ?? {}), visualScores: renderVisualScores(visualLoop(next)) } };
+      });
+    } catch (e) {
+      console.error(`[work] ui snapshot ${stepId.slice(0, 8)}: ${(e as Error).message}`);
+    }
   }
 
   // What PrWatcher reads into `pr.hasUnpushedWork`; undefined for a step with no live worktree
@@ -2671,9 +2733,9 @@ export class WorkEngine {
     this.syncOrchestratedWake(jobId, stepId);
   }
 
-  resolveStepGate(jobId: string, stepId: string, approved: boolean, feedback?: string): void {
+  resolveStepGate(jobId: string, stepId: string, approved: boolean, feedback?: string, choice?: string): void {
     if (!this.jobAcceptsStepWork(jobId)) return;
-    resolveGate(this.orchestratedHost(), jobId, stepId, approved, feedback);
+    resolveGate(this.orchestratedHost(), jobId, stepId, approved, feedback, choice);
     this.syncOrchestratedWake(jobId, stepId);
   }
 
@@ -2732,8 +2794,10 @@ export class WorkEngine {
       };
       return next;
     });
+    // Only the landing settle drops snapshot refs: a failed or replanned step can be retried,
+    // and its restore still names the best snapshot's commit. Teardown drops the rest.
     const cleanup = reap === 'archive'
-      ? this.archiveStepResources(jobId, stepId)
+      ? this.dropUiSnapshotRefs(step).then(() => this.archiveStepResources(jobId, stepId))
       : this.closeSessions(step.sessionId ? [step.sessionId] : []);
     void cleanup.catch((e) =>
       console.error(`[work] settle ${stepId.slice(0, 8)}: ${(e as Error).message}`));

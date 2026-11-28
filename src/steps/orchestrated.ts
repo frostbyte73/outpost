@@ -5,6 +5,7 @@ import type { JobRecord, OrchestratedStep } from '../work/work-types.js';
 import { effectivePreapprovals } from '../work/preapprovals.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
 import type { StepHandler } from './types.js';
+import { visualLensOn, visualLoop } from './visual-loop.js';
 
 function previousFindings(job: JobRecord, selfId: string) {
   return job.steps
@@ -91,12 +92,15 @@ export const orchestratedHandler: StepHandler<OrchestratedStep> = {
         id: d.id, action: d.action, brief: d.brief, status: d.status,
         ...(d.output !== undefined ? { output: d.output } : {}),
         ...(d.failure !== undefined ? { failure: d.failure } : {}),
+        ...(d.snapshotId !== undefined ? { snapshotId: d.snapshotId } : {}),
       })),
+      ...(visualLensOn(s) ? { visualLoop: { ...visualLoop(s), snapshots: s.uiSnapshots ?? [] } } : {}),
       pr: s.pr,
       preapprovals: effectivePreapprovals(ctx.preapprovalDefaults?.(), job.preapprovals, s.preapprovals),
       ...(s.baseBranch ? { baseBranch: s.baseBranch } : {}),
       ...(prReviewers.length ? { prReviewers } : {}),
       ...(s.gateApproved !== undefined ? { gateApproved: s.gateApproved } : {}),
+      ...(s.gateChoice !== undefined ? { gateChoice: s.gateChoice } : {}),
       ...(s.gateFeedback !== undefined ? { gateFeedback: s.gateFeedback } : {}),
       job: {
         source: job.source,

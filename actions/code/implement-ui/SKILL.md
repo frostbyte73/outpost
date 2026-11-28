@@ -81,6 +81,27 @@ mcp__outpost__submit_step_progress({
 
 On a round that fixes review findings (`boundNote` names a pass), fix what was found, and write `artifacts.reviewFixes` and refreshed `uiShots` and `uiMatrix` the way `code.implement`'s Step 2a describes.
 
+## Visual fix, variant and restore rounds
+
+The controller's visual loop binds you three more ways, told apart by `boundNote`. The daemon snapshots the worktree when each of these rounds submits, so finish every one with a fresh `ui:matrix` capture in `uiShots` and `uiMatrix`: those shots are what the next pass, or the user, sees of this tree.
+
+- **`visual pass <n>`** — apply the listed fixes, then write `artifacts.visualFixes`:
+
+  ```
+  addressed visual pass <n>
+
+  - fix 1 — <what you changed>
+  - fix 3 — not done: <why>
+
+  ### Taste
+  - fix 2: <the reviewer's change, verbatim> — <why the current version is better>
+  ```
+
+  A fix goes under Taste only when you think the screen is better without it, and you can say why in one sentence. A fix that's merely hard is done, or listed as not done. It's never a taste call. Anything under Taste is built anyway on the next round and put in front of the user, so don't use it to get out of work.
+- **`variant: apply fix <k> of visual pass <n>`** — apply that one fix on top of the current tree, nothing else, capture, and write `artifacts.tasteVariant: "visual pass <n> fix <k>"`.
+- **`restore snapshot <best> from <latest>`** — put the worktree back on `<best>` and nothing else. For each line of `git diff --no-renames --name-status <latest> <best>` (each line is a single A, M or D path), Write the file's content from `git show <best>:<path>`. A path `<best>` doesn't have can't be deleted from this round. List it under `could not restore` in `implementation`. Don't improvise any other restore, then capture.
+- **`re-capture after manual deletion`** or **`re-capture: the last snapshot failed`**: change nothing. Run `ui:matrix` and report its manifest in `uiMatrix`. The submit's snapshot is what the loop was missing.
+
 ## Journal a blocker
 
 ```
