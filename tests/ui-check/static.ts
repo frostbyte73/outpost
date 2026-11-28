@@ -4,6 +4,13 @@ import postcss, { type ChildNode, type Container } from 'postcss';
 
 export type Category = 'a11y' | 'overflow' | 'off-token' | 'generic-ai' | 'console';
 
+export const GENERIC_AI_RULES = ['gradient', 'shadow', 'backdrop-filter', 'emoji-icon'] as const;
+export const OFF_TOKEN_RULES = [
+  'hex-color', 'rgb-color', 'hsl-color', 'named-color',
+  'raw-spacing-px', 'off-grid-px', 'raw-radius-px', 'off-scale-radius',
+] as const;
+type StaticRule = (typeof GENERIC_AI_RULES)[number] | (typeof OFF_TOKEN_RULES)[number];
+
 export interface Finding {
   category: Category;
   rule: string;
@@ -40,8 +47,8 @@ function stripOpaque(value: string): string {
   return value.replace(/(["'])(?:\\.|(?!\1).)*\1/g, '""').replace(/url\([^)]*\)/gi, 'url()');
 }
 
-function colorLiterals(value: string, withNamed: boolean): Array<{ rule: string; text: string }> {
-  const out: Array<{ rule: string; text: string }> = [];
+function colorLiterals(value: string, withNamed: boolean): Array<{ rule: StaticRule; text: string }> {
+  const out: Array<{ rule: StaticRule; text: string }> = [];
   for (const m of value.matchAll(HEX)) out.push({ rule: 'hex-color', text: m[0] });
   for (const m of value.matchAll(RGB)) out.push({ rule: 'rgb-color', text: m[0] });
   for (const m of value.matchAll(HSL)) out.push({ rule: 'hsl-color', text: m[0] });
@@ -89,7 +96,7 @@ export function scanCss(file: string, text: string): Finding[] {
     if (file === TOKEN_FILE && prop.startsWith('--')) return;
     const value = stripOpaque(decl.value);
     const at = { where: file, locator: `${selectorChain(decl)} { ${prop} }`, line: decl.source?.start?.line };
-    const push = (category: Category, rule: string, detail: string) => out.push({ category, rule, detail, ...at });
+    const push = (category: Category, rule: StaticRule, detail: string) => out.push({ category, rule, detail, ...at });
 
     for (const c of colorLiterals(value, COLOR_PROP.test(prop))) push('off-token', c.rule, c.text);
 
@@ -161,7 +168,7 @@ export function scanSource(file: string, text: string): Finding[] {
     const at = () => ({ where: file, locator: isHtml ? raw.trim().slice(0, 40) : enclosingName(lines, i), line: i + 1 });
 
     for (const m of decodeEntities(raw).matchAll(EMOJI)) {
-      out.push({ category: 'generic-ai', rule: 'emoji-icon', detail: m[0], ...at() });
+      out.push({ category: 'generic-ai', rule: 'emoji-icon' satisfies StaticRule, detail: m[0], ...at() });
     }
 
     for (const re of INLINE_STYLE) {

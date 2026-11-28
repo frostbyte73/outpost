@@ -10,9 +10,11 @@ outpost:
     - code.spec
     - code.plan
     - code.implement
+    - code.implement-ui
     - code.review-diff
     - code.security-review
     - code.review-ui
+    - code.review-visual
     - code.triage-pr-comments
     - code.fix-pr-comment
     - code.reply-pr-comments

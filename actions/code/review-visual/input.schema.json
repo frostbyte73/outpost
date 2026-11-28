@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code.review-visual input",
+  "type": "object",
+  "required": ["worktreePath", "matrix"],
+  "properties": {
+    "worktreePath": {
+      "type": "string",
+      "description": "Absolute path of the worktree holding the change. DESIGN.md, the CSS and docs/design/ui-calibration/ are read under it. Dispatch with workspace {\"kind\":\"none\"}."
+    },
+    "matrix": {
+      "type": "object",
+      "description": "The manifest `npm run ui:matrix -- --json` printed.",
+      "required": ["surface", "cells"],
+      "properties": {
+        "surface": { "type": "string" },
+        "detail": { "type": "boolean" },
+        "head": { "type": "string" },
+        "worktree": { "type": "string" },
+        "cells": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "state", "width", "scheme"],
+            "properties": {
+              "id": { "type": "string" },
+              "state": { "enum": ["empty", "loading", "error", "long-text"] },
+              "width": { "type": "integer" },
+              "scheme": { "enum": ["light", "dark"] },
+              "shot": { "type": "string", "description": "File name under the screenshots dir; served at /api/screenshots/<shot>." },
+              "error": { "type": "string" },
+              "probes": { "type": "object" }
+            }
+          }
+        }
+      }
+    },
+    "previousBest": {
+      "type": "object",
+      "description": "The best earlier pass, for comparison.",
+      "properties": {
+        "pass": { "type": "integer" },
+        "total": { "type": "number" },
+        "scores": { "type": "object" },
+        "matrix": { "type": "object" }
+      }
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "goal": { "type": "string" },
+        "spec": { "type": "string" },
+        "uiPlan": { "type": "string" }
+      }
+    },
+    "pass": { "type": "integer" }
+  },
+  "additionalProperties": false
+}

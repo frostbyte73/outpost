@@ -9,15 +9,15 @@ export class HarnessError extends Error {}
 
 const AXE_PATH = createRequire(import.meta.url).resolve('axe-core/axe.min.js');
 const NAV_TIMEOUT_MS = 5000;
-const DESKTOP_SURFACES = ['sessions', 'tracked', 'skills', 'cockpit', 'runs', 'schedules', 'settings'];
-const MOBILE_TABS = ['cockpit', 'tracked', 'sessions', 'schedules', 'more'];
-const FIRST_ROW = '.o-frame-list .o-row, .o-frame-list .settings-nav-item';
+export const DESKTOP_SURFACES = ['sessions', 'tracked', 'skills', 'cockpit', 'runs', 'schedules', 'settings'];
+export const MOBILE_TABS = ['cockpit', 'tracked', 'sessions', 'schedules', 'more'];
+export const FIRST_ROW = '.o-frame-list .o-row, .o-frame-list .settings-nav-item';
 
 type Raw = { rule: string; locator: string; detail: string };
 
 // Runs in the page. Locators are tag + id or two classes, anchored at the nearest
 // ancestor with an id/data-surface/data-tab — no nth-child, so list order can't churn them.
-function overflowScan(): Raw[] {
+export function overflowScan(): Raw[] {
   const out: Raw[] = [];
   const short = (el: Element) => {
     const tag = el.tagName.toLowerCase();
@@ -80,7 +80,7 @@ async function axeScan(page: Page): Promise<Raw[]> {
   });
 }
 
-async function click(page: Page, selector: string): Promise<void> {
+export async function click(page: Page, selector: string): Promise<void> {
   try {
     await page.locator(selector).first().click({ timeout: NAV_TIMEOUT_MS });
   } catch {

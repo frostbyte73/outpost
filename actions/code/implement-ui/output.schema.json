@@ -1,0 +1,37 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code.implement-ui output",
+  "description": "The real output is the uncommitted working-tree diff. This round writes no step output — it reports via mcp__outpost__submit_step_progress and hands the session back. This schema documents the artifacts that submit carries.",
+  "type": "object",
+  "required": ["implementation", "uiPlan", "uiShots", "uiMatrix", "uiCheck"],
+  "properties": {
+    "implementation": {
+      "type": "string",
+      "description": "Markdown summary of the finished implementation: files touched, what each change does, deviations from the plan, and anything left unfinished. Its presence is what tells code.orchestrate-pr the implement rung is done."
+    },
+    "uiPlan": {
+      "type": "string",
+      "description": "The layout plan as built — ASCII wireframe, token table, component table, states — followed by the per-entry banned-defaults check."
+    },
+    "uiShots": {
+      "type": "string",
+      "description": "The `markdown` field of the ui:matrix manifest, verbatim: 24 screenshot citations and the probe lines."
+    },
+    "uiMatrix": {
+      "type": "string",
+      "description": "The JSON manifest `npm run --silent ui:matrix -- … --json` printed, verbatim. It is code.review-visual's `matrix` input."
+    },
+    "uiCheck": {
+      "type": "string",
+      "description": "The `npm run ui:check` summary line and every finding still open, each with why."
+    },
+    "styleCheck": {
+      "type": "string",
+      "description": "The SHARED-style.md pass over this round's diff: `round <n> — clean|corrected`, then the rules corrected."
+    },
+    "commitMessage": {
+      "type": "string",
+      "description": "The message that pre-fills the user's commit box, under code.implement's commitMessage rules."
+    }
+  }
+}
