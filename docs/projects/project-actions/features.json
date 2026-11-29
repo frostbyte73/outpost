@@ -170,7 +170,7 @@
       "Open the second project.shape step's envelope: previousSteps carries that output, with the answers in its top-level answers field",
       "Its brief.md reflects each answer, has no marker for an answered question, and its clarifications[] does not repeat them"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "F-015",
@@ -183,7 +183,7 @@
       "Report corrections from the session: the step-review re-runs the affected project.* steps with them and plans another sign-off, and nothing is committed",
       "Report approval from the second sign-off: the landing code.orchestrate-pr runs next"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "F-016",
@@ -195,7 +195,7 @@
       "Each question is about scope, audience or appetite, not an implementation detail",
       "brief.md lists the remaining unknowns as assumptions"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "F-017",
@@ -242,7 +242,7 @@
       "features.json has entries with category 'quality' covering look, feel and not-generic",
       "Each such entry's steps name a concrete check (a width, a theme, a state, a banned pattern, a threshold), never just 'looks good'"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "F-021",
@@ -702,7 +702,7 @@
       "Run another meta.session and have Claude report back with wantsReplan: true and a correction",
       "On a job with manual plan review, a step-review runs, sees the report in the step's output, and the job goes to plan review with an amended plan"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "F-061",
