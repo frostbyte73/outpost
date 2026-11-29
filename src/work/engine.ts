@@ -1516,7 +1516,7 @@ export class WorkEngine {
         // reconciliation proposed before that guard existed can still be sitting on disk.
         if (cur.state === 'resolved') return cur;
         // Kept, patched or not, means re-run: the request's reason reaches it as an attempt.
-        const base = cur.state === 'replan_requested' ? this.resetStep(cur, this.replanAttempt(cur)) : cur;
+        const base = cur.state === 'replan_requested' ? withoutAdrConflict(this.resetStep(cur, this.replanAttempt(cur))) : cur;
         const patched = { ...base, ...kept.patch, updatedAt: this.ctx.now() } as Step;
         // A new delay on a step that hasn't started re-stamps when it is next.
         if ('delaySec' in kept.patch && !stepHasBegun(base) && (base.startAt == null || base.startAt > this.ctx.now())) {
@@ -3753,6 +3753,13 @@ export class WorkEngine {
 function withUserPreapprovals(s: Step, value: Preapprovals | undefined): Step {
   if (s.type !== 'orchestrated' || value === undefined) return s;
   return { ...s, preapprovals: Object.keys(value).length ? value : undefined };
+}
+
+// A kept requester re-runs on its own artifacts, and a stale conflict would make it ask twice — which fails it.
+function withoutAdrConflict(s: Step): Step {
+  if (s.type !== 'orchestrated' || !s.artifacts?.adrConflict) return s;
+  const { adrConflict: _, ...artifacts } = s.artifacts;
+  return { ...s, artifacts };
 }
 
 // Everything else on a step is daemon or user state; letting a plan seed it grants what nobody approved.

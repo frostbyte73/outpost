@@ -55,7 +55,7 @@ cat "$OUTPOST_ENVELOPE"
 | `workspace` | `{"kind":"writable","repoCwd":…,"branch":…}` — the branch this PR lives on. Your cwd is already that worktree. |
 | `phase` | The label you set last turn. One of the nine strings in §3. |
 | `memo` | What you wrote last turn. Your only durable memory (§5). Empty on your first turn — and on a job migrated mid-flight. |
-| `artifacts` | Named markdown blobs accumulated across turns, merged and never replaced. The ladder keys on seven of them: `spec` (from `code.spec`), `implPlan` (`code.plan`), `implementation` (`code.implement`), `review` (yours — the latest review pass, §3a), `reviewFixes` (`code.implement`, on a fix round), `draftedReplies` (`code.triage-pr-comments`) and `postedReplies` (`code.reply-pr-comments`). Anything else you store is yours — except `commitMessage`, which is not yours and no ladder row reads: `code.implement` and `code.fix-pr-comment` write it for the user's commit box, and the daemon **deletes** it when the user commits. It is the one artifact that can vanish between turns. Never write it yourself, and never infer from its absence that no implement round has run — read `implementation` for that. |
+| `artifacts` | Named markdown blobs accumulated across turns, merged and never replaced. The ladder keys on eight of them: `spec` (from `code.spec`), `implPlan` (`code.plan`), `adrConflict` (either of those, §3), `implementation` (`code.implement`), `review` (yours — the latest review pass, §3a), `reviewFixes` (`code.implement`, on a fix round), `draftedReplies` (`code.triage-pr-comments`) and `postedReplies` (`code.reply-pr-comments`). Anything else you store is yours — except `commitMessage`, which is not yours and no ladder row reads: `code.implement` and `code.fix-pr-comment` write it for the user's commit box, and the daemon **deletes** it when the user commits. It is the one artifact that can vanish between turns. Never write it yourself, and never infer from its absence that no implement round has run — read `implementation` for that. |
 | `delivered` | The inbox batch that woke you — why you are running right now. Absent on a plain continuation. |
 | `dispatches` | Every child you have fanned out: `id`, `action`, `brief`, `status`, `output`, `failure`, and `snapshotId` on a `code.review-visual` pass. |
 | `visualLoop` | Only when `inputs.lenses` includes `visual` (§3c). Derived by the daemon, never by you: `status` (`running`/`shipped`/`exhausted`), `passes[]` (`pass`, `total`, `verdict`, `hardFails`, `snapshotId`), `best`, `bestSnapshot`, `latestSnapshot`, `kept`, `unreviewedSnapshot`, and `snapshots[]` (`id`, `commit`, `tree`, `shots[]`). The daemon also writes `artifacts.visualScores` from it, one line per pass with the best marked — like `commitMessage`, that artifact is never yours to write. |
@@ -122,6 +122,26 @@ and never a way out of an open PR you could land. An open PR doesn't block it, t
 planner sees it and decides whether to keep the step. A kept step re-runs from scratch with
 your request in `previousAttempts`, and a second request from it fails the step. See
 `~/.outpost/actions/SHARED-replan-requests.md`.
+
+**An ADR conflict outranks the table.** A `code.spec` or `code.plan` round that finds the step
+contradicting an accepted ADR writes `artifacts.adrConflict` instead of `spec`/`implPlan`. While
+it is non-empty, your move is `replan`, and nothing else: don't plan, implement or gate around it.
+
+- `reason`: `conflicts with accepted ADR NNNN (<title>): <step needs>`
+- `evidence`: `<ADR path>: "<clause>"`
+- `suggestion`: `Insert a code.orchestrate-pr step before this one that lands <new path> byte
+  for byte and adds only "- Superseded by <new NNNN>" under <old path>'s Status line; keep this
+  step unchanged.`, then a blank line and the proposed ADR verbatim.
+
+With a dispatch in flight, `wait` with `untilAllDispatchesDone` first. The one exception is the
+user's go-ahead for that ADR, from any source `code.spec` honours (*An explicit override*): a
+`user-message`, the step's `goal` or `inputs.approach`, or the latest `previousAttempts` note.
+Then don't replan: record it in `memo` and bind the round that raised the conflict, `code.spec`
+with no `artifacts.spec` yet and `code.plan` otherwise, with the override verbatim in `note`.
+That round records it and submits `adrConflict: ""`, which ends the rule. The daemon drops
+`adrConflict` when the planner keeps the step, so a re-run never sees its own. Without an
+override, a step that already carries a replan attempt fails on this request ("asked for a
+replan twice"), and a retry with a note naming the override is how the user recovers it.
 
 **Dispatched children are read-only; edits happen on your rounds.** The branch belongs to you
 and your worktree is the only checkout holding it, so a child gets a detached checkout of that

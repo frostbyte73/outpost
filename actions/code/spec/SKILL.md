@@ -56,8 +56,33 @@ Read before drafting, even if `approach` looks detailed — the orchestrator wor
 - `README.md` and the language manifest (`package.json` / `go.mod` / etc.) to confirm module layout, test runner, lint command.
 - The actual files the goal/approach names — `Read` them, don't guess at their shape from the description.
 - `previousSteps[].output` — earlier investigation or spec work in this job. Don't re-derive what's already been found.
+- **Accepted ADRs** — see below. Read them before drafting.
 
 If the orient pass contradicts the approach (a named file doesn't exist, an API has moved, `CLAUDE.md` flags a constraint the orchestrator missed), note the deviation — you'll resolve it with judgment in Step 2 and call it out explicitly in the spec.
+
+### Accepted ADRs bind this step
+
+Glob `docs/projects/*/decisions/[0-9][0-9][0-9][0-9]-*.md`, plus any other `decisions/` directory of `NNNN-*.md` files (e.g. `docs/decisions/`), skipping `node_modules`. The base branch counts too, since a worktree can predate an ADR landed after it forked: `git fetch origin`, then `git ls-tree -r --name-only origin/<baseBranch>` (`main` when `baseBranch` is absent) lists its `decisions/` files, and `git show origin/<baseBranch>:<path>` reads one. An ADR whose `- Status:` line starts with `accepted` and that has no `Superseded by` line in either copy is **binding**. An ADR in a `previousSteps[].output` `files[]` entry counts as written. An ADR with no parseable Status line doesn't bind; say so in Assumptions.
+
+A design that meets the goal within a binding ADR wins, and the spec's Approach cites the ADR. A **conflict** is when the goal or approach needs what the ADR's Decision rules out. Never design around it silently, and never contradict it. Write no `spec`; write `artifacts.adrConflict` instead, one section per conflicting ADR:
+
+```
+ADR conflict — docs/projects/<slug>/decisions/0003-<slug>.md
+
+- ADR: 0003 — <title>
+- Clause: "<the sentence(s) from Decision or Consequences, verbatim>"
+- Step needs: <what the goal or approach requires that the clause rules out>
+- Why no compliant design: <one or two lines>
+
+### Proposed ADR — docs/projects/<slug>/decisions/0007-<slug>.md
+
+<the whole ADR in arch.design's format, with `- Status: accepted, <today>` and
+`- Supersedes 0003` under the title>
+```
+
+The proposed number is the highest in that `decisions/` directory across the checkout, `origin/<baseBranch>` and unlanded `previousSteps` files, plus one, four digits.
+
+**An explicit override.** When the user's instruction to go ahead despite ADR NNNN appears in `boundNote`, the step's `goal` or `inputs.approach`, or the latest `previousAttempts` note, draft the spec as usual, list the override under Assumptions (the ADR and the user's words), and submit `adrConflict: ""` beside `spec`. Artifacts merge rather than replace, so the empty string is what clears the earlier conflict.
 
 ## Step 2 — Draft the spec, headless
 
@@ -120,6 +145,8 @@ mcp__outpost__submit_step_progress({
 ```
 
 `next: {kind:"self-round"}` with no `action` hands the session back to `code.orchestrate-pr` for a decision turn. It owns the ladder — which round runs next, and whether the user is asked to approve anything — so do not pick that yourself.
+
+On an ADR conflict (Step 1), the same submit carries `artifacts: { adrConflict: "…" }` in place of `spec`, and the controller asks the planner for the superseding step.
 
 Do NOT write the spec to any file in the repo or worktree — the daemon stores it as step state, not a repo artifact, so the eventual PR diff stays pure implementation. Do NOT submit the spec as your final chat message; the daemon does not scrape transcripts. After the tool call returns, stop.
 

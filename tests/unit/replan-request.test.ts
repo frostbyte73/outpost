@@ -175,4 +175,22 @@ describe('replan requests', () => {
     engine.onReplanRequested(jobId, 'a', { reason: 'still the wrong repo' });
     expect(stepOf(queue, jobId, 'a').failure?.reason).toBe('asked for a replan twice: still the wrong repo');
   });
+
+  it('a kept controller drops its adrConflict, so its re-run does not ask again', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, [controllerStep({
+      pr: undefined, artifacts: { spec: 's', adrConflict: 'ADR conflict — docs/decisions/0001-x.md' },
+    })]);
+    engine.onStepProgress(jobId, 'c', { memo: 'm', next: { kind: 'replan', reason: 'conflicts with accepted ADR 0001' } });
+
+    engine.onPlanReady(jobId, 'replan', [{
+      keepId: 'c', type: 'orchestrated', title: 'PR', description: '', goal: 'g', controller: 'code.orchestrate-pr',
+      workspace: { kind: 'writable', repoCwd: '/repo', branch: 'feat/x' },
+    } as never]);
+    engine.onReconciliationApproved(jobId);
+
+    const kept = stepOf(queue, jobId, 'c') as OrchestratedStep;
+    expect(kept.artifacts).toEqual({ spec: 's' });
+    expect(kept.attempts).toEqual([expect.objectContaining({ kind: 'replan' })]);
+  });
 });

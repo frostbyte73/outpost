@@ -54,6 +54,7 @@ The spec round already read `CLAUDE.md`, the README, and the manifest, and named
 - Re-open the files the spec names as touch points. Confirm they still look the way the spec describes — a plan built on a stale mental model produces a bad implementation round.
 - If the spec left an assumption explicit (it should have — that's what the Assumptions section is for), treat it as settled; don't relitigate it here. The plan round isn't a second design pass.
 - If orienting turns up something that actually contradicts the spec (a file the spec says exists doesn't, an API the spec assumed has moved), note the deviation plainly in the plan rather than silently re-designing around it — the implementer needs to know the ground shifted.
+- Hold the concrete tasks against the spec round's ADR rule (`code.spec` Step 1, *Accepted ADRs bind this step*). A task that would contradict a binding ADR the spec missed, unless the spec's Assumptions record a user override of it, is reported the same way: `artifacts.adrConflict` in that format, no `implPlan`, `phase: "plan"`, `next: {kind:"self-round"}`. An override from any source code.spec's *An explicit override* honours works here too: note it in the plan and submit `adrConflict: ""` beside `implPlan`.
 
 ## Step 2 — Decompose into tasks
 

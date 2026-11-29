@@ -27,6 +27,10 @@ Budgets are ceilings, not targets. A document nobody reads is worse than a short
 
 - **ADRs** are numbered from `0001` and never renumbered. A changed decision gets a new ADR
   that supersedes the old one; the old one is not edited beyond a `Superseded by NNNN` line.
+  An accepted ADR with no `Superseded by` line binds every code step: a step whose work
+  contradicts one stops with a proposed superseding ADR (`code.spec`/`code.plan`, then a
+  replan) unless the user overrides it, and the new ADR lands in its own PR before that step
+  re-runs.
 - **Roadmap order:** the thinnest end-to-end version first, then the riskiest unknown, then
   everything else.
 
