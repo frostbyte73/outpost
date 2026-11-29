@@ -1,21 +1,33 @@
-import type { BrowserType } from '@playwright/test';
+import type { BrowserType, Page } from '@playwright/test';
 
 export class RefusedError extends Error {}
 
 export const SCREENSHOT_NAME_RE: RegExp;
 
-export interface CaptureOptions {
+export interface OpenOptions {
   url: string;
-  out: string;
   width?: number;
   height?: number;
   colorScheme?: 'light' | 'dark';
-  fullPage?: boolean;
   chromium: BrowserType;
   timeoutMs?: number;
 }
 
+export interface CaptureOptions extends OpenOptions {
+  out: string;
+  fullPage?: boolean;
+}
+
+export interface LocalPage {
+  page: Page;
+  origin: string;
+  throwIfBlocked(): void;
+  close(): Promise<void>;
+}
+
 export function isLocalUrl(raw: string, protocols?: ReadonlySet<string>): boolean;
+export function isSameOrigin(raw: string, origin: string, protocols?: ReadonlySet<string>): boolean;
 export function resolveOutputPath(arg: string | undefined, screenshotsDir: string): string;
 export function writePngAtomic(target: string, buf: Buffer): void;
+export function openLocalPage(opts: OpenOptions): Promise<LocalPage>;
 export function capture(opts: CaptureOptions): Promise<string>;

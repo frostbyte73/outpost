@@ -30,6 +30,7 @@ import { parseReplanRequest, parseSessionReport, resolveWorkSession } from './wo
 import type { JobRecord } from './work/work-types.js';
 import { ensureActionsInstalled, bundledRepoDir } from './actions/install.js';
 import { installScreenshotTool, screenshotsDir } from './permissions/screenshot/install.js';
+import { installUxProbeTool } from './permissions/ux-probe/install.js';
 import { ClaudeRuntime } from './runtime/claude/runtime.js';
 import { ClaudeTranscripts } from './runtime/claude/transcripts.js';
 import { codexVersion, resolveCodexBin } from './runtime/codex/bin.js';
@@ -258,6 +259,12 @@ async function main() {
   // The grant is only as safe as PATH: no read session may write any dir on it, before or after this one.
   try {
     process.env.PATH = [installScreenshotTool(RUNTIME_DIR, bundledRepoDir(SRC_DIR)), process.env.PATH].filter(Boolean).join(':');
+    // Only after this boot's install: the probe imports the lockdown that call just wrote.
+    try {
+      installUxProbeTool(RUNTIME_DIR, bundledRepoDir(SRC_DIR));
+    } catch (e) {
+      console.warn('[daemon] outpost-ux-probe not installed, accessibility probe unavailable:', (e as Error).message);
+    }
   } catch (e) {
     console.warn('[daemon] outpost-screenshot not installed, screenshots unavailable:', (e as Error).message);
   }

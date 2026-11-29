@@ -43,7 +43,7 @@ export function writePngAtomic(target, buf) {
   }
 }
 
-function isSameOrigin(raw, origin, protocols = HTTP) {
+export function isSameOrigin(raw, origin, protocols = HTTP) {
   if (!isLocalUrl(raw, protocols)) return false;
   const u = new URL(raw);
   if (u.protocol === 'ws:') u.protocol = 'http:';
@@ -52,7 +52,21 @@ function isSameOrigin(raw, origin, protocols = HTTP) {
 }
 
 /** Screenshots a local URL to `out`, refusing if the page makes any cross-origin or non-GET request. */
-export async function capture({ url, out, width = 1280, height = 800, colorScheme = 'light', fullPage = false, chromium, timeoutMs = 30_000 }) {
+export async function capture({ out, fullPage = false, ...opts }) {
+  const { page, throwIfBlocked, close } = await openLocalPage(opts);
+  try {
+    const png = await page.screenshot({ fullPage });
+    // A request the page made after it settled is blocked too, and must fail the capture like one made before.
+    throwIfBlocked();
+    writePngAtomic(out, png);
+    return out;
+  } finally {
+    await close();
+  }
+}
+
+/** Loads a local URL in a browser that refuses any cross-origin or non-GET request; the caller must close() it. */
+export async function openLocalPage({ url, width = 1280, height = 800, colorScheme = 'light', chromium, timeoutMs = 30_000 }) {
   if (!isLocalUrl(url)) throw new RefusedError(`refused: ${url} is not a local URL`);
   // Same origin, not just any loopback host: page JS must not reach other local services, the daemon's API included.
   const origin = new URL(url).origin;
@@ -121,13 +135,10 @@ export async function capture({ url, out, width = 1280, height = 800, colorSchem
       next = redirectedTo;
     }
     if (!isSameOrigin(page.url(), origin)) throw new RefusedError(`refused: page ended at ${page.url()}`);
-    const png = await page.screenshot({ fullPage });
-    // A request the page made after it settled is blocked too, and must fail the capture like one made before.
-    throwIfBlocked();
-    writePngAtomic(out, png);
-    return out;
-  } finally {
+    return { page, origin, throwIfBlocked, close: () => browser.close() };
+  } catch (e) {
     await browser.close();
+    throw e;
   }
 }
 

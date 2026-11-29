@@ -23,12 +23,12 @@ export function installScreenshotTool(runtimeDir: string, repoDir: string): stri
   return bin;
 }
 
-function writeAtomic(path: string, content: string, mode: number): void {
+export function writeAtomic(path: string, content: string, mode: number): void {
   const tmp = `${path}.tmp-${process.pid}`;
   writeFileSync(tmp, content, { mode });
   renameSync(tmp, path);
 }
 
-function sq(s: string): string {
+export function sq(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }

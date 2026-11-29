@@ -14,7 +14,7 @@
     "alwaysAllowPathPatterns": []
   },
   "read": {
-    "description": "Local file reads and git-read-only commands (Read/Glob/Grep/LS, ls/cat/rg/find, git status/log/diff/show/blame/branch/fetch/submodule status, sed restricted to a line-range print, from a file or from stdin). Also outpost-screenshot, a daemon-owned tool in <runtimeDir>/bin, pinned to an http(s)://localhost|127.0.0.1|[::1] URL and a /tmp/<name>.png output; the tool itself holds every request, redirect hop and WebSocket to the captured page's origin and allows only GET/HEAD (see docs/design/permissions.md).",
+    "description": "Local file reads and git-read-only commands (Read/Glob/Grep/LS, ls/cat/rg/find, git status/log/diff/show/blame/branch/fetch/submodule status, sed restricted to a line-range print, from a file or from stdin). Also outpost-screenshot, a daemon-owned tool in <runtimeDir>/bin, pinned to an http(s)://localhost|127.0.0.1|[::1] URL and a /tmp/<name>.png output; the tool itself holds every request, redirect hop and WebSocket to the captured page's origin and allows only GET/HEAD (see docs/design/permissions.md). Also outpost-ux-probe, the same daemon-owned lockdown and the same local-URL pin with no output operand, printing axe WCAG 2.2 AA and keyboard-walk (2.1.2 trap, 2.4.7 focus-visible) findings as JSON.",
     "alwaysAllow": [
       "Read",
       "Glob",
@@ -28,7 +28,8 @@
       "^(rg|grep)(\\s|$)",
       "^find(\\s|$)",
       "^sed -n[ \\t]+(?:'[0-9]+,[0-9]+p'|\"[0-9]+,[0-9]+p\"|[0-9]+,[0-9]+p)(?:[ \\t]+[^-\\s]\\S*)?[ \\t]*$",
-      "^outpost-screenshot(?:[ \\t]+(?:--width[ \\t]+[0-9]{2,5}|--height[ \\t]+[0-9]{2,5}|--color-scheme[ \\t]+(?:light|dark)|--full-page))*[ \\t]+(?:'https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^'\\s]*)?'|\"https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^\"\\s$`\\\\]*)?\"|https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/=+,:@-]*)?)(?:[ \\t]+/tmp/[A-Za-z0-9_-][A-Za-z0-9._-]*\\.png)?[ \\t]*$"
+      "^outpost-screenshot(?:[ \\t]+(?:--width[ \\t]+[0-9]{2,5}|--height[ \\t]+[0-9]{2,5}|--color-scheme[ \\t]+(?:light|dark)|--full-page))*[ \\t]+(?:'https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^'\\s]*)?'|\"https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^\"\\s$`\\\\]*)?\"|https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/=+,:@-]*)?)(?:[ \\t]+/tmp/[A-Za-z0-9_-][A-Za-z0-9._-]*\\.png)?[ \\t]*$",
+      "^outpost-ux-probe(?:[ \\t]+(?:--width[ \\t]+[0-9]{2,5}|--height[ \\t]+[0-9]{2,5}|--color-scheme[ \\t]+(?:light|dark)))*[ \\t]+(?:'https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^'\\s]*)?'|\"https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^\"\\s$`\\\\]*)?\"|https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/=+,:@-]*)?)[ \\t]*$"
     ],
     "alwaysAllowMcpPatterns": [],
     "alwaysAllowPathPatterns": []
