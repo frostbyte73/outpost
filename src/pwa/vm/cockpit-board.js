@@ -9,6 +9,11 @@ import { sessionState, sessionSignals } from './session-state.js';
 
 export const OPENABLE = new Set(['plan-review', 'gate', 'draft', 'failed', 'wait', 'stall', 'driven']);
 
+// A child job's summary opens on its root's row when anything it carries would open on its own.
+export function isOpenable(a) {
+  return OPENABLE.has(a.kind) || (a.kind === 'child' && (a.actions ?? []).some((c) => OPENABLE.has(c.kind)));
+}
+
 const OTHER_KINDS = new Set(['routine-failed', 'action-proposal', 'schedule-proposal']);
 const OTHER_KIND_LABEL = { 'routine-failed': 'routine', 'action-proposal': 'skill', 'schedule-proposal': 'schedule' };
 // Mirrors AUTH_STOP_ERRORS (src/work/job-liveness.ts): the stalls a sign-in resumes on its own.
@@ -148,21 +153,24 @@ function childActions(children, childrenOf, pendingApprovals, openingWaits) {
   for (const c of children) {
     if (c.state === 'done' || c.state === 'abandoned') continue;
     const own = jobActions(c, pendingApprovals, openingWaits);
-    if (own.length) out.push({ kind: 'child', jobId: c.id, title: c.title ?? '(untitled job)', text: actionsText(own, c) });
+    if (own.length) out.push({ kind: 'child', jobId: c.id, title: c.title ?? '(untitled job)', text: actionsText(own, c), actions: own });
     out.push(...childActions(childrenOf.get(c.id) ?? [], childrenOf, pendingApprovals, openingWaits));
   }
   return out;
 }
 
-function anyLive(children, childrenOf) {
-  return children.some((c) => jobFeeds(c).length > 0 || anyLive(childrenOf.get(c.id) ?? [], childrenOf));
+function descendantFeeds(children, childrenOf) {
+  return children.flatMap((c) => (c.state === 'done' || c.state === 'abandoned'
+    ? []
+    : [...jobFeeds(c).map((f) => ({ ...f, jobId: c.id })), ...descendantFeeds(childrenOf.get(c.id) ?? [], childrenOf)]));
 }
 
 function jobRow(j, pendingApprovals, openingWaits, childrenOf = new Map()) {
   const children = childrenOf.get(j.id) ?? [];
   const actions = [...jobActions(j, pendingApprovals, openingWaits), ...childActions(children, childrenOf, pendingApprovals, openingWaits)];
   const feeds = jobFeeds(j);
-  const childLive = anyLive(children, childrenOf);
+  const childFeeds = descendantFeeds(children, childrenOf);
+  const childLive = childFeeds.length > 0;
   const onlyFailed = actions.length > 0 && actions.every((a) => a.kind === 'failed');
   const finished = j.state === 'done' || j.state === 'failed';
   let tone;
@@ -180,7 +188,7 @@ function jobRow(j, pendingApprovals, openingWaits, childrenOf = new Map()) {
     key: `job:${j.id}`, kind: 'job', id: j.id,
     ref: j.externalRef?.issueIdentifier ?? null, refMono: true, kindLabel: null,
     title: j.title ?? '(untitled job)', tone, status, time: j.updatedAt ?? 0,
-    actions, actionLabel: null, feeds,
+    actions, actionLabel: null, feeds: [...feeds, ...childFeeds],
     dismissable: finished,
     // A finished job is never touched again, so its last write is when it finished.
     engagedAt: Math.max(j.lastEngagedAt ?? j.createdAt ?? 0, finished ? (j.updatedAt ?? 0) : 0),
@@ -300,7 +308,8 @@ export function sessionsShownInBody(row, mode) {
   if (row.kind === 'job' && mode === 'action') {
     return row.actions.filter((a) => a.kind === 'driven').map((a) => a.sessionId);
   }
-  // The caret body's step card carries the step's own feeds; only the planner's stays on the row.
-  if (row.kind === 'job') return row.feeds.filter((f) => f.stepId).map((f) => f.sessionId);
+  // The caret body's step card carries the step's own feeds, and a child job's planner sits in the
+  // child's plan card under its meta.job step; only the root's planner stays on the row.
+  if (row.kind === 'job') return row.feeds.filter((f) => f.stepId || f.jobId).map((f) => f.sessionId);
   return [];
 }

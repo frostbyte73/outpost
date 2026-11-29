@@ -138,3 +138,62 @@ seededTest('typing in a composer never triggers board keys', async ({ outpostPag
   await expect(composer).toHaveText('jkae');
   await expect(session.locator('.ckb-body')).toBeVisible();
 });
+
+const PARENT_ID = 'ckb-parent';
+const CHILD_ID = 'ckb-parent-sub';
+
+function seedParentAndChild() {
+  const now = Date.now();
+  const parent = {
+    id: PARENT_ID, source: 'manual', title: 'Ship the project', description: '', state: 'executing',
+    plan: { postedAt: now, iterationsRejected: [] },
+    steps: [{
+      id: 'sub', type: 'action', action: 'meta.job', title: 'Milestone one', description: '', goal: 'g',
+      inputs: { title: 'Milestone one', brief: 'b' }, state: 'running', childJobId: CHILD_ID, createdAt: now, updatedAt: now,
+    }],
+    createdAt: now, updatedAt: now,
+  };
+  const child = {
+    id: CHILD_ID, source: 'manual', title: 'Milestone one', description: '', state: 'plan_pending_review',
+    parentRef: { jobId: PARENT_ID, stepId: 'sub' },
+    plan: { postedAt: now, iterationsRejected: [] },
+    steps: [{
+      id: 'hold', type: 'action', action: 'meta.wait', title: 'Hold for the deploy', description: '', goal: 'g',
+      inputs: { reason: 'deploy' }, state: 'pending', createdAt: now, updatedAt: now,
+    }],
+    createdAt: now, updatedAt: now,
+  };
+  return [parent, child];
+}
+
+const childTest = test.extend<{ daemon: DaemonHandle }>({
+  daemon: async ({}, use) => {
+    const handle = await startDaemon({ fixturePath: FIXTURE, initialJobs: seedParentAndChild() });
+    await use(handle);
+    await handle.stop();
+  },
+});
+
+childTest('a child job’s plan is approved from its root’s cockpit row', async ({ outpostPage, daemon }) => {
+  await openCockpit(outpostPage);
+  await expect(outpostPage.locator(`.ckb-item[data-row-key="job:${CHILD_ID}"]`)).toHaveCount(0);
+  const row = outpostPage.locator(`.ckb-item[data-row-key="job:${PARENT_ID}"]`);
+  await expect(row.locator('.ckb-status')).toContainText('Milestone one: Plan review');
+
+  await row.locator('.ckb-caret').click();
+  await expect(row.locator('.ckb-body .ckb-tl-child [data-job-action="approve-plan"]')).toBeVisible();
+  await row.locator('.ckb-caret').click();
+
+  await row.locator('.ckb-title').click();
+  await outpostPage.keyboard.press('a');
+  const body = row.locator('.ckb-body');
+  await expect(body.locator('.ckb-child-title')).toContainText('Milestone one');
+  await body.locator('[data-job-action="approve-plan"]').click();
+
+  await expect.poll(async () => {
+    const res = await outpostPage.request.get(`${daemon.baseUrl}/api/work/jobs/${CHILD_ID}`);
+    return (await res.json()).job.state;
+  }, { timeout: 10_000 }).not.toBe('plan_pending_review');
+  const parent = await (await outpostPage.request.get(`${daemon.baseUrl}/api/work/jobs/${PARENT_ID}`)).json();
+  expect(parent.job.state).toBe('executing');
+});

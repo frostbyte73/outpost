@@ -1,7 +1,7 @@
 import { escapeHtml } from '../../util.js';
 import { relPast } from '../../utils/formatting.js';
 import { setHtmlIfChanged } from '../../utils/keyed-rows.js';
-import { OPENABLE } from '../../vm/cockpit-board.js';
+import { isOpenable } from '../../vm/cockpit-board.js';
 import { openDiffForSession, promoteSessionToJob } from '../../app-bridge.js';
 import { computeGitInfo, deleteSession } from '../session-view/session-actions.js';
 import { syncFeeds, teardownFeeds } from './feeds.js';
@@ -39,7 +39,7 @@ function sessionMenuHtml(id) {
 }
 
 export function hasOpenableAction(model) {
-  return model.actions.some((a) => OPENABLE.has(a.kind));
+  return model.actions.some(isOpenable);
 }
 
 export function createRow(model, ctx) {

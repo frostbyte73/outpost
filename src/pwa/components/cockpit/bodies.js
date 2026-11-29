@@ -72,8 +72,24 @@ const ACTION_HTML = {
   },
 };
 
-function actionBodyHtml(job, model) {
-  return model.actions.map((a) => ACTION_HTML[a.kind]?.(job, a) ?? '').join('') + openFullHtml();
+// A child job's actions render under its title, each wired against the child it belongs to.
+function openableEntries(job, actions) {
+  return actions.flatMap((a) => {
+    if (a.kind !== 'child') return OPENABLE.has(a.kind) ? [{ job, a }] : [];
+    const child = work.get().byId.get(a.jobId);
+    return child ? openableEntries(child, a.actions ?? []) : [];
+  });
+}
+
+function actionBodyHtml(root, entries) {
+  let owner = root.id;
+  const parts = entries.map(({ job, a }, i) => {
+    const head = job.id !== owner && job.id !== root.id
+      ? `<div class="ckb-child-title type-mono">${escapeHtml(job.title ?? '(untitled job)')}</div>` : '';
+    owner = job.id;
+    return `${head}<div data-ckb-act="${i}">${ACTION_HTML[a.kind]?.(job, a) ?? ''}</div>`;
+  });
+  return `${parts.join('')}<div data-ckb-foot>${openFullHtml()}</div>`;
 }
 
 // The step the job is on — its first unfinished or failed step, with any parallel siblings still in
@@ -100,7 +116,7 @@ function timelineHtml(job, now) {
   const rows = steps.map((s, i) => {
     if (current.has(s.id)) {
       const child = childJobOf(s);
-      const nested = child ? `<div class="ckb-tl-child">${timelineHtml(child, now)}</div>` : '';
+      const nested = child ? `<div class="ckb-tl-child">${childHtml(child, now)}</div>` : '';
       return `<div class="ckb-tl-current">${renderTimelineStep(job, s, i, positions[i])}${nested}</div>`;
     }
     const action = s.type === 'action' ? s.action : s.controller;
@@ -111,6 +127,12 @@ function timelineHtml(job, now) {
       <span class="ckb-tl-age">${escapeHtml(relPast(s.updatedAt ?? job.updatedAt, now) ?? '')}</span>`;
   }).join('');
   return `<div class="ckb-tl" data-tl-job="${escapeHtml(job.id)}">${rows}</div>`;
+}
+
+// A child still being planned shows its plan card, so its plan can be approved from here.
+function childHtml(child, now) {
+  if (!isPlanView(child)) return timelineHtml(child, now);
+  return `<div data-tl-job="${escapeHtml(child.id)}" data-ckb-plan-job="${escapeHtml(child.id)}">${renderPlanSection(child, {})}</div>`;
 }
 
 // The job and every child job its meta.job steps reach, at any depth.
@@ -188,25 +210,32 @@ function wireStepControls(el, job) {
   });
 }
 
-function wireActionBody(el, job, model, sessionMounts) {
-  wireStepControls(el, job);
-  if (el.querySelector('[data-ckb-plan]')) {
-    wirePlanActions(el, job);
-    wirePlanPreapprovals(el, `plan:${job.id}`);
+function wireAction(wrap, job, a, sessionMounts) {
+  wireStepControls(wrap, job);
+  if (a.kind === 'plan-review') {
+    wirePlanActions(wrap, job);
+    wirePlanPreapprovals(wrap, `plan:${job.id}`);
   }
-  for (const a of model.actions) {
-    if (a.kind !== 'draft') continue;
+  if (a.kind === 'draft') {
     const draft = (stepOf(job, a.stepId)?.drafts ?? []).find((d) => d.id === a.draftId);
-    if (draft) wireWriteDraft(el, { jobId: job.id, stepId: a.stepId, draft });
+    if (draft) wireWriteDraft(wrap, { jobId: job.id, stepId: a.stepId, draft });
   }
-  el.querySelectorAll('[data-ckb-session]').forEach((m) => {
+  wrap.querySelectorAll('[data-ckb-session]').forEach((m) => {
     const id = m.getAttribute('data-ckb-session');
     const cwd = m.getAttribute('data-ckb-session-cwd') ?? undefined;
     sessionMounts.set(id, mountSessionView(m, id, {
       jobId: job.id, cwd, scopedHotkeys: true, onMaximize: () => openSession({ id, cwd, fromTicketId: job.id }),
     }));
   });
-  wireBodyButtons(el, job);
+  wireBodyButtons(wrap, job);
+}
+
+function wireActionBody(el, root, entries, sessionMounts) {
+  el.querySelectorAll('[data-ckb-act]').forEach((wrap) => {
+    const entry = entries[Number(wrap.getAttribute('data-ckb-act'))];
+    if (entry) wireAction(wrap, entry.job, entry.a, sessionMounts);
+  });
+  wireBodyButtons(el.querySelector('[data-ckb-foot]'), root);
   wireAutogrow(el);
 }
 
@@ -217,13 +246,13 @@ function mountActionBody(el, model) {
   const paint = (m) => {
     const job = work.get().byId.get(m.id);
     if (!job) return;
-    const shown = m.actions.filter((a) => OPENABLE.has(a.kind));
-    const next = `${JSON.stringify(shown)}|${shown.map((a) => (stepOf(job, a.stepId)?.gate?.draft ?? '').length).join(',')}`;
+    const entries = openableEntries(job, m.actions);
+    const next = entries.map(({ job: j, a }) => `${j.id}:${JSON.stringify(a)}:${(stepOf(j, a.stepId)?.gate?.draft ?? '').length}`).join('|');
     if (next === sig) return;
     sig = next;
     for (const h of sessionMounts.values()) h.unmount();
     sessionMounts.clear();
-    rerender(el, actionBodyHtml(job, { ...m, actions: shown }), () => wireActionBody(el, job, m, sessionMounts));
+    rerender(el, actionBodyHtml(job, entries), () => wireActionBody(el, job, entries, sessionMounts));
   };
   paint(model);
   return {
@@ -290,6 +319,12 @@ function mountCaretBody(el, model) {
       const owner = work.get().byId.get(stepEl.closest('[data-tl-job]')?.getAttribute('data-tl-job'));
       const step = stepOf(owner, stepEl.getAttribute('data-step-id'));
       if (step) wireTimelineStep(stepEl, owner, step);
+    });
+    regions.tl.querySelectorAll('[data-ckb-plan-job]').forEach((planEl) => {
+      const child = work.get().byId.get(planEl.getAttribute('data-ckb-plan-job'));
+      if (!child) return;
+      wirePlanActions(planEl, child);
+      wirePlanPreapprovals(planEl, `plan:${child.id}`);
     });
     wireAutogrow(regions.tl);
     if (snap) restoreUi(regions.tl, snap);

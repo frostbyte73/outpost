@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
-import { cockpitBoard, stabilizeOrder, sessionsShownInBody } from '../../src/pwa/vm/cockpit-board.js';
+import { cockpitBoard, stabilizeOrder, sessionsShownInBody, isOpenable } from '../../src/pwa/vm/cockpit-board.js';
 
 const NOW = 1_000_000_000_000;
 const NO_LIVE = { orchestrator: false, stepIds: [], sessionIds: [], interactiveSessionIds: [] };
@@ -251,5 +251,38 @@ describe('sessionsShownInBody', () => {
   it('a job caret body takes over its steps’ feeds but leaves the planner’s on the row', () => {
     const row = { kind: 'job', id: 'j', actions: [], feeds: [{ sessionId: 'o', stepId: null }, { sessionId: 's', stepId: 'st' }] };
     expect(sessionsShownInBody(row, 'caret')).toEqual(['s']);
+  });
+});
+
+describe('child jobs', () => {
+  const metaJob = { id: 'mj', type: 'action', action: 'meta.job', title: 'Sub', state: 'running', childJobId: 'c1', createdAt: NOW, updatedAt: NOW };
+  const parent = job({ id: 'p', steps: [metaJob] });
+  const child = (over: Record<string, unknown> = {}) => job({ id: 'c1', title: 'Child', parentRef: { jobId: 'p', stepId: 'mj' }, ...over });
+
+  it('a child being planned feeds its planner onto the root row, tagged with the child', () => {
+    const c = child({ state: 'planning', orchestratorSessionId: 'orch-c', live: { ...NO_LIVE, sessionIds: ['orch-c'] } });
+    const b = board({ jobs: [parent, c] });
+    expect(b.started.map((r: any) => r.id)).toEqual(['p']);
+    const r = b.started[0];
+    expect(r.feeds).toEqual([{ sessionId: 'orch-c', stepId: null, repo: null, action: 'meta.orchestrate', jobId: 'c1' }]);
+    expect(r.tone).toBe('live');
+    // The caret body mounts the child's planner in its plan card, so the row drops it then.
+    expect(sessionsShownInBody(r, 'caret')).toEqual(['orch-c']);
+    expect(sessionsShownInBody(r, 'action')).toEqual([]);
+  });
+
+  it('a child awaiting plan review gives the root an openable plan review', () => {
+    const c = child({ state: 'plan_pending_review', steps: [orc({ id: 'cs', state: 'pending' })] });
+    const r = board({ jobs: [parent, c] }).started[0];
+    const a = r.actions.find((x: any) => x.kind === 'child');
+    expect(a).toMatchObject({ jobId: 'c1', text: 'Plan review · 1 steps', actions: [{ kind: 'plan-review' }] });
+    expect(isOpenable(a)).toBe(true);
+    expect(r.status.text).toBe('Child: Plan review · 1 steps');
+  });
+
+  it('a child needing only an approval is not openable inline', () => {
+    const c = child({ orchestratorSessionId: 'orch-c' });
+    const r = board({ jobs: [parent, c], pendingApprovals: [{ sessionId: 'orch-c', approvalId: 'a1', toolName: 'Bash' }] }).started[0];
+    expect(isOpenable(r.actions[0])).toBe(false);
   });
 });
