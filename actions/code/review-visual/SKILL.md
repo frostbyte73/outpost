@@ -1,6 +1,6 @@
 ---
 name: code.review-visual
-description: Judge a PWA screen from a fixed `npm run ui:matrix` screenshot matrix (375/768/1440 px × light/dark × empty/loading/error/long-text) with fresh context. Applies hard don't-ship rules (clipped or overlapping text, mixed type families, sideways page overflow, an incomplete matrix), scores a five-part rubric where every score cites matrix cells, lists at most 5 located fixes, compares against the previous best pass and the calibration set, and returns ship or don't-ship. Read-only — recommends only, does not edit.
+description: Judge a PWA screen from a fixed `npm run ui:matrix` screenshot matrix (375/768/1440 px × light/dark × empty/loading/error/long-text) with fresh context. Applies hard don't-ship rules (clipped, overlapping or unwantedly wrapped text, a control covered or partly off-screen, content touching an edge with no margin, mixed type families, sideways page overflow, an incomplete matrix), scores a five-part rubric where every score cites matrix cells, lists at most 5 located fixes, compares against the previous best pass and the calibration set, and returns ship or don't-ship. Read-only — recommends only, does not edit.
 outpost:
   kind: action
   category: code
@@ -61,12 +61,15 @@ A cell with both `shot` and `error` was captured but didn't reach what was asked
 Check these before you score anything. **Any one of them means `verdict: "dont-ship"`, whatever the scores are.**
 
 1. **Clipped text.** A probe `overflow` finding with rule `text-overflow` or `clipped`, or text you can see cut off in a cell. Text that ends in an ellipsis on purpose isn't clipped.
-2. **Overlapping text.** A probe `overlap` finding, or text drawn over other text or over a control in any cell, including a toast or banner that covers a heading. The probe only compares an element with its later siblings, only elements with text of their own, and skips absolutely and fixed-positioned ones. It can't see text spilling out of one container into the next, or an overlay covering content. Look for those.
+2. **Overlapping text.** A probe `overlap` finding, or text drawn over other text or over a control in any cell, including a toast or banner that covers a heading. The probe only compares an element with its later siblings, only elements with text of their own, and skips absolutely and fixed-positioned ones. It can't see text spilling out of one container into the next, or an overlay covering content. Look for those. An overlay covering a control is rule 7.
 3. **Mixed type families.** A `fontFamilies` entry that isn't in `allowedFamilies`, including a generic family like `monospace` or `serif` that leaked in from browser defaults, or a screen you can see uses more families than DESIGN.md's `--font-body`, `--font-mono` and `--font-display`. The probe reads the declared font, not the face that rendered. It can't see a web font that failed to load and fell back, or text inside inputs and placeholders. Look for those yourself. One deliberate exception: theme previews (Settings › Theme) render each theme in its own fonts, so the families they add aren't a mix.
 4. **Page overflow.** A probe `page-overflow` finding, or a cell that's visibly wider than its viewport.
 5. **Incomplete matrix**, from step 1.
+6. **Unwanted wrapping.** A word broken mid-word, or a label, title, chip, button, tab or list-row name that wraps onto a second line when its row or container has room for it on one. Only short UI text counts: paragraphs, descriptions, messages and other body copy wrap legitimately. Text cut off with an ellipsis while its row has visible empty space beside it counts too. Examples: `code.orchestrate-review` wrapping to two lines in a skills list row at 1440; the step chips in tracked job detail at 375 each wrapping onto their own line; palette names like `Vermillion · Indigo` wrapping in Settings › Theme at 375; a session path cut to `tmp/se…` on the cockpit board at 1440 with empty row space beside it.
+7. **Covered or off-screen control.** A probe `overflow` finding with rule `covered-control` or `offscreen-control`, or a button, toggle, link, tab or input you can see partly outside the viewport or partly under another element, such as a floating button, toast, banner or sticky bar. Example: the floating add button covering the schedules 'My open PRs' toggle at 375. The probe only tests each control's centre point and only sideways overflow, and it ignores sticky headers and footers and skips a control whose centre is clipped by an `overflow: hidden` container, so a control covered at its edge, under a sticky bar, half-hidden by its card, or cut off at the bottom of a fixed panel is yours to spot.
+8. **Missing edge margin.** Text or a control touching the viewport edge, or its card's or container's edge, with no padding, or an element sitting outside the column it belongs to. Examples: 'Botanical' touching its palette card's edge in Settings › Theme at 375; a stray '+' circle hanging in the right margin outside the cockpit board column at 1440. A full-bleed background or divider meeting the edge isn't this.
 
-Each hard fail goes in `hardFails` with the rule, every cell id it shows up in, and what you saw.
+Each hard fail goes in `hardFails` with the rule, every cell id it shows up in, and what you saw. The rule ids are `clipped-text`, `overlapping-text`, `mixed-type-families`, `page-overflow`, `incomplete-matrix`, `unwanted-wrapping`, `covered-control` and `missing-edge-margin`.
 
 ## 4. Score the rubric
 
@@ -79,6 +82,8 @@ Score each dimension 1 to 5. Every score cites at least one cell id from the mat
 | `spacing` | Cramped or uneven gaps, things touching, off-grid values. | On the grid, but the rhythm between groups is uneven or wastes space at one width. | Consistent rhythm; groups read as groups at a glance at 375 and 1440. |
 | `consistency` | Looks like a different app: new colours, controls or shapes the rest of Outpost doesn't use. | Mostly Outpost, with one or two components that don't match their siblings, or desktop and mobile disagree. | Indistinguishable in kind from the best Outpost screens; same primitives, tokens and behaviour on desktop and mobile. |
 | `notGeneric` | Reads as a stock template: several banned defaults present. | One banned default, or a layout that could be any app's. | Nothing from the banned list; it's specific to what this screen is for. |
+
+`spacing` scores the rhythm between groups. An element touching an edge is hard rule 8, not a spacing score.
 
 `total` is the sum (5 to 25).
 

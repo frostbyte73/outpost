@@ -63,6 +63,59 @@ export function overflowScan(): Raw[] {
       break;
     }
   }
+
+  const scrollsX = (el: Element) => {
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      if (['auto', 'scroll'].includes(getComputedStyle(a).overflowX)) return true;
+    }
+    return false;
+  };
+  // A control scrolled out of its scroller's box is hidden, not covered.
+  const scrolledAway = (el: Element, x: number, y: number) => {
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const as = getComputedStyle(a);
+      if (as.overflowX === 'visible' && as.overflowY === 'visible') continue;
+      const ar = a.getBoundingClientRect();
+      if (x < ar.left || x > ar.right || y < ar.top || y > ar.bottom) return true;
+    }
+    return false;
+  };
+  const stickyOver = (hit: Element, el: Element) => {
+    for (let a: Element | null = hit; a && a !== document.body; a = a.parentElement) {
+      if (getComputedStyle(a).position === 'sticky') return !a.contains(el);
+    }
+    return false;
+  };
+  const controls = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [role=switch], [role=tab], [role=checkbox], [role=link]';
+  for (const el of document.body.querySelectorAll<HTMLElement>(controls)) {
+    // checkVisibility also sees a closed <details> body and an ancestor at opacity 0.
+    if (!visible(el) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
+    if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
+    if (el.closest('[inert], [aria-hidden="true"]')) continue;
+    const r = el.getBoundingClientRect();
+    // Partly off-screen only: a closed off-canvas drawer sits wholly outside.
+    const straddles = (r.left < -1 && r.right > 0) || (r.left < innerWidth && r.right > innerWidth + 1);
+    if (straddles && !scrollsX(el)) {
+      out.push({ rule: 'offscreen-control', locator: locate(el), detail: `left ${Math.round(r.left)} right ${Math.round(r.right)} viewport ${innerWidth}` });
+      continue;
+    }
+    // A wrapped link's bounding box covers its neighbours; aim at its first line box instead.
+    const box = [...el.getClientRects()].find((b) => b.width > 1 && b.height > 1) ?? r;
+    const cx = box.left + box.width / 2;
+    const cy = box.top + box.height / 2;
+    if (cx < 0 || cy < 0 || cx > innerWidth || cy > innerHeight || scrolledAway(el, cx, cy)) continue;
+    const hit = document.elementFromPoint(cx, cy);
+    if (!hit || el.contains(hit) || hit.contains(el)) continue;
+    // Content scrolls under a sticky header or footer by design.
+    if (stickyOver(hit, el)) continue;
+    // A styled switch's label draws over its own input; an open tooltip or dialog covers on purpose.
+    const labels = [...((el as HTMLInputElement).labels ?? []), el.closest('label')];
+    if (labels.some((l) => l?.contains(hit))) continue;
+    const overlay = hit.closest('[role=tooltip], [role=dialog], dialog, [popover]');
+    if (overlay && !overlay.contains(el)) continue;
+    out.push({ rule: 'covered-control', locator: locate(el), detail: `covered by ${short(hit)}` });
+  }
+
   if (document.documentElement.scrollWidth > innerWidth) {
     out.push({ rule: 'page-overflow', locator: 'html', detail: `scrollWidth ${document.documentElement.scrollWidth} > ${innerWidth}` });
   }
