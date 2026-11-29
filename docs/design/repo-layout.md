@@ -64,7 +64,8 @@ src/
                            # writeFindings() rides out on the draft for the approval card
     github-token.ts        # where $GITHUB_TOKEN may go: curl's Authorization header to api.github.com, nowhere else
     screenshot/            # outpost-screenshot: capture.mjs (localhost-only Chromium capture), install.ts
-                           # (rewrites it into <runtimeDir>/bin every boot, out of any session's reach)
+                           # (rewrites it into <runtimeDir>/bin every boot, out of any session's reach),
+                           # render-tile.ts (the render_tile MCP tool: self-contained HTML → light/dark PNGs)
   ws/                    # inbound PWA WebSocket frames
     client-messages.ts     # decode + dispatch; isolated because a throw in ws.on('message') kills the daemon
   git/                   # worktree + git ops + diff

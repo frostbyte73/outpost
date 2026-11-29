@@ -1,0 +1,77 @@
+import { mkdirSync, unlinkSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { basename, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import type { BrowserType } from '@playwright/test';
+import { renderHtml, resolveOutputPath } from './capture.mjs';
+
+const MAX_HTML_BYTES = 256 * 1024;
+const RENDER_TIMEOUT_MS = 15_000;
+
+export interface RenderTileDeps {
+  screenshotsDir: string;
+  repoDir: string;
+}
+
+export interface RenderedTile {
+  light: string;
+  dark: string;
+}
+
+let chromium: Promise<BrowserType> | undefined;
+// One render at a time: every concurrent call would otherwise launch its own Chromium.
+let queue: Promise<unknown> = Promise.resolve();
+
+/** Renders a self-contained HTML tile in light and dark, returning the PNGs' /api/screenshots paths. */
+export function renderTile(args: Record<string, unknown>, deps: RenderTileDeps): Promise<RenderedTile> {
+  const { html, width, height } = parseArgs(args);
+  const run = queue.then(() => renderBoth(html, width, height, deps));
+  queue = run.catch(() => {});
+  return run;
+}
+
+function parseArgs(args: Record<string, unknown>): { html: string; width: number; height: number } {
+  const { html, width = 1200, height = 900 } = args;
+  if (typeof html !== 'string' || html === '') throw new Error('html must be a non-empty string');
+  if (Buffer.byteLength(html, 'utf8') > MAX_HTML_BYTES) throw new Error('html exceeds 256 KiB');
+  if (!Number.isInteger(width) || (width as number) < 320 || (width as number) > 1920) throw new Error('width must be an integer 320-1920');
+  if (!Number.isInteger(height) || (height as number) < 200 || (height as number) > 2400) throw new Error('height must be an integer 200-2400');
+  return { html, width: width as number, height: height as number };
+}
+
+async function renderBoth(html: string, width: number, height: number, { screenshotsDir, repoDir }: RenderTileDeps): Promise<RenderedTile> {
+  mkdirSync(screenshotsDir, { recursive: true, mode: 0o700 });
+  const written: string[] = [];
+  try {
+    const browser = await loadChromium(repoDir);
+    for (const colorScheme of ['light', 'dark'] as const) {
+      const out = resolveOutputPath(undefined, screenshotsDir);
+      written.push(out);
+      await renderHtml({ html, out, width, height, colorScheme, chromium: browser, timeoutMs: RENDER_TIMEOUT_MS });
+    }
+  } catch (e) {
+    for (const path of written) {
+      try { unlinkSync(path); } catch { /* never written */ }
+    }
+    if ((e as NodeJS.ErrnoException).code === 'MODULE_NOT_FOUND') {
+      throw new Error('@playwright/test missing — run `npm install` in the outpost checkout');
+    }
+    if (/Executable doesn't exist/.test((e as Error).message)) {
+      throw new Error('chromium missing — run `npx playwright install chromium` in the outpost checkout');
+    }
+    throw e;
+  }
+  const [light, dark] = written.map((p) => `/api/screenshots/${basename(p)}`);
+  return { light: light!, dark: dark! };
+}
+
+function loadChromium(repoDir: string): Promise<BrowserType> {
+  chromium ??= (async () => {
+    const path = createRequire(join(repoDir, 'package.json')).resolve('@playwright/test');
+    const pw = await import(pathToFileURL(path).href);
+    return (pw.chromium ?? pw.default.chromium) as BrowserType;
+  })();
+  // A failed load isn't cached, so installing Playwright later needs no restart.
+  chromium.catch(() => { chromium = undefined; });
+  return chromium;
+}

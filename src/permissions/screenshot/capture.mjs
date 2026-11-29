@@ -8,6 +8,8 @@ const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 const HTTP = new Set(['http:', 'https:']);
 const WS = new Set(['ws:', 'wss:']);
 const MAX_REDIRECTS = 10;
+// .invalid never resolves, so nothing but the route's own fulfil can answer it.
+const TILE_URL = 'http://outpost-tile.invalid/';
 const OUT_RE = /^\/tmp\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.png$/;
 /** A name resolveOutputPath generates under the screenshots dir: the only files the daemon serves. */
 export const SCREENSHOT_NAME_RE = /^[0-9]{1,16}-[0-9a-f]{8}\.png$/;
@@ -70,11 +72,7 @@ export async function openLocalPage({ url, width = 1280, height = 800, colorSche
   if (!isLocalUrl(url)) throw new RefusedError(`refused: ${url} is not a local URL`);
   // Same origin, not just any loopback host: page JS must not reach other local services, the daemon's API included.
   const origin = new URL(url).origin;
-  const browser = await chromium.launch({
-    headless: true,
-    // DNS prefetch and WebRTC never reach context.route, so they get no resolver and no UDP.
-    args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
-  });
+  const browser = await launchLocked(chromium);
   try {
     // A service worker's fetches bypass context.route, so none may register.
     const context = await browser.newContext({ viewport: { width, height }, colorScheme, serviceWorkers: 'block', ignoreHTTPSErrors: true });
@@ -140,6 +138,53 @@ export async function openLocalPage({ url, width = 1280, height = 800, colorSche
     await browser.close();
     throw e;
   }
+}
+
+/** Screenshots model-authored HTML to `out` with JS off, refusing every request but the document itself. */
+export async function renderHtml({ html, out, width = 1200, height = 900, colorScheme = 'light', chromium, timeoutMs = 15_000 }) {
+  const browser = await launchLocked(chromium, timeoutMs);
+  try {
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme, javaScriptEnabled: false, serviceWorkers: 'block' });
+    // Bounds the screenshot too, so the caller's queue never advances past a browser still running.
+    context.setDefaultTimeout(timeoutMs);
+    let served = false;
+    let refused = null;
+    await context.route('**/*', (route) => {
+      const req = route.request();
+      if (!served && req.url() === TILE_URL && req.isNavigationRequest()) {
+        served = true;
+        return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+      }
+      refused ??= `${req.method()} ${req.url()}`;
+      return route.abort('blockedbyclient');
+    });
+    const throwIfRefused = () => {
+      if (refused) throw new RefusedError(`refused: tile requested ${refused}`);
+    };
+    const page = await context.newPage();
+    try {
+      await page.goto(TILE_URL, { waitUntil: 'load', timeout: timeoutMs });
+    } catch (e) {
+      throwIfRefused();
+      throw e;
+    }
+    throwIfRefused();
+    const png = await page.screenshot();
+    throwIfRefused();
+    writePngAtomic(out, png);
+    return out;
+  } finally {
+    await browser.close();
+  }
+}
+
+function launchLocked(chromium, timeout) {
+  return chromium.launch({
+    headless: true,
+    timeout,
+    // DNS prefetch and WebRTC never reach context.route, so they get no resolver and no UDP.
+    args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'],
+  });
 }
 
 function parseArgs(argv) {

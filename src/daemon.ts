@@ -30,6 +30,7 @@ import { parseReplanRequest, parseSessionReport, resolveWorkSession } from './wo
 import type { JobRecord } from './work/work-types.js';
 import { ensureActionsInstalled, bundledRepoDir } from './actions/install.js';
 import { installScreenshotTool, screenshotsDir } from './permissions/screenshot/install.js';
+import { renderTile } from './permissions/screenshot/render-tile.js';
 import { installUxProbeTool } from './permissions/ux-probe/install.js';
 import { ClaudeRuntime } from './runtime/claude/runtime.js';
 import { ClaudeTranscripts } from './runtime/claude/transcripts.js';
@@ -1053,6 +1054,7 @@ async function main() {
         });
         return { ok: true };
       },
+      render_tile: (a) => renderTile(a, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) }),
       submit_action_proposal: async (a) => {
         await onActionProposalHandler(JSON.stringify(a));
         return { ok: true };

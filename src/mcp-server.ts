@@ -519,4 +519,17 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
       },
     },
   },
+  {
+    name: 'render_tile',
+    description: 'Render one self-contained HTML document (e.g. a style tile) to two PNG screenshots, light and dark (prefers-color-scheme), and get back their /api/screenshots/<name>.png paths to cite in markdown. Self-contained only: inline <style>, data: images and fonts, inline SVG. JavaScript is off, and ANY network request (an external image, font, stylesheet, CSS url(), iframe) fails the render. Limits: html at most 256 KiB; width 320-1920 (default 1200) and height 200-2400 (default 900) set the viewport, and the capture is that viewport, not the full page.',
+    inputSchema: {
+      type: 'object',
+      required: ['html'],
+      properties: {
+        html: { type: 'string' },
+        width: { type: 'integer' },
+        height: { type: 'integer' },
+      },
+    },
+  },
 ];

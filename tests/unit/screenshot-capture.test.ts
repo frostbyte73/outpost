@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { chromium } from '@playwright/test';
-import { RefusedError, capture, isLocalUrl, writePngAtomic } from '../../src/permissions/screenshot/capture.mjs';
+import { RefusedError, capture, isLocalUrl, renderHtml, resolveOutputPath, writePngAtomic } from '../../src/permissions/screenshot/capture.mjs';
 import { installScreenshotTool } from '../../src/permissions/screenshot/install.js';
 
 const tmpDirs: string[] = [];
@@ -116,5 +116,41 @@ describe.skipIf(!canLaunch)('capture', () => {
   it("a dedicated Worker's WebSocket is not intercepted (known trade)", async () => {
     const { out, run } = shoot('/wsworker');
     await expect(run).resolves.toBe(out);
+  });
+});
+
+describe.skipIf(!canLaunch)('renderHtml', () => {
+  const RED_SQUARE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40'%3E%3Crect width='40' height='40' fill='red'/%3E%3C/svg%3E";
+  const render = (html: string, colorScheme: 'light' | 'dark', out = resolveOutputPath(undefined, tmp())) =>
+    renderHtml({ html, out, colorScheme, width: 320, height: 200, chromium, timeoutMs: 10_000 });
+
+  it('renders light and dark from self-contained HTML, data: images loaded and scripts inert', async () => {
+    const style = '<style>body{margin:0;background:#fff} @media (prefers-color-scheme: dark){body{background:#000}}</style>';
+    const tile = `${style}<img src="${RED_SQUARE}" width="40" height="40">`;
+    const script = `<script>document.body.style.background='red'</script>`;
+    const light = readFileSync(await render(tile + script, 'light'));
+    const dark = readFileSync(await render(tile + script, 'dark'));
+    const plain = readFileSync(await render(tile, 'light'));
+    const noImage = readFileSync(await render(style, 'light'));
+    expect(light.equals(dark)).toBe(false);
+    expect(light.equals(plain)).toBe(true);
+    expect(light.equals(noImage)).toBe(false);
+  });
+
+  it('fails the render on any network request and writes nothing', async () => {
+    let hits = 0;
+    const server = createServer((_req, res) => { hits++; res.end(); });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      for (const html of [`<img src="${base}/x.png">`, `<div style="width:10px;height:10px;background:url(${base}/y.png)"></div>`]) {
+        const out = resolveOutputPath(undefined, tmp());
+        await expect(render(html, 'light', out), html).rejects.toBeInstanceOf(RefusedError);
+        expect(existsSync(out), html).toBe(false);
+      }
+      expect(hits).toBe(0);
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 });

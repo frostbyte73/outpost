@@ -18,6 +18,16 @@ export interface CaptureOptions extends OpenOptions {
   fullPage?: boolean;
 }
 
+export interface RenderOptions {
+  html: string;
+  out: string;
+  width?: number;
+  height?: number;
+  colorScheme?: 'light' | 'dark';
+  chromium: BrowserType;
+  timeoutMs?: number;
+}
+
 export interface LocalPage {
   page: Page;
   origin: string;
@@ -31,3 +41,4 @@ export function resolveOutputPath(arg: string | undefined, screenshotsDir: strin
 export function writePngAtomic(target: string, buf: Buffer): void;
 export function openLocalPage(opts: OpenOptions): Promise<LocalPage>;
 export function capture(opts: CaptureOptions): Promise<string>;
+export function renderHtml(opts: RenderOptions): Promise<string>;
