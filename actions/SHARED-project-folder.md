@@ -56,7 +56,12 @@ Budgets are ceilings, not targets. A document nobody reads is worse than a short
 - `steps` are end-to-end test steps a person (or a browser driver) could follow.
 
 **Only the acceptance evaluator (`project.accept-milestone`) may set `passes: true`**, and
-only with end-to-end evidence cited in its PR. Every other action writes `passes: false` and
+only with end-to-end evidence: its output's `results[].evidence` — screenshots, probe output,
+reads of the daemon's API or log, or a recorded run in the daemon's or GitHub's own records.
+Unit tests, CI and model-written prose (memos, PR descriptions, commit messages) never count.
+The step that lands its `files[]` cites the evidence of each feature it flipped to true in its
+PR body, or in its commit message under a `direct` landing; a feature it kept true without
+re-verifying is not a new pass and cites nothing. Every other action writes `passes: false` and
 leaves it there — including an implementer certain the feature works. Self-reported
 completion is exactly what this field exists not to trust.
 
@@ -64,7 +69,8 @@ completion is exactly what this field exists not to trust.
 
 The `project.*`, `design.*` and `arch.*` actions are read-only. None of them edits the tree: each
 returns the files it wrote as its step output, and a later `code.orchestrate-pr` step commits
-them.
+them. `project.accept-milestone` returns only `features.json`, and only its `passes` values
+differ from the newest copy.
 
 `arch.spike` is the exception. It edits its own throwaway worktree, returns an answer and no
 `files[]`, and none of its code is ever committed. Its answer survives only as its step output

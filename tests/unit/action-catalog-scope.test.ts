@@ -34,6 +34,7 @@ describe('plannable scope', () => {
       'meta.job',
       'meta.session',
       'meta.wait',
+      'project.accept-milestone',
       'project.check-readiness',
       'project.decompose',
       'project.requirements',
