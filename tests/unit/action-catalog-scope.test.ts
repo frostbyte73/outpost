@@ -38,6 +38,7 @@ describe('plannable scope', () => {
       'project.check-readiness',
       'project.decompose',
       'project.requirements',
+      'project.retro',
       'project.shape',
       'read.investigate',
       'write.add-project',

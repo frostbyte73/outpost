@@ -21,7 +21,8 @@ band, and never keep a fact a later job needs anywhere else.
 | `architecture.md` | C4 context and container views, key interfaces and where each lives. | ≤ ~150 lines | `arch.design` |
 | `decisions/NNNN-<slug>.md` | One ADR per decision: context, decision, consequences. | ≤ ~40 lines each | `arch.design`, or whoever decides |
 | `roadmap.md` | Milestones as a dependency graph, each with a standalone `meta.job` brief and its acceptance feature IDs. | ≤ ~1 screen per milestone | `project.decompose` |
-| `progress.md` | Append-only log: date, milestone ID (e.g. `M2`), what landed (PR link), what's next. | one short entry per landing | each milestone |
+| `progress.md` | Append-only log: date, milestone ID (e.g. `M2`), what landed (PR link), what's next. | one short entry per landing | each milestone; `project.decompose` on a correct-course |
+| `retros/M<n>.md`, `retros/project.md` | A retrospective: which actions fell short, the runs cited, a fix each. | ≤ 1 page | `project.retro` |
 
 Budgets are ceilings, not targets. A document nobody reads is worse than a short one.
 
@@ -77,7 +78,8 @@ differ from the newest copy.
 in `previousSteps`, until a later step records it in the folder.
 
 `arch.review` and `project.check-readiness` write nothing either. They judge the folder, and
-their findings or verdict are the whole step output, with no `files[]`.
+their findings or verdict are the whole step output, with no `files[]`. `project.retro` judges
+past runs the same way; its `files[]` is optional and holds at most a retro note.
 
 - The `output` passed to `submit_step_output` is a JSON string:
   `{"slug": "<slug>", "files": [{"path": "docs/projects/<slug>/brief.md", "content": "…"}], "summary": "<1–3 lines>", …}`.

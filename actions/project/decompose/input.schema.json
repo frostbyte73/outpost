@@ -5,7 +5,14 @@
   "required": ["slug"],
   "properties": {
     "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "The project folder, docs/projects/<slug>/." },
-    "context": { "type": "string", "description": "Anything else the planner wants weighed — a deadline, a fixed first milestone." }
+    "context": { "type": "string", "description": "Anything else the planner wants weighed — a deadline, a fixed first milestone." },
+    "fixed": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^M[0-9]+$" },
+      "description": "Finished milestone IDs whose roadmap.md sections come back byte for byte: progress.md's landed milestones plus those of resolved meta.job steps."
+    },
+    "reason": { "type": "string", "description": "Correct-course only: why the roadmap is wrong, in the check session's or the user's words, with the step id or PR it came from." }
   },
   "additionalProperties": false
 }

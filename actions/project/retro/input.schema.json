@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "project.retro input",
+  "type": "object",
+  "required": ["slug"],
+  "properties": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "The project folder, docs/projects/<slug>/." },
+    "milestone": { "type": "string", "pattern": "^M[0-9]+$", "description": "Limit the retro to one roadmap milestone; omit it for the whole project." }
+  },
+  "additionalProperties": false
+}

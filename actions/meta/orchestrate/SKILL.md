@@ -78,7 +78,7 @@ step's findings.
 
 **A settled `meta.session`** is always reviewed, because its `output` is the user's verdict: `{resumed_by: "user", note?}` from Done, or `{resumed_by: "report", summary, report, answers?, corrections?, wantsReplan?}` when the session reported back. Take step 3 when `wantsReplan` is true, when `corrections` or `answers` is non-empty, or when the `note` or `report` changes what the remaining steps should do. Otherwise take step 2. The one exception is a project job's "Answer clarifications" session that carries only answers: that is step 2, because its answers feed the re-run already planned after it (see below).
 
-**Project jobs** (see *Project jobs* below) take step 3 at four known points:
+**Project jobs** (see *Project jobs* below) take step 3 at five known points:
 
 - A `project.shape`, `project.requirements`, `design.language`, `design.gameplay`,
   `design.ux-flows` or `project.decompose` step resolved with a
@@ -123,7 +123,7 @@ step's findings.
   design.gameplay → design.ux-flows → decompose, and the file → action map is: `brief.md` →
   shape; `features.json` → requirements; `DESIGN.md`, `tokens.json` or the tile's look →
   design.language; `gameplay.md` → design.gameplay; `ux-flows.md` → design.ux-flows;
-  `roadmap.md` → decompose. After a mid-chain start, some of these actions never ran, because
+  `roadmap.md` or `progress.md` → decompose. After a mid-chain start, some of these actions never ran, because
   their files came from the checkout. Add those fresh with the inputs "Not ready" gives them
   (shape takes the job's own words as `idea`; design.language takes the mode for the
   project's type). Give every other re-run the inputs of the run before it (a
@@ -132,15 +132,26 @@ step's findings.
   from `previousSteps`), then another sign-off built
   for the files the plan's steps now write. Nothing lands until a sign-off comes back clean: one that reports no
   corrections, or is marked Done with no note asking for changes, is step 2, and the landing
-  runs next.
-- The step landing the project folder resolved (merged) → replan: keep every step by
-  `keepId` and append the milestone steps exactly as *Project jobs* → "Ready" describes
+  runs next. After a correct-course, the decompose re-run keeps its `fixed` and `reason` (read them from
+  `jobFile`'s `.steps[].inputs`, since `currentSteps` leaves out a resolved step's inputs) and adds
+  the line `Sign-off re-run of the correct-course decompose in step <id>` to its `context`, the
+  new sign-off keeps the correct-course shape (*Project jobs* → "Correct-course", step 4), and
+  the pending landing step's `inputs.approach` is patched to the re-run's `fixed`.
+- The step landing the project folder, or a correct-course, resolved (merged) → replan: keep every step by
+  `keepId` and append, for each milestone no kept `meta.job` already holds, the milestone steps exactly as *Project jobs* → "Ready" describes
   (acceptance IDs in `goal`, a check `meta.session` between milestones and the closing
   "Check the project" one, the appended Repo/folder/Acceptance line), built from the
   `project.decompose` output's `milestones[]` (in `currentSteps`, or `jq` it out of
   `jobFile`) — the latest decompose run's, when there were several — and the closing
   session's success criteria from the merged `brief.md`. Both match the merged folder,
-  because the landing wrote it byte for byte.
+  because the landing wrote it byte for byte. An empty `milestones[]` still appends the closing
+  "Check the project", unless the plan already keeps one.
+- A "Check M<n>" session in a project's parent job (the one holding the milestone `meta.job`
+  steps) settles with `wantsReplan: true`, or with `corrections`, a `report` or a `note` saying
+  a later milestone must change scope or order, be dropped, or that a milestone is missing; or
+  `mode === "replan"` with `userFeedback` asking the same in such a job → correct-course (see
+  *Project jobs* → "Correct-course"). A change to only the next milestone's brief counts too,
+  because the brief lives in `roadmap.md`.
 
 Load `submit_continue` alongside the others:
 ```
@@ -302,10 +313,23 @@ The sign-off is where the user reads the folder, and sees the style tile, before
 **Ready → one `meta.job` per remaining milestone.** For each milestone in `roadmap.md` that `progress.md` doesn't record as landed and that isn't marked dropped, in `Depends on` order, emit:
 
 - a `meta.job` step with `inputs: {title: <the milestone title, which starts with its ID>, brief: <its brief from roadmap.md, verbatim>}`, a `goal` naming its acceptance feature IDs, and `workspace: {"kind":"none"}`;
-- then, unless it is the last milestone, a `meta.session` titled "Check M<n>", `workspace: {"kind":"readonly","repoCwd":<repo>}`, whose `inputs.prompt` tells the user how to check that M<n> landed: walk through the test steps of its acceptance feature IDs in `docs/projects/<slug>/features.json` against the repo, and list anything that should change the next milestone's brief. The next milestone starts when the user marks it done;
+- then, unless it is the last milestone, a `meta.session` titled "Check M<n>", `workspace: {"kind":"readonly","repoCwd":<repo>}`, whose `inputs.prompt` tells the user how to check that M<n> landed: walk through the test steps of its acceptance feature IDs in `docs/projects/<slug>/features.json` against the repo, and list anything that should change the next milestone's brief; when a later milestone should change, be dropped, or a milestone is missing, report back with `wantsReplan: true`, naming the milestone and why. The next milestone starts when the user marks it done;
 - after the last milestone's `meta.job`, a `meta.session` titled "Check the project", `workspace: {"kind":"readonly","repoCwd":<repo>}`, whose `inputs.prompt` lists `brief.md`'s success criteria verbatim from the merged file (`git show origin/<base>:docs/projects/<slug>/brief.md`), then tells the session to read `docs/projects/<slug>/features.json` when it starts and walk the user through the steps of every entry not marked dropped that is a `quality` entry or is still `passes: false` at that point — not a list you write now, since every feature is still `passes: false` when this is planned — and asks the user to say what doesn't hold. It resolves when the user marks it Done or the session reports back.
 
 A child's planner sees only its brief. Append one line with whichever of these the brief lacks — `Repo: <owner>/<name> (<abs path>). Project folder: docs/projects/<slug>/. Acceptance: F-003, F-004.` — and otherwise leave it as written.
+
+**Correct-course — reshape the unfinished milestones.** When a finished milestone shows the roadmap is wrong (the fifth step-review point), `submit_plan` a replan that keeps what landed and re-decomposes the rest:
+
+1. Keep every resolved step under the resolved-keep rule, so a finished milestone is `{keepId, type: "action", action: "meta.job"}`. Keep a started (`childJobId`) unresolved `meta.job` as a `meta.job` too.
+2. Drop every pending milestone `meta.job`, every pending "Check M<k>" session and the pending "Check the project" session. The exception is a pending check session that directly follows a resolved or started milestone `meta.job` kept in step 1: keep it. That is its "Check M<k>", or "Check the project" when it is the last milestone. Where steps 3-5 go:
+   - With a milestone running, after its kept check, so the correct-course lands only once that milestone has settled and been checked.
+   - On the replan-mode trigger with none running, after the last kept step.
+   - Otherwise, right after the session that triggered it.
+3. Append `project.decompose` with `inputs: {slug, fixed: [<every milestone progress.md records as landed, plus those of the resolved and the started meta.job steps kept in step 1>], reason: "<the session's report, note or corrections verbatim> (from step <id>)", context: "base: <base>"}` (on the replan-mode trigger, `reason` is `userFeedback` verbatim and `(from replan feedback)`) and `workspace: {"kind":"readonly","repoCwd":<repo>}`. It returns `roadmap.md` with the fixed milestones byte for byte, and `progress.md` with one correct-course line recording why. A milestone that is still running is fixed too, so decompose leaves it as it is and out of `milestones[]`.
+4. Append a `meta.session` titled exactly "Sign off docs/projects/<slug>/", `workspace` readonly on the repo, whose `inputs.prompt` has the session read decompose's `files[]` out of `<jobFile>` with jq, show `roadmap.md` and `progress.md` each as a diff against `git show origin/<base>:docs/projects/<slug>/<file>`, and report back with `corrections`, or approve. Its corrections fall under the sign-off bullet above (`roadmap.md` → decompose).
+5. Append a landing `code.orchestrate-pr` step in the repo, branch `docs/correct-course-<slug>-m<n>`, with `proposedPreapprovals: {spec: "skip", push: true, openPr: true}`. Its approach: write every `files[]` entry from the newest `project.decompose` output byte for byte; before committing, check that each fixed milestone, which the approach names literally (`fixed milestones: M1, M7, M2`, the same list as step 3's), has the same `roadmap.md` section, heading line to the next milestone heading, as `origin/<base>`, and `fail` naming the milestone if not; change nothing else.
+
+Decompose clarifications follow the clarifications bullet. Once the landing step merges, the landing bullet appends the milestone steps from the newest decompose `milestones[]`, which leaves out landed and dropped milestones. The preview names the session that triggered it and the milestones it expects to change.
 
 **Trace every milestone to feature IDs.** Each milestone step names its IDs; shaping steps are exempt, because the IDs don't exist yet. Put the milestone → feature mapping and the folder files you read in `findings`. A feature not marked dropped that no milestone covers is a `risks` line, not something to patch here.
 
@@ -455,7 +479,7 @@ Set `inputs.lenses` to include `"ux"` only on a step whose deliverable is a user
 
 The daemon rejects any submission where a non-cancelled step is neither kept nor dropped, and any submission with overlap (an id both kept and dropped) or unknown ids. There is no implicit cancellation — omission is a bug. The daemon shows a diff (`✓ ~ + ✗`) and the user approves the reconciliation.
 
-**A step with `state: "resolved"` is history — keep it verbatim.** It already ran: its session's work is done, its output is recorded, its PR exists. So for a resolved step you may ONLY emit `keepId` and its `type` — leave every other field out. Rewording its `title`/`goal`/`approach`, swapping its `action`, or putting its id in `drops` is rejected — that would rewrite the record of what actually happened, and the user reads the timeline of those steps to judge your amendment. If resolved work needs revisiting, propose a **new** step for the follow-up; the completed one stays as it is. Steps in `failed`, `declined` or `replan_requested` state carry no such restriction — replanning around those is the point of an amendment, so patch or drop them freely.
+**A step with `state: "resolved"` is history — keep it verbatim.** It already ran: its session's work is done, its output is recorded, its PR exists. So for a resolved step you may ONLY emit `keepId`, its `type`, and its `action` (or `controller` for an orchestrated step), all unchanged — leave every other field out. The daemon rejects a keep of a started `meta.job` that doesn't restate `action: "meta.job"`, so read them from `currentSteps` or `jobFile`'s `.steps[]`. Rewording its `title`/`goal`/`approach`, swapping its `action`, or putting its id in `drops` is rejected — that would rewrite the record of what actually happened, and the user reads the timeline of those steps to judge your amendment. If resolved work needs revisiting, propose a **new** step for the follow-up; the completed one stays as it is. Steps in `failed`, `declined` or `replan_requested` state carry no such restriction — replanning around those is the point of an amendment, so patch or drop them freely.
 
 One replan shape: **keep** the completed investigation step (with its `keepId`) and append new follow-up PR / `write.*` / `meta.session` steps its findings unlocked; **drops** stays empty.
 
