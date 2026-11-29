@@ -121,6 +121,14 @@ async function navigate(page: Page, surface: string, detail: boolean): Promise<s
   return undefined;
 }
 
+// hydrate() lets the daemon's stored mode beat cr:mode, and a state's first cell seeds it for the rest.
+async function setDaemonMode(baseUrl: string, scheme: Scheme): Promise<void> {
+  const res = await fetch(`${baseUrl}/api/preferences`, {
+    method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: scheme }),
+  });
+  if (!res.ok) throw new HarnessError(`could not set daemon mode: ${res.status}`);
+}
+
 async function captureCell(
   browser: Browser, baseUrl: string, dir: string, args: { surface: string; detail: boolean },
   state: State, viewport: { width: number; height: number }, scheme: Scheme,
@@ -148,11 +156,14 @@ async function captureCell(
   });
   page.on('pageerror', (e) => consoleErrors.push(e.message));
   try {
+    if (!settlesOffline) await setDaemonMode(baseUrl, scheme);
     await page.goto(baseUrl, { waitUntil: settlesOffline ? 'domcontentloaded' : 'networkidle' });
     cell.error = await navigate(page, args.surface, args.detail);
     if (settlesOffline) await page.waitForTimeout(500);
     else await page.waitForLoadState('networkidle');
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const mode = await page.evaluate(() => document.documentElement.dataset.mode);
+    if (mode !== scheme) throw new HarnessError(`rendered data-mode=${mode}, expected ${scheme}`);
     const fonts = await page.evaluate(fontScan);
     cell.probes = {
       overflow: await page.evaluate(overflowScan),
