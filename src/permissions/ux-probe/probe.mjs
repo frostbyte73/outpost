@@ -9,15 +9,21 @@ const USAGE = 'usage: outpost-ux-probe [--width N] [--height N] [--color-scheme 
 export async function probe({ url, chromium, openLocalPage, isSameOrigin, RefusedError, axeSource, width, height, colorScheme, timeoutMs = 30_000, maxTabs = 200 }) {
   const { page, origin, throwIfBlocked, close } = await openLocalPage({ url, chromium, width, height, colorScheme, timeoutMs });
   try {
-    const violations = await axeViolations(page, axeSource);
-    const walk = await keyboardWalk(page, maxTabs);
-    violations.push(...walk.violations);
+    const { violations, tabOrder } = await probePage(page, { axeSource, maxTabs });
     throwIfBlocked();
     if (!isSameOrigin(page.url(), origin)) throw new RefusedError(`refused: page ended at ${page.url()}`);
-    return { url, violations, tabOrder: walk.tabOrder };
+    return { url, violations, tabOrder };
   } finally {
     await close();
   }
+}
+
+/** Runs the WCAG 2.2 AA and keyboard checks on an already-loaded page; the caller owns its lockdown. */
+export async function probePage(page, { axeSource, maxTabs = 200 }) {
+  const violations = await axeViolations(page, axeSource);
+  const walk = await keyboardWalk(page, maxTabs);
+  violations.push(...walk.violations);
+  return { violations, tabOrder: walk.tabOrder };
 }
 
 async function axeViolations(page, axeSource) {

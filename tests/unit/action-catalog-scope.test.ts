@@ -66,6 +66,7 @@ describe('controller scope', () => {
       'code.resolve-conflicts',
       'code.review-diff',
       'code.review-ui',
+      'code.review-ux',
       'code.review-visual',
       'code.security-review',
       'code.spec',

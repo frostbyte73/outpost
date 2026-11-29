@@ -15,6 +15,7 @@ outpost:
     - code.security-review
     - code.review-ui
     - code.review-visual
+    - code.review-ux
     - code.triage-pr-comments
     - code.fix-pr-comment
     - code.reply-pr-comments
@@ -155,7 +156,8 @@ as part of its condition.
 | 3 | `artifacts.spec` present, no `artifacts.implPlan`, and `gateApproved === true` or `preapprovals.spec === "auto"` | the plan round writes `implPlan` | `self-round` as `code.plan` | `plan` |
 | 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` — as `code.implement-ui` when `inputs.lenses` includes `visual` | `implement` |
 | 4v | `visualLoop` present and not `kept` | `visualLoop.kept` | the visual loop, §3c — its rows V0-V9 come before row 5 | `review` |
-| 5 | `artifacts.implementation` present, the current pass has no lenses out and no `artifacts.review` for it (§3a) | you dispatch them | `dispatch` the review lenses at your worktree | `review` |
+| 4u | `inputs.lenses` includes `ux`, `artifacts.implementation` present, no `artifacts.uxCapture` and no `artifacts.uxApp` | the capture round writes either | `self-round` as `code.implement`, note `ux capture: <the flows to walk, from ux-flows.md or the spec's acceptance criteria>` (§3a) | `review` |
+| 5 | `artifacts.implementation` present, the current pass has no lenses out and no `artifacts.review` for it (§3a) | you dispatch them | `dispatch` the review lenses at your worktree — on pass 1 with the ux lens on, `code.review-ux` too | `review` |
 | 6 | Every lens dispatch for the current pass has settled, `artifacts.review` not yet written for it | this turn's submit writes `review` | synthesize **on this turn**, write `artifacts.review` | `review` |
 | 7 | `artifacts.review` reports blocking findings for pass *n*, `artifacts.reviewFixes` records no pass *n* | the fix round writes `reviewFixes` for pass *n* | `self-round` as `code.implement`, findings verbatim in `note` | `review` |
 | 8a | `artifacts.review` clean for the current pass, `preapprovals.push`, `preapprovals.landing !== "direct"`, the branch is not on origin | the push lands and `head-moved` wakes you | draft the commit and push yourself (§3b) | `implement` |
@@ -301,6 +303,24 @@ every pass.
 §3c loop, and never otherwise — not from the diff's shape and not on a mid-step request (the
 daemon refuses it without the lens; a user who wants one mid-step is a `replan`). Rows 5-7 still
 run `code.review-diff` after the visual loop keeps its best round.
+
+`code.review-ux` is the same kind of lens, but a single pass rather than a loop. It runs exactly
+when `inputs.lenses` includes `ux`, once, in pass 1's fan-out beside `code.review-diff`. The lens
+can't drive a browser, so row 4u first binds a `code.implement` round to capture the flows: it
+writes `artifacts.uxCapture` (the `ui:flows` manifest), or `artifacts.uxApp` for a repo without
+`ui:flows` (`{appUrl, paths}` of a server the user already runs, or `none: <why>`). Dispatch it
+with `inputs.capture` (the parsed `uxCapture`) or `inputs.appUrl`/`inputs.paths` (from `uxApp`),
+and `context: {goal, spec, implPlan, uxFlows}` (`uxFlows` is the project's `ux-flows.md` when it
+has one). With `uxApp` set to `none: …`, skip the lens and say why in `artifacts.review`. Its
+`error` findings are blocking in row 6 like any other; later passes run `code.review-diff` alone,
+which checks the fixes. The daemon refuses it without the lens, after a done pass or while one
+is in flight, and twice in one move, and a mid-step request for one is a `replan`.
+
+```
+{ action: "code.review-ux", brief: "ux pass 1 — <the flows and what they're for> …", workspace: { kind: "none" },
+  inputs: { worktreePath: "<your worktree>", capture: <artifacts.uxCapture, parsed>,
+            context: { goal: "…", spec: "<artifacts.spec>", implPlan: "<artifacts.implPlan>", uxFlows: "…" } } }
+```
 
 Record in `artifacts.review` which lenses you ran, so a cold-resumed you doesn't re-litigate
 the choice.

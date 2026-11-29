@@ -18,9 +18,9 @@
     },
     "lenses": {
       "type": "array",
-      "items": { "enum": ["visual"] },
+      "items": { "enum": ["visual", "ux"] },
       "uniqueItems": true,
-      "description": "Extra review loops to run. 'visual' builds with code.implement-ui and loops code.review-visual over a screenshot matrix until it ships or stops improving. Set it when the step's deliverable is how a PWA screen looks; it is never inferred from the diff."
+      "description": "Extra review lenses to run. 'visual' builds with code.implement-ui and loops code.review-visual over a screenshot matrix until it ships or stops improving; set it when the step's deliverable is how a PWA screen looks. 'ux' captures the task flows with ui:flows (or a local URL the user serves) and runs code.review-ux once, on review pass 1, beside code.review-diff; set it when the deliverable is a user-facing flow. Neither is ever inferred from the diff."
     },
     "surface": {
       "type": "string",

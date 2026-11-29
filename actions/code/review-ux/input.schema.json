@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code.review-ux input",
+  "type": "object",
+  "required": ["worktreePath"],
+  "oneOf": [
+    { "required": ["capture"], "not": { "required": ["appUrl"] } },
+    { "required": ["appUrl", "paths"], "not": { "required": ["capture"] } }
+  ],
+  "properties": {
+    "worktreePath": {
+      "type": "string",
+      "description": "Absolute path of the worktree holding the change. Dispatch with workspace {\"kind\":\"none\"}."
+    },
+    "capture": {
+      "type": "object",
+      "description": "The manifest `npm run ui:flows -- --json` printed: each flow replayed step by step, with a screenshot and outpost-ux-probe findings per step.",
+      "required": ["flows"],
+      "properties": {
+        "head": { "type": "string" },
+        "worktree": { "type": "string" },
+        "flows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "steps"],
+            "properties": {
+              "name": { "type": "string" },
+              "goal": { "type": "string" },
+              "steps": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["n", "label", "do", "width", "violations", "tabOrder"],
+                  "properties": {
+                    "n": { "type": "integer" },
+                    "label": { "type": "string" },
+                    "do": { "enum": ["land", "click", "fill", "press", "goto"] },
+                    "width": { "type": "integer" },
+                    "shot": { "type": "string", "description": "File name under the screenshots dir; served at /api/screenshots/<shot>." },
+                    "error": { "type": "string" },
+                    "violations": { "type": "array", "items": { "type": "object" } },
+                    "tabOrder": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "markdown": { "type": "string" }
+      }
+    },
+    "appUrl": {
+      "type": "string",
+      "pattern": "^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\])(:[0-9]{1,5})?(/.*)?$",
+      "description": "A local app the user is already serving, for a repo without ui:flows. Probed live."
+    },
+    "paths": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^/" },
+      "description": "Paths under appUrl to probe and screenshot, in flow order."
+    },
+    "context": {
+      "type": "object",
+      "properties": {
+        "goal": { "type": "string" },
+        "spec": { "type": "string" },
+        "implPlan": { "type": "string" },
+        "uxFlows": { "type": "string", "description": "The project's ux-flows.md, when it has one." }
+      }
+    }
+  },
+  "additionalProperties": false
+}

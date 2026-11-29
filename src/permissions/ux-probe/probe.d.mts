@@ -1,4 +1,4 @@
-import type { BrowserType } from '@playwright/test';
+import type { BrowserType, Page } from '@playwright/test';
 import type { LocalPage, OpenOptions, RefusedError } from '../screenshot/capture.mjs';
 
 export interface ProbeOptions {
@@ -23,10 +23,15 @@ export interface Violation {
   evidence: string;
 }
 
-export interface ProbeResult {
-  url: string;
+export interface PageProbeResult {
   violations: Violation[];
   tabOrder: string[];
 }
 
+export interface ProbeResult extends PageProbeResult {
+  url: string;
+}
+
 export function probe(opts: ProbeOptions): Promise<ProbeResult>;
+
+export function probePage(page: Page, opts: { axeSource: string; maxTabs?: number }): Promise<PageProbeResult>;

@@ -1,6 +1,7 @@
 import type { NextMove, OrchestratedStep } from '../work/work-types.js';
 import { workspaceError } from '../work/workspace.js';
 import { GATED_PREAPPROVALS, reviewClears, type EffectivePreapprovals } from '../work/preapprovals.js';
+import { UX_REVIEW, uxLensOn } from './ux-lens.js';
 import { VISUAL_REVIEW, visualLensOn, visualLoop } from './visual-loop.js';
 
 // Counts UNPRODUCTIVE self-rounds in a row — ones that neither moved `phase` nor changed the
@@ -112,6 +113,21 @@ function visualReviewRefusal(step: OrchestratedStep): string | undefined {
   return undefined;
 }
 
+// One pass, not a loop.
+function uxReviewRefusal(step: OrchestratedStep): string | undefined {
+  if (!uxLensOn(step)) {
+    return '`code.review-ux` runs only when the planner set `inputs.lenses` to include `ux`, '
+      + "and this step's inputs don't. `code.review-diff` is the review here; if the user asked for a "
+      + 'UX review, `replan` with that request.';
+  }
+  const pass = step.dispatches.find((d) => d.action === UX_REVIEW && d.status !== 'failed');
+  if (pass) {
+    return `\`code.review-ux\` is one pass, and this step already has one (${pass.id}, ${pass.status}). `
+      + 'Later review passes run `code.review-diff` only; a failed pass is retried with `retryOf`.';
+  }
+  return undefined;
+}
+
 export const SPEC_GATED_ACTIONS: readonly string[] = ['code.plan', 'code.implement'];
 
 // Steps already past the spec before this existed are stamped once at load (jobs-migrate.ts).
@@ -198,6 +214,9 @@ export function validateNext(
     if (move.dispatches.filter((d) => d.action === VISUAL_REVIEW).length > 1) {
       return { kind: 'reject', reason: 'one `code.review-visual` per dispatch: every entry would judge the same snapshot' };
     }
+    if (move.dispatches.filter((d) => d.action === UX_REVIEW).length > 1) {
+      return { kind: 'reject', reason: 'one `code.review-ux` per dispatch: the ux lens is a single pass' };
+    }
     const byKey = new Map(step.dispatches.map((d) => [briefKey(d.action, d.brief), d]));
     const byId = new Map(step.dispatches.map((d) => [d.id, d]));
     // A target that's already been named by a retry is no longer the most recent attempt —
@@ -229,6 +248,10 @@ export function validateNext(
       }
       if (d.action === VISUAL_REVIEW) {
         const refusal = visualReviewRefusal(step);
+        if (refusal) return { kind: 'reject', reason: refusal };
+      }
+      if (d.action === UX_REVIEW) {
+        const refusal = uxReviewRefusal(step);
         if (refusal) return { kind: 'reject', reason: refusal };
       }
       if (d.retryOf) {

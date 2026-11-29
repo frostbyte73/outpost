@@ -102,6 +102,8 @@ The controller's visual loop binds you three more ways, told apart by `boundNote
 - **`restore snapshot <best> from <latest>`** — put the worktree back on `<best>` and nothing else. For each line of `git diff --no-renames --name-status <latest> <best>` (each line is a single A, M or D path), Write the file's content from `git show <best>:<path>`. A path `<best>` doesn't have can't be deleted from this round. List it under `could not restore` in `implementation`. Don't improvise any other restore, then capture.
 - **`re-capture after manual deletion`** or **`re-capture: the last snapshot failed`**: change nothing. Run `ui:matrix` and report its manifest in `uiMatrix`. The submit's snapshot is what the loop was missing.
 
+A `ux capture` note is `code.implement`'s Step 2b. Follow it there.
+
 ## Journal a blocker
 
 ```

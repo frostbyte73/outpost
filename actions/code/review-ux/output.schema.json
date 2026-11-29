@@ -1,0 +1,53 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code.review-ux output",
+  "type": "object",
+  "required": ["verdict", "findings", "walkthroughs", "summary"],
+  "properties": {
+    "verdict": { "enum": ["ship", "dont-ship"] },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["kind", "element", "evidence", "severity"],
+        "properties": {
+          "kind": { "enum": ["heuristic", "walkthrough", "wcag"] },
+          "criterion": { "type": "string", "description": "A WCAG success criterion (\"1.4.3\") for wcag, H1-H10 for heuristic." },
+          "element": { "type": "string", "description": "A CSS selector or the element's visible label." },
+          "evidence": { "type": "string" },
+          "severity": { "enum": ["error", "warn", "info"] },
+          "flow": { "type": "string" },
+          "step": { "type": "integer" },
+          "cites": { "type": "array", "items": { "type": "string" } }
+        },
+        "if": { "properties": { "kind": { "enum": ["heuristic", "wcag"] } } },
+        "then": { "required": ["criterion"] }
+      }
+    },
+    "walkthroughs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["flow", "steps"],
+        "properties": {
+          "flow": { "type": "string" },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["n", "label", "saw", "outcome", "cites"],
+              "properties": {
+                "n": { "type": "integer" },
+                "label": { "type": "string" },
+                "saw": { "type": "string" },
+                "outcome": { "enum": ["ok", "friction", "blocked", "not-walked"] },
+                "cites": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          }
+        }
+      }
+    },
+    "summary": { "type": "string", "description": "Markdown: verdict line, findings by severity, each walkthrough with its step screenshots." }
+  }
+}

@@ -340,12 +340,15 @@ For each step you emit, fill the fields the catalog requires for its `type`. Ref
     "approach": "...",                                  // 2-3 paragraphs naming files/functions
     "risks": "..."                                      // optional bullets
     // "lenses": ["visual"], "surface": "cockpit"       // only when the deliverable is how a PWA screen looks
+    // "lenses": ["ux"]                                 // only when the deliverable is a user-facing flow
   },
   "workspace": { "kind": "writable", "repoCwd": "/path/to/api-server", "branch": "fix/dropping-rpc" }
 }
 ```
 
 Set `inputs.lenses: ["visual"]` (and `inputs.surface`, the `ui:matrix` key) only on a step whose deliverable is how a PWA screen looks. The controller then builds it with `code.implement-ui` and loops a screenshot review until it ships. A step that touches PWA code for behaviour gets no lens. This is the only way the visual review runs: the controller never infers it from the diff.
+
+Set `inputs.lenses` to include `"ux"` only on a step whose deliverable is a user-facing flow: a new screen, form or task path, usually in a project with a `ux-flows.md`. The controller then captures those flows and runs `code.review-ux` once beside the code review: task walkthroughs, Nielsen's heuristics and WCAG 2.2 AA, with evidence per finding. It can be combined with `visual`. Like `visual`, it never runs unless you set it.
 
 ```jsonc
 // A review of somebody else's PR: one controller action owns it end to end — fan out the

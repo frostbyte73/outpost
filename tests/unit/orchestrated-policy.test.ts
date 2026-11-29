@@ -9,6 +9,7 @@ const info: ActionInfo = {
   sideEffects: (a) => ({
     'code.review-diff': 'none',
     'code.review-visual': 'none',
+    'code.review-ux': 'none',
     'code.implement': 'worktree-edit',
     'code.fix-ci': 'external-write',
     'code.merge-pr': 'external-write',
@@ -418,5 +419,25 @@ describe('the visual loop', () => {
     expect(unkeptVisualLoop(exhausted(), push)).toContain('s1');
     expect(unkeptVisualLoop(visual([snap('s1')], []), push)).toBeDefined();
     expect(unkeptVisualLoop(exhausted('tree-s1'), push)).toBeUndefined();
+  });
+});
+
+describe('the ux lens', () => {
+  const entry = { action: 'code.review-ux', brief: 'ux pass 1', workspace: { kind: 'none' as const } };
+  const review: NextMove = { kind: 'dispatch', dispatches: [entry] };
+  const ux = (dispatches: Dispatch[] = []) => step({ inputs: { lenses: ['ux'] }, dispatches });
+
+  it('runs only when the planner asked for it', () => {
+    expect(validateNext(step(), review, info).kind).toBe('reject');
+    expect(validateNext(ux(), review, info).kind).toBe('allow');
+  });
+
+  it('runs once: refused after a done or in-flight pass and twice in one move, but a failed one can be retried', () => {
+    expect(validateNext(ux([dispatch({ id: 'u1', action: 'code.review-ux', brief: 'ux pass 1, earlier' })]), review, info).kind).toBe('reject');
+    const running = dispatch({ id: 'u1', action: 'code.review-ux', brief: 'ux pass 1', status: 'running' });
+    expect(validateNext(ux([running]), { kind: 'dispatch', dispatches: [{ ...entry, brief: 'ux pass 1, again' }] }, info).kind).toBe('reject');
+    expect(validateNext(ux(), { kind: 'dispatch', dispatches: [entry, { ...entry, brief: 'other' }] }, info).kind).toBe('reject');
+    const failed = dispatch({ id: 'u1', action: 'code.review-ux', brief: 'ux pass 1', status: 'failed' });
+    expect(validateNext(ux([failed]), { kind: 'dispatch', dispatches: [{ ...entry, retryOf: 'u1' }] }, info).kind).toBe('allow');
   });
 });

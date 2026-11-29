@@ -117,6 +117,43 @@ addressed pass 2
 Also refresh `artifacts.implementation` so it describes the code as it now stands, and write a
 `commitMessage` for this round's diff as usual.
 
+## Step 2b — When this round is a UX capture
+
+A step whose planner set `inputs.lenses` to include `ux` gets reviewed by `code.review-ux`, which
+can't drive a browser. So the controller binds you once, with a `boundNote` starting `ux capture`,
+to record the flows it will judge. This round edits no source files. Skip Steps 2, 2a and 3, and
+leave `implementation` and `commitMessage` alone.
+
+1. Write `/tmp/outpost-ux-flows-<stepId>.json`, one flow per task the note names, taken from
+   the project's `ux-flows.md` or the spec's acceptance criteria. Read selectors from the code you
+   wrote:
+
+   ```json
+   { "flows": [ { "name": "Approve a spec", "goal": "…", "steps": [
+     { "do": "click", "target": ".o-sidebar-item[data-surface=\"tracked\"]", "label": "Open Tracked" },
+     { "do": "fill", "target": "textarea", "value": "looks good", "label": "Type feedback" },
+     { "do": "press", "key": "Enter", "label": "Submit" } ] } ] }
+   ```
+
+   `do` is `click`, `fill`, `press` or `goto` (a `path` on the served origin). At most 6 flows
+   of 10 steps each. The app is the seeded test daemon (`tests/ui-check/seed.ts`), so a flow can
+   only reach what that seed holds.
+2. Run `npm run --silent ui:flows -- --flows /tmp/outpost-ux-flows-<stepId>.json --json`. It
+   replays each flow at 375 and 1440 px, with a screenshot and `outpost-ux-probe` findings at
+   every step.
+3. A step `error` that comes from your flows file, such as a selector that matches nothing,
+   means fixing the file and running it again. So does exit 3, which means the file itself is
+   invalid (bad JSON, too many flows or steps, a step missing a field) and the message says
+   what. Make at most two attempts. An error that is the UI's own fault stays in the manifest:
+   the lens reports it.
+4. Submit the printed JSON as `artifacts.uxCapture`, then `next: {kind:"self-round"}`.
+
+In a repo without a `ui:flows` script, write `artifacts.uxApp` instead. That's
+`{"appUrl": "http://localhost:<port>", "paths": [...]}`, but only if a server the user already
+runs answers on localhost. Never start one. Otherwise write `none: <why>`. If `ui:flows` itself
+fails (exit 2: the daemon or Chromium wouldn't start), write `uxApp` as
+`none: harness failed: <its message>`.
+
 ## Step 3 — Self-review the diff, then check it against `SHARED-style.md`
 
 This is a hygiene pass over your own work, not the review — a fresh session does that in

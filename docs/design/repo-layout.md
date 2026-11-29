@@ -92,6 +92,7 @@ src/
   actions/               # registry + types; install.ts, scorecard.ts, improvement-pack.ts, proposal-intake.ts, skill-diff.ts
   steps/                 # step handlers: action.ts, orchestrated{,-policy,-inbox}.ts
     visual-loop.ts         # the visual lens's score ledger: best pass, when the loop ends, whether the best was kept
+    ux-lens.ts             # whether the planner asked for the ux lens
   jobs/                  # lifecycle.ts
 
   pwa/                   # static client (plain ES modules, no bundler); DESIGN.md lives here
