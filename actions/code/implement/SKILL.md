@@ -20,7 +20,7 @@ You're running in the worktree `code.orchestrate-pr` owns, bound to the *initial
 
 This skill handles the initial round. **This same session runs every later round** — when review comments arrive it is rebound to `code.triage-pr-comments`, and each fix round to `code.fix-pr-comment`. So leave your reasoning legible in the conversation as you work (why the code is shaped this way, tradeoffs you weighed) — future rounds inherit this context, and it's what lets a one-line review fix stay a one-line fix.
 
-The worktree is a fresh branch under `~/.outpost/worktrees/<stepId>/`. Your cwd is already inside it. You can `Edit`, `Write`, and run any `Bash` command that doesn't move the branch.
+The worktree is a fresh branch under `~/.outpost/worktrees/<stepId>/`. Your cwd is already inside it — never `cd`. Make every file change with `Edit` / `Write`. Bash takes **one plain command per call**: the allowlist denies `&&`/`;` chains, pipes and redirects (`| tail`, `| grep`, `2>&1`), inline interpreters (`node -e`, `python3` heredocs, `perl -pi`, `sed -i`), and `npx`. Validate JSON with `jq empty <file>`.
 
 **Never run `git add`, `git commit`, `git push`, `git tag`, `gh pr create`, or any command that stages, commits, or publishes the branch.** If the plan or your instincts push you toward "commit and open the PR", stop — that's the user's job, deliberately. Pending changes in the worktree IS the "PR isn't finished yet" signal. Read-only git (`git status`, `git diff`, `git log`, `git fetch`, `git rebase` only if needed) is fine.
 
@@ -89,7 +89,7 @@ Don't expand scope. A bug fix fixes the bug; it doesn't refactor the surrounding
 
 **When the dependency is vendored as a git submodule, bumping it is also yours** — that's a gitlink move, and it has a specific sanctioned sequence (`git update-index --cacheinfo`, NOT `git -C <path> checkout`, which is denied). Read `cat ~/.outpost/actions/SHARED-submodules.md` before your first attempt, not after it fails.
 
-Run the project's tests at least once before declaring done. If the repo has linting or type-checking, run that too. The command lives in the repo's `CLAUDE.md` / `README.md` / `package.json` scripts — use what the repo defines, not a guess.
+Run the project's tests at least once before declaring done. If the repo has linting or type-checking, run that too. The command lives in the repo's `CLAUDE.md` / `README.md` / `package.json` scripts — use what the repo defines, not a guess, and call it through that entrypoint with file arguments (`npm run test:unit -- <files>`), never the underlying runner directly (`npx vitest run`, `npx playwright test` are denied).
 
 ## Step 2a — When this round is addressing review findings
 
