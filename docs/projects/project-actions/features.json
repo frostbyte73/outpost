@@ -483,7 +483,7 @@
       "A feature backed only by unit tests stays passes:false",
       "git log on features.json shows no other action setting passes:true"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "id": "F-042",
