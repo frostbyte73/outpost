@@ -15,7 +15,9 @@ band, and never keep a fact a later job needs anywhere else.
 |---|---|---|---|
 | `brief.md` | Problem, audience, appetite (time budget), no-gos, rabbit holes, success criteria. | ≤ 1 page | `project.shape` |
 | `features.json` | The acceptance list — one entry per user-visible behaviour (schema below). | as many entries as behaviours, no more | `project.requirements` |
-| `DESIGN.md` + tokens | Visual and UX language; tokens as `tokens.json` or `tokens.css` beside it. | ≤ ~150 lines | `design.*` |
+| `DESIGN.md` + tokens | Visual language; tokens as `tokens.json` or `tokens.css` beside it. | ≤ ~150 lines | `design.language` |
+| `ux-flows.md` | User goals, task flows, navigation, an ASCII wireframe per main screen, each component's empty/loading/error/populated states, acceptance criteria as what a person sees. | ≤ ~200 lines | `design.ux-flows` |
+| `gameplay.md` | Games only: core loop, mechanics, tuning tables with real numbers, win and lose, the vertical slice as what a player can do. | ≤ 1 page (80 lines) | `design.gameplay` |
 | `architecture.md` | Components, data flow, key interfaces and where each lives. | ≤ ~150 lines | `arch.*` |
 | `decisions/NNNN-<slug>.md` | One ADR per decision: context, decision, consequences. | ≤ ~40 lines each | whoever decides |
 | `roadmap.md` | Milestones as a dependency graph, each with a standalone `meta.job` brief and its acceptance feature IDs. | ≤ ~1 screen per milestone | `project.decompose` |

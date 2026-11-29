@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "design.gameplay input",
+  "type": "object",
+  "required": ["slug"],
+  "properties": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "Folder name under docs/projects/; brief.md must already exist there or in previousSteps and describe a game." },
+    "context": { "type": "string", "description": "Anything else the planner knows: a reference game, a session length, the input device." }
+  },
+  "additionalProperties": false
+}
