@@ -1181,7 +1181,8 @@ export class WorkEngine {
       for (const s of j.steps) {
         if (s.type !== 'orchestrated' || isTerminalStep(s)) continue;
         const round = s.pendingRound;
-        if (s.sessionId && s.state === 'running' && round && !round.delivery && !this.opts.interactive?.isInteractive(s.sessionId)) {
+        // Driven sessions too: a round never delivered refuses every move after hand-back
+        if (s.sessionId && s.state === 'running' && round && !round.delivery) {
           const sessionId = s.sessionId;
           void this.resumeControllerRound(j.id, s.id, round.action, round.note, round.id)
             .catch((error) => this.onApiStop(sessionId, (error as Error).message));

@@ -1636,3 +1636,19 @@ describe('onStepRetry — orchestrated round state', () => {
     })).not.toThrow();
   });
 });
+
+describe('reconcilePendingLaunches — undelivered round on a driven session', () => {
+  it('re-drives the round so the session can report after hand-back', async () => {
+    const interactive = { isInteractive: () => true, set() {} };
+    const { engine, queue, resumed } = makeEngine({ interactive });
+    const jobId = seedOrchestratedJob(queue, engine, [orchestratedStep('o1', 'code.orchestrate-pr', [], {
+      pendingRound: { id: 'r1', action: 'code.orchestrate-pr' },
+    } as Partial<OrchestratedStep>)]);
+
+    engine.reconcilePendingLaunches();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(resumed).toContain('o1-sess');
+    expect(orchestratedStepOf(queue, jobId, 'o1').pendingRound?.delivery).toBeDefined();
+  });
+});
