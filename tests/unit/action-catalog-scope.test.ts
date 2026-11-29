@@ -25,6 +25,7 @@ describe('plannable scope', () => {
       'code.review-diff',
       'code.review-ui',
       'code.security-review',
+      'design.language',
       'meta.job',
       'meta.session',
       'meta.wait',

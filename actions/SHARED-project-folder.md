@@ -56,8 +56,9 @@ completion is exactly what this field exists not to trust.
 
 ## How the folder lands
 
-The `project.*` actions are read-only. None of them edits the tree: each returns the files it
-wrote as its step output, and a later `code.orchestrate-pr` step commits them.
+The `project.*` and `design.*` actions are read-only. None of them edits the tree: each
+returns the files it wrote as its step output, and a later `code.orchestrate-pr` step commits
+them.
 
 - The `output` passed to `submit_step_output` is a JSON string:
   `{"slug": "<slug>", "files": [{"path": "docs/projects/<slug>/brief.md", "content": "…"}], "summary": "<1–3 lines>", …}`.
@@ -71,8 +72,8 @@ wrote as its step output, and a later `code.orchestrate-pr` step commits them.
 
 ## Clarifications
 
-`project.shape`, `project.requirements` and `project.decompose` share one contract for what
-they can't decide.
+`project.shape`, `project.requirements`, `project.decompose` and the `design.*` actions share
+one contract for what they can't decide.
 
 - **Ask few.** Where a later step would have to guess, write
   `[NEEDS CLARIFICATION: <one specific question>]` in place in the file you write, and list
