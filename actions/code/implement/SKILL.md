@@ -24,7 +24,7 @@ The worktree is a fresh branch under `~/.outpost/worktrees/<stepId>/`. Your cwd 
 
 **Never run `git add`, `git commit`, `git push`, `git tag`, `gh pr create`, or any command that stages, commits, or publishes the branch.** If the plan or your instincts push you toward "commit and open the PR", stop — that's the user's job, deliberately. Pending changes in the worktree IS the "PR isn't finished yet" signal. Read-only git (`git status`, `git diff`, `git log`, `git fetch`, `git rebase` only if needed) is fine.
 
-**Don't drop scratch files into the worktree.** Plan notes, intermediate JSON, debug outputs — write to `/tmp/` (use `$STEP_ID` in the filename to avoid clashing). Only real source edits belong in the worktree.
+**Don't drop scratch files into the worktree.** Plan notes, intermediate JSON, debug outputs — write to `/tmp/` (use the envelope's `stepId` in the filename to avoid clashing). Only real source edits belong in the worktree.
 
 ## Step 0 — Read your envelope
 
@@ -32,9 +32,9 @@ The orchestrator dropped a JSON envelope at `$OUTPOST_ENVELOPE`:
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-JOB_ID=$(jq -r '.jobId' "$OUTPOST_ENVELOPE")
-STEP_ID=$(jq -r '.stepId' "$OUTPOST_ENVELOPE")
 ```
+
+Its `jobId` and `stepId` go on every `mcp__outpost__*` call.
 
 You'll find:
 
@@ -192,8 +192,8 @@ If `submit_step_progress` doesn't come back, say so and stop — the daemon does
 
 ```
 mcp__outpost__submit_step_progress({
-  jobId: "<$JOB_ID>",
-  stepId: "<$STEP_ID>",
+  jobId: "<jobId>",
+  stepId: "<stepId>",
   phase: "implement",
   memo: "<what you changed, any deviation from the plan and why, what to look for in review>",
   artifacts: {
@@ -234,8 +234,8 @@ Call `mcp__outpost__submit_journal` with one short lesson the *next* project-imp
 ```
 mcp__outpost__submit_journal({
   action: "code.implement",
-  jobId: "<$JOB_ID>",
-  stepId: "<$STEP_ID>",
+  jobId: "<jobId>",
+  stepId: "<stepId>",
   outcome: "implemented" | "partial" | "blocked" | "deviated",
   lesson: "<= 300 chars; concrete; what would surprise next-run-me?"
 })
@@ -252,5 +252,5 @@ Concrete > generic. "Server repo's lint step requires running `mage proto` first
 ## Failure modes
 
 - **Tests fail and you can't make them pass.** Don't paper over it. Leave the diff, say exactly what's broken in `memo` and `artifacts.implementation`, and still submit — the controller decides whether to send you back or park for the user.
-- **Worktree drift** (parent moved on `origin/main` while you worked). `git fetch origin && git rebase origin/main` is fine — rebase moves the worktree's `HEAD`, not a published ref. If the rebase conflicts and you can't resolve them with confidence, note it in your summary and let the user decide.
+- **Worktree drift** (parent moved on `origin/main` while you worked). Run `git fetch origin`, then `git rebase origin/main` as a separate call. Fetch is read-only, and rebase moves the worktree's `HEAD`, not a published ref. If the rebase conflicts and you can't resolve them with confidence, note it in your summary and let the user decide.
 - **You accidentally ran `git commit` / `git push` / `gh pr create`.** Stop immediately and tell the user in plain language what happened. Don't try to silently undo it — they need to know what state the branch is in so they can clean up.
