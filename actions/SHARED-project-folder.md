@@ -18,8 +18,8 @@ band, and never keep a fact a later job needs anywhere else.
 | `DESIGN.md` + tokens | Visual language; tokens as `tokens.json` or `tokens.css` beside it. | ≤ ~150 lines | `design.language` |
 | `ux-flows.md` | User goals, task flows, navigation, an ASCII wireframe per main screen, each component's empty/loading/error/populated states, acceptance criteria as what a person sees. | ≤ ~200 lines | `design.ux-flows` |
 | `gameplay.md` | Games only: core loop, mechanics, tuning tables with real numbers, win and lose, the vertical slice as what a player can do. | ≤ 1 page (80 lines) | `design.gameplay` |
-| `architecture.md` | Components, data flow, key interfaces and where each lives. | ≤ ~150 lines | `arch.*` |
-| `decisions/NNNN-<slug>.md` | One ADR per decision: context, decision, consequences. | ≤ ~40 lines each | whoever decides |
+| `architecture.md` | C4 context and container views, key interfaces and where each lives. | ≤ ~150 lines | `arch.design` |
+| `decisions/NNNN-<slug>.md` | One ADR per decision: context, decision, consequences. | ≤ ~40 lines each | `arch.design`, or whoever decides |
 | `roadmap.md` | Milestones as a dependency graph, each with a standalone `meta.job` brief and its acceptance feature IDs. | ≤ ~1 screen per milestone | `project.decompose` |
 | `progress.md` | Append-only log: date, milestone ID (e.g. `M2`), what landed (PR link), what's next. | one short entry per landing | each milestone |
 
@@ -58,14 +58,16 @@ completion is exactly what this field exists not to trust.
 
 ## How the folder lands
 
-The `project.*` and `design.*` actions are read-only. None of them edits the tree: each
+The `project.*`, `design.*` and `arch.*` actions are read-only. None of them edits the tree: each
 returns the files it wrote as its step output, and a later `code.orchestrate-pr` step commits
 them.
 
 - The `output` passed to `submit_step_output` is a JSON string:
   `{"slug": "<slug>", "files": [{"path": "docs/projects/<slug>/brief.md", "content": "…"}], "summary": "<1–3 lines>", …}`.
-  `path` is relative to the repo root and always under `docs/projects/<slug>/`; `content` is
-  the whole file, never a diff.
+  `path` is relative to the repo root and under `docs/projects/<slug>/`, with one exception:
+  `arch.design` also returns its fitness checks as `scripts/fitness/<name>.sh` and their CI job
+  as `.github/workflows/fitness.yml`. No other path outside the folder is allowed. `content`
+  is the whole file, never a diff.
 - The step that commits them writes every `files[]` entry **byte for byte** — no rewording,
   no reformatting. When two earlier steps emitted the same path, the later step wins.
 - **The newest copy of a folder file** is the latest `previousSteps[].output` `files[]` entry
@@ -74,8 +76,8 @@ them.
 
 ## Clarifications
 
-`project.shape`, `project.requirements`, `project.decompose` and the `design.*` actions share
-one contract for what they can't decide.
+`project.shape`, `project.requirements`, `project.decompose`, the `design.*` actions and
+`arch.design` share one contract for what they can't decide.
 
 - **Ask few.** Where a later step would have to guess, write
   `[NEEDS CLARIFICATION: <one specific question>]` in place in the file you write, and list
@@ -101,6 +103,6 @@ one contract for what they can't decide.
 
 An action that needs a file the folder doesn't have says so — in its output, or as
 `[NEEDS CLARIFICATION]` in the document it writes — rather than inventing the content. When
-the missing file is one the action requires as input (`brief.md` for `project.requirements`;
+the missing file is one the action requires as input (`brief.md` for `project.requirements` and `arch.design`;
 `brief.md` and `features.json` for `project.decompose`), it fails the step with
 `submit_step_failed`, naming the path.

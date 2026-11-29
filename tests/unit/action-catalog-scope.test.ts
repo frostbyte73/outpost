@@ -20,6 +20,7 @@ const names = (scope: Parameters<typeof buildActionCatalog>[1]) =>
 describe('plannable scope', () => {
   it('offers the orchestrator only what it may emit as a step', () => {
     expect(names({ kind: 'plannable' })).toEqual([
+      'arch.design',
       'code.orchestrate-pr',
       'code.orchestrate-review',
       'code.review-diff',
