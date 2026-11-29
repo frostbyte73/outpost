@@ -2,13 +2,19 @@ import type { JobRecord } from './work-types.js';
 
 export interface LaunchTarget { stepId?: string; dispatchId?: string; allowManualSession?: boolean }
 
-// A meta.session's manualSession has no allowlist, so only tools built for it pass `allowManualSession`.
+// The builtin steps whose work is a session the user drives (meta.session) or may open (meta.wait).
+export function hasUserSession(action: string | undefined): boolean {
+  return action === 'meta.session' || action === 'meta.wait';
+}
+
+// A user's manualSession has no allowlist, so only tools built for it pass `allowManualSession`.
 export function resolveWorkSession(job: JobRecord | undefined, t: LaunchTarget): string | undefined {
   const step = t.stepId ? job?.steps.find((s) => s.id === t.stepId) : undefined;
   if (t.dispatchId) {
     return step?.type === 'orchestrated' ? step.dispatches.find((d) => d.id === t.dispatchId)?.sessionId : undefined;
   }
   if (!t.stepId) return job?.orchestratorSessionId;
+  // A meta.wait's session is the user's own look around; only Resume ends the wait, so it gets no report or replan tool.
   if (t.allowManualSession && step?.type === 'action' && step.action === 'meta.session') return step.manualSession?.id;
   return step?.sessionId
     ?? job?.steps.flatMap((s) => (s.type === 'orchestrated' ? s.dispatches : [])).find((d) => d.id === t.stepId)?.sessionId;

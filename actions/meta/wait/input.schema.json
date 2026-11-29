@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "meta.wait input",
+  "type": "object",
+  "required": ["reason"],
+  "properties": {
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the job is waiting for, in one sentence — e.g. \"Let the canary bake\" or \"Until PR #412 is live in prod\"."
+    },
+    "duration_sec": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 604800,
+      "description": "Set for a timer that continues on its own after this many seconds; omit for a hold that waits for the user's Resume."
+    }
+  },
+  "additionalProperties": false
+}

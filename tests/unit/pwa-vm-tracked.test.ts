@@ -155,6 +155,14 @@ describe('focusAction', () => {
     expect(a.description).toBe('Canary looks healthy');
   });
 
+  it('an untimed meta.wait -> On hold with Resume; a timed one needs nothing', () => {
+    const step = { id: 'w1', title: 'Wait for prod', type: 'action', action: 'meta.wait', state: 'waiting', inputs: { reason: 'Until PR #412 is live in prod' } };
+    const a = focusAction({ id: 'j1', state: 'executing', steps: [step], live: live(false, []) });
+    expect(a).toEqual({ title: 'On hold', description: 'Until PR #412 is live in prod', cta: { label: 'Resume', action: 'resume-wait', stepId: 'w1' } });
+    const timed = focusAction({ id: 'j1', state: 'executing', steps: [{ ...step, resumeAt: Date.now() + 60_000 }], live: live(false, []) });
+    expect(timed.cta.action).not.toBe('resume-wait');
+  });
+
   it('implement phase with a dead session -> review diff & push', () => {
     const a = focusAction({ id: 'j1', state: 'executing',
       steps: [{ id: 's1', title: 'Add feature', type: 'orchestrated', state: 'running', phase: 'implement', sessionId: 'a' }], live: live(false, []) });

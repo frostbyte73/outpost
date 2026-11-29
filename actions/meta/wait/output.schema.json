@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "meta.wait output",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["resumed_by"],
+      "properties": {
+        "resumed_by": { "const": "timer", "description": "duration_sec elapsed." }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["resumed_by"],
+      "properties": {
+        "resumed_by": { "const": "user", "description": "The user clicked Resume in the PWA." },
+        "note": { "type": "string", "description": "Optional free-text note the user typed when resuming." }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

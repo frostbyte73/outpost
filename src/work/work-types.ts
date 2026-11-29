@@ -175,8 +175,8 @@ export interface ActionStep extends StepBase {
   inputs?: Record<string, unknown>;
   output?: string;
   forwardOutput?: boolean;
-  // 'waiting' is a meta.session parked behind the user's session until they mark it done or
-  // it reports back.
+  // 'waiting' is a builtin hold: a meta.session parked behind the user's session until they mark
+  // it done (or it reports back), or a meta.wait parked until its timer passes or they resume it.
   // 'gate_pending_approval' is the write-draft hold: the session has already spawned and run
   // at least one turn, called `submit_write_draft`, and is parked here — still attached
   // (`s.sessionId` stays set; see actionHandler.decide in steps/action.ts) — until the user
@@ -187,10 +187,12 @@ export interface ActionStep extends StepBase {
   // 'replan_requested' (both step types): the step judged the plan itself wrong. Neither failed
   // nor resolved — the job sits in planning until an amendment drops or resets the step.
   state: 'running' | 'waiting' | 'gate_pending_approval' | 'resolved' | 'failed' | 'declined' | 'replan_requested';
-  // A meta.session's user-driven session. Not `sessionId`, which every step path reads as the
-  // action's own session. The cwd is kept because a session with no turn yet has no transcript
+  // A meta.session's or meta.wait's user-driven session. Not `sessionId`, which every step path
+  // reads as the action's own session. The cwd is kept because a session with no turn yet has no transcript
   // for a later attach to find it by.
   manualSession?: { id: string; cwd: string };
+  // Epoch ms when a timed meta.wait continues on its own. Unset for one that waits on the user.
+  resumeAt?: number;
   // A meta.job step's child job, once created or linked.
   childJobId?: string;
 }

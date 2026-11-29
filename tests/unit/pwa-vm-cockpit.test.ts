@@ -33,6 +33,10 @@ describe('stepWaitPill', () => {
   it('a parked meta.session (no draft) falls back to Your turn', () => {
     expect(stepWaitPill({ type: 'action', action: 'meta.session', state: 'waiting' })).toEqual({ label: 'Your turn', variant: 'gate' });
   });
+
+  it('a parked meta.wait reads as On hold', () => {
+    expect(stepWaitPill({ type: 'action', action: 'meta.wait', state: 'waiting' })).toEqual({ label: 'On hold', variant: 'gate' });
+  });
 });
 
 describe('cockpitInbox — decide', () => {

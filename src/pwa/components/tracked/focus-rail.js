@@ -15,7 +15,7 @@ import { emptyState } from '../shell/placeholder.js';
 import { openSession } from '../../app-bridge.js';
 import { shortName } from '../../utils/formatting.js';
 import { wireAutogrow } from '../../utils/autogrow.js';
-import { isSessionStep, sessionDoneComposerHtml, markSessionDone } from '../work/wait-session.js';
+import { isSessionStep, isWaitStep, sessionDoneComposerHtml, markSessionDone } from '../work/wait-session.js';
 
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
 function ago(epochMs) {
@@ -113,7 +113,8 @@ function focusLabel(fa) {
 // forking the markup — same function backs both call sites (D2).
 function focusCardHtml(job, fa) {
   let cta = '';
-  if (sessionCta(job, fa.cta)) cta = sessionDoneComposerHtml(fa.cta.stepId, 'data-focus-cta');
+  const ctaStep = sessionCta(job, fa.cta);
+  if (ctaStep) cta = sessionDoneComposerHtml(ctaStep, 'data-focus-cta');
   else if (fa.cta.action !== 'none') cta = `<button type="button" class="o-focus-cta" data-focus-cta>${escapeHtml(fa.cta.label)} →</button>`;
   return `
     <div class="o-focus-card">
@@ -124,8 +125,11 @@ function focusCardHtml(job, fa) {
     </div>`;
 }
 
+// The meta.session or meta.wait a resume-wait CTA ends, if that's what it is.
 function sessionCta(job, cta) {
-  return cta?.action === 'resume-wait' && isSessionStep(job.steps?.find((s) => s.id === cta.stepId));
+  if (cta?.action !== 'resume-wait') return null;
+  const s = job.steps?.find((x) => x.id === cta.stepId);
+  return isSessionStep(s) || isWaitStep(s) ? s : null;
 }
 
 function wireFocusCard(root, job, fa) {

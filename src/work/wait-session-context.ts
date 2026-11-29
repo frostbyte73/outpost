@@ -2,21 +2,24 @@ import type { JobRecord, Step } from './work-types.js';
 
 const OUTPUT_CAP = 2000;
 
-// System prompt for the user-driven session on a meta.session step: what the job is, what the
-// step is for, and what the steps before it produced.
+// System prompt for the user-driven session on a meta.session or meta.wait step: what the job
+// is, what the step is for, and what the steps before it produced.
 export function waitSessionContext(job: JobRecord, stepId: string): string {
   const idx = job.steps.findIndex((s) => s.id === stepId);
   const step = job.steps[idx];
   if (!step || step.type !== 'action') throw new Error(`step ${stepId} is not an action step of job ${job.id}`);
 
+  const isWait = step.action === 'meta.wait';
   const lines = [
-    'You are in a session Outpost started for the user as one step of a job; this session IS the step\'s work. The user drives it.',
+    isWait
+      ? 'You are in a session the user opened on an Outpost job that is paused at a wait step. The user drives it, usually to check on what the job is waiting for; there is no envelope to read and nothing to submit.'
+      : 'You are in a session Outpost started for the user as one step of a job; this session IS the step\'s work. The user drives it.',
     '',
     `# Job: ${job.title}`,
   ];
   if (job.description.trim()) lines.push('', job.description.trim());
 
-  lines.push('', `# Step: ${step.title}`);
+  lines.push('', `# ${isWait ? 'Wait step' : 'Step'}: ${step.title}`);
   const reason = step.inputs?.reason;
   if (typeof reason === 'string' && reason.trim()) lines.push('', reason.trim());
 
@@ -26,7 +29,8 @@ export function waitSessionContext(job: JobRecord, stepId: string): string {
     for (const s of earlier) lines.push('', ...earlierStep(s));
   }
 
-  lines.push('', ...reportingBack(job.id, stepId));
+  if (isWait) lines.push('', 'Resuming the job or abandoning it happens in the Outpost PWA, not from this session.');
+  else lines.push('', ...reportingBack(job.id, stepId));
   return lines.join('\n');
 }
 

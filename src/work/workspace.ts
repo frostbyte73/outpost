@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { WorkspaceRef } from './work-types.js';
+import { hasUserSession } from './work-launch.js';
 
 // A step's workspace is authored outside the daemon — by a planner via submit_plan, or by the
 // plan editor — so it needs checking where it enters. A `readonly`/`writable` ref missing
@@ -47,10 +48,10 @@ function branchPathConflict(repoCwd: string, branch: string): string | null {
   return null;
 }
 
-// A meta.session must never own a branch: its session is the user's, and a writable worktree
-// would claim the branch from the step that ships it.
+// A meta.session or meta.wait must never own a branch: its session is the user's, and a writable
+// worktree would claim the branch from the step that ships it.
 export function sessionWorkspaceError(action: string | undefined, ws: WorkspaceRef | undefined): string | null {
-  if (action === 'meta.session' && ws?.kind === 'writable') {
+  if (hasUserSession(action) && ws?.kind === 'writable') {
     return `${action} takes a "readonly" or "none" workspace, never "writable"`;
   }
   return null;

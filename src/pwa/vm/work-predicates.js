@@ -79,9 +79,10 @@ export function stepNeedsYou(s, drivenIds) {
   // with nothing on the card to act on.
   return s.state === 'gate_pending_approval'
     || hasUnapprovedDraft(s)
-    // A meta.session waits on the user to finish and mark it done. An orchestrated step's
-    // `waiting` is on CI/review/dispatches, never on you.
-    || (s.type === 'action' && s.state === 'waiting');
+    // A meta.session waits on the user to finish and mark it done, an untimed meta.wait on
+    // them to resume it. A timed one (resumeAt set) is waiting on the clock, not on you, and
+    // an orchestrated step's `waiting` is on CI/review/dispatches.
+    || (s.type === 'action' && s.state === 'waiting' && s.resumeAt == null);
 }
 
 // `{ startAt }` while the plan's delaySec holds the step (startAt undefined until it is next), else null.

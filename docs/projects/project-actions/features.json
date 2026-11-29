@@ -734,14 +734,27 @@
   {
     "id": "F-063",
     "category": "hardening",
-    "description": "meta.wait is gone from the catalog and the install dir, and a plan-level delaySec soak holds the step it's set on.",
+    "description": "A plan-level delaySec soak holds the step it's set on.",
     "steps": [
-      "With an unedited installed copy, restart the daemon: ~/.outpost/actions/meta/wait is deleted and meta.wait is not in the planner's action catalog",
-      "With an edited ~/.outpost/actions/meta/wait/SKILL.md, restart the daemon: the dir moves to ~/.outpost/actions/.retired/meta/wait/, an event is logged, and meta.wait is not in the catalog",
       "Approve a plan with delaySec: 120 on its second step",
       "After the first step settles, the second shows 'Starts in 2m · Start now' on desktop and mobile and doesn't start early",
       "It starts on its own once the delay elapses; on another run, Start now starts it at once",
       "Restart the daemon mid-delay: the step still shows the remaining 'Starts in …' and starts on time"
+    ],
+    "passes": false
+  },
+  {
+    "id": "F-064",
+    "category": "hardening",
+    "description": "meta.wait is exactly one of a timer (duration_sec) that continues on its own, or a hold that waits until the user clicks Resume. It spawns no session, and nothing else ends it.",
+    "steps": [
+      "Ask for a job like 'once #412 is live in prod, post a note on ENG-1234': the plan has an untimed meta.wait whose reason names the deploy, before the write step",
+      "When the hold starts, no session spawns; the step card, cockpit board and focus rail all show 'On hold' with its reason, Resume and Open session, on desktop and mobile",
+      "Restart the daemon: the hold is still parked and nothing has started",
+      "Open session on it: Claude can look around but has no tool that ends the wait",
+      "Click Resume with no note: the next step starts with no step-review in between; on another run, Resume with a note and the planner reviews the wait first",
+      "Approve a plan with a meta.wait whose duration_sec is 120: the step card shows 'Continues in ~2m', the job isn't listed as needing you, and the next step starts on its own after two minutes",
+      "Restart the daemon mid-timer: it still continues on time; on another run, Resume ends it early"
     ],
     "passes": false
   }

@@ -14,7 +14,7 @@ Every use it had gets a replacement, and none of them is another way to park:
 | A leading hold before customer-incident writes | Dropped. Every `write.*` draft already gates on the user. |
 | A timed soak before a health check | A plan-level step field, `delaySec`, on the step that has to wait — usually the `read.investigate` that checks health. The engine stamps `startAt` = (previous group settled) + `delaySec` and won't start the step before it. `waitTimers` / `scheduleWaitWake` / `reconcileWaits` carry over under new names. The PWA shows "Starts in 42m · Start now". |
 
-The rule for the planner: if the user has to *do or decide* something, plan a `meta.session`; if the job only has to let time pass, set `delaySec` on the next step. Nothing parks a job doing nothing.
+The rule for the planner: if the user has to *do or decide* something, plan a `meta.session`; if the job only has to let time pass, set `delaySec` on the next step. (D5 brings meta.wait back for the one case this table missed: waiting on something outside the job.)
 
 `delaySec` is the user's hold, written into the plan they approved — not a controller timer. `WaitSpec.resumeAt` stays refused by `validateNext` ([controller-loop.md](controller-loop.md)), so a controller still can't set a delay of its own, even though the renamed timer code also re-arms the legacy controller waits that already hold one on disk.
 
@@ -89,3 +89,24 @@ How it differs from the other ways a step stops:
 6. The progress.md M7 entry.
 
 The report has to exist before meta.wait goes, or the sign-off and clarification holds have nothing to become.
+
+## D5. meta.wait returns: a timer, or a hold for the user's OK
+
+D1's table had no row for the wait that was most of meta.wait's real use: "until this is deployed to prod", "until a teammate finishes ENG-1234". Neither is a soak — nobody knows how long it takes, so `delaySec` guesses — and neither is a `meta.session`, which starts a session at step entry and leaves it idling for days with nothing for the user to do in it.
+
+So meta.wait is back, and it is exactly one of two things:
+
+- **A timer** — `inputs.duration_sec` (whole seconds, 1–604800, refused otherwise at the plan boundary by `waitDurationError`). `enterWait` stamps `resumeAt` and arms the same timer map `delaySec` uses; `actionHandler.decide` emits `resolve-wait` once it has passed, and `reconcileStartDelays` re-arms it at boot (a due one resolves on the next tick). Output `{resumed_by: "timer"}`.
+- **A hold** — no `duration_sec`. It waits until the user clicks Resume (`POST /approve {gate: "session"}`, the same gate as a meta.session's Done). Output `{resumed_by: "user", note?}`. A timed wait takes the same Resume to end early.
+
+Nothing else ends it. The daemon never checks whether the event happened, and the session the user can open on a parked wait (`openWaitSession`, the same `manualSession` path as a meta.session, seeded by `waitSessionContext`) is only for looking around: `resolveWorkSession` doesn't resolve a meta.wait's `manualSession`, so it gets no `submit_session_report` or `submit_replan_request`, and `onSessionReport` refuses a meta.wait.
+
+**Review.** A timer or a bare Resume stamps `reviewed: true`: it only says it's time to go on, and an orchestrator session between the wait and the step it held buys nothing. A Resume with a note is reviewed, because "deployed, but the flag is off" can change the plan.
+
+**Workspace** is `readonly` or `none`, never `writable` (`sessionWorkspaceError`), for the same reason as a meta.session's.
+
+**PWA.** A hold counts as needing you ("On hold" on the board, the pill and the focus rail, with Resume); a timer doesn't ("Soaking", and "Continues in ~…" on the step card, which still offers Resume to go early).
+
+**Overlap with `delaySec`.** A timed meta.wait and a `delaySec` on the next step do the same thing. The planner is told to prefer `delaySec` and use a timed wait only when the pause should be a step of its own.
+
+D4's retirement is undone with it: `RETIRED_ACTIONS` and the boot-time `sweepRetiredWaits` are gone, so the bundled copy reinstalls on the next start. The registry and skill delivery still skip dot-dirs, so a `.retired/` left by the old pass stays out of the catalog. Steps the sweep already cancelled stay cancelled.

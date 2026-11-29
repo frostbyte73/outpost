@@ -160,6 +160,13 @@ export function focusAction(job) {
         cta: { label: 'Done', action: 'resume-wait', stepId: step.id },
       };
     }
+    if (step.action === 'meta.wait') {
+      return {
+        title: 'On hold',
+        description: step.inputs?.reason ? String(step.inputs.reason) : `${step.title} is holding until you resume.`,
+        cta: { label: 'Resume', action: 'resume-wait', stepId: step.id },
+      };
+    }
     // The rest is a session the user took the wheel on: theirs to drive, nothing to click here.
     return {
       title: 'Your turn',

@@ -31,7 +31,7 @@ import type {
 import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, updateEnvelopeCatalog, writeEnvelope, STEP_TYPE_CATALOG, type OrchestratorEnvelope, type ActionCatalogEntry, type CatalogScope } from './envelope.js';
 import { readonlyView, sessionWorkspaceError, workspaceError } from './workspace.js';
 import { waitSessionContext } from './wait-session-context.js';
-import type { SessionReport } from './work-launch.js';
+import { hasUserSession, type SessionReport } from './work-launch.js';
 import { expectRepoOf, parsePrUrl, PR_URL_RE } from './pr-url.js';
 import type { ActionRegistry } from '../actions/index.js';
 import type { ActionDef } from '../actions/types.js';
@@ -907,6 +907,12 @@ export class WorkEngine {
       case 'arm-start-delay':
         this.armStartDelay(a.jobId, a.stepId);
         break;
+      case 'enter-wait':
+        this.enterWait(a.jobId, a.stepId);
+        break;
+      case 'resolve-wait':
+        this.resolveWaitTimer(a.jobId, a.stepId);
+        break;
       case 'start-session':
         await this.startSessionStep(a.jobId, a.stepId);
         break;
@@ -1325,6 +1331,7 @@ export class WorkEngine {
     proposed.forEach((p, i) => {
       const err = workspaceError(p.workspace)
         ?? sessionWorkspaceError(p.type === 'action' ? p.action : undefined, p.workspace)
+        ?? waitDurationError(p.type === 'action' ? p.action : undefined, p.type === 'action' ? p.inputs : undefined)
         ?? delaySecError(p.delaySec);
       if (err) throw new Error(`step ${i + 1} ("${p.title}"): ${err}`);
     });
@@ -1857,17 +1864,50 @@ export class WorkEngine {
     if (t) { clearTimeout(t); this.startDelayTimers.delete(key); }
   }
 
-  // `reviewed` stays unset: a meta.session's output is what the user decided, so its settle is reviewed.
+  // A meta.wait just became active: park it. With duration_sec it is a timer that continues on
+  // its own (`resumeAt`); without, it holds until the user resumes. Nothing else ends it.
+  private enterWait(jobId: string, stepId: string): void {
+    const now = this.ctx.now();
+    let durationSec: number | undefined;
+    let entered = false;
+    this.mutateStep(jobId, stepId, (s) => {
+      if (s.type !== 'action' || s.state !== 'running' || s.cancelled || s.failure) return s;
+      entered = true;
+      durationSec = waitDurationSec(s.inputs?.duration_sec);
+      return { ...s, state: 'waiting', resumeAt: durationSec ? now + durationSec * 1000 : undefined, updatedAt: now };
+    });
+    if (!entered) return;
+    this.mutate(jobId, (j) => this.appendEvent(j, {
+      kind: 'state_changed', who: 'orchestrator', stepId,
+      body: `${this.stepLabel(jobId, stepId)} — ${durationSec ? `waiting ${formatDelay(durationSec)}, then continuing` : 'waiting for you to resume'}`,
+    }));
+    if (durationSec) this.scheduleStartWake(jobId, stepId, durationSec * 1000);
+  }
+
+  // A timed meta.wait's resumeAt passed. Like a bare Resume, it is never reviewed.
+  private resolveWaitTimer(jobId: string, stepId: string): void {
+    this.resolveSessionStep(jobId, stepId, { resumed_by: 'timer' }, 'orchestrator', 'timer elapsed, continuing', { skipReview: true });
+  }
+
+  // A meta.session's output is what the user decided, so its settle is always reviewed. A
+  // meta.wait's bare Resume or timer only says it's time to go on: `skipReview` keeps the
+  // planner from spawning between the wait and the step it was holding, whose own settle is reviewed.
   private resolveSessionStep(
-    jobId: string, stepId: string, output: Record<string, unknown>, who: 'user' | 'session', body: string,
+    jobId: string, stepId: string, output: Record<string, unknown>, who: 'user' | 'session' | 'orchestrator', body: string,
+    opts: { skipReview?: boolean; only?: string } = {},
   ): boolean {
     let resolved = false;
     this.mutateStep(jobId, stepId, (s) => {
-      if (s.type !== 'action' || s.action !== 'meta.session' || s.state !== 'waiting' || s.cancelled || s.failure) return s;
+      if (s.type !== 'action' || !hasUserSession(s.action) || s.state !== 'waiting' || s.cancelled || s.failure) return s;
+      if (opts.only && s.action !== opts.only) return s;
       resolved = true;
-      return this.appendStepEvent({ ...s, state: 'resolved', output: JSON.stringify(output), updatedAt: this.ctx.now() }, 'resolved', who);
+      return this.appendStepEvent({
+        ...s, state: 'resolved', resumeAt: undefined, output: JSON.stringify(output), updatedAt: this.ctx.now(),
+        ...(opts.skipReview && s.action === 'meta.wait' ? { reviewed: true } : {}),
+      }, 'resolved', who);
     });
     if (!resolved) return false;
+    this.clearStartTimer(jobId, stepId);
     this.mutate(jobId, (j) => this.appendEvent(j, {
       kind: 'step_resolved', who, stepId, body: `${this.stepLabel(jobId, stepId)} — ${body}`,
     }));
@@ -1875,10 +1915,15 @@ export class WorkEngine {
     return true;
   }
 
-  // PWA "Done" on a meta.session step.
+  // PWA "Done" on a meta.session step, "Resume" on a meta.wait.
   resumeSession(jobId: string, stepId: string, note?: string): boolean {
     const n = note?.trim();
-    return this.resolveSessionStep(jobId, stepId, { resumed_by: 'user', ...(n ? { note: n } : {}) }, 'user', 'marked done');
+    const step = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
+    const isWait = step?.type === 'action' && step.action === 'meta.wait';
+    return this.resolveSessionStep(
+      jobId, stepId, { resumed_by: 'user', ...(n ? { note: n } : {}) }, 'user', isWait ? 'resumed' : 'marked done',
+      { skipReview: !n },
+    );
   }
 
   onSessionReport(jobId: string, stepId: string, r: SessionReport): boolean {
@@ -1887,11 +1932,12 @@ export class WorkEngine {
       ...(r.answers?.length ? { answers: r.answers } : {}),
       ...(r.corrections?.length ? { corrections: r.corrections } : {}),
       ...(r.wantsReplan !== undefined ? { wantsReplan: r.wantsReplan } : {}),
-    }, 'session', `reported back: ${r.summary}`);
+    }, 'session', `reported back: ${r.summary}`, { only: 'meta.session' });
   }
 
-  // The user's session on a meta.session step: created on the first open while the step is
-  // parked, returned as-is on every later one. Spawns nothing — the PWA's attach does, with this cwd.
+  // The user's session on a parked meta.wait, or a meta.session's (already open from entry):
+  // created on the first open, returned as-is on every later one. Spawns nothing — the PWA's
+  // attach does, with this cwd.
   async openWaitSession(jobId: string, stepId: string, cwd?: string): Promise<{ sessionId: string; cwd: string }> {
     const key = `${jobId}:${stepId}`;
     const inflight = this.waitSessionOpens.get(key);
@@ -1904,8 +1950,8 @@ export class WorkEngine {
   private async createWaitSession(jobId: string, stepId: string, pickedCwd?: string): Promise<{ sessionId: string; cwd: string }> {
     const step = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
     if (!step) throw new WaitSessionError(404, 'step not found');
-    if (step.type !== 'action' || step.action !== 'meta.session') {
-      throw new WaitSessionError(409, 'not a meta.session step');
+    if (step.type !== 'action' || !hasUserSession(step.action)) {
+      throw new WaitSessionError(409, 'not a meta.session or meta.wait step');
     }
     if (step.manualSession) return { sessionId: step.manualSession.id, cwd: step.manualSession.cwd };
     if (step.state !== 'waiting' || step.cancelled || step.failure) throw new WaitSessionError(409, 'the session step is not parked');
@@ -1977,33 +2023,19 @@ export class WorkEngine {
     });
   }
 
-  // Startup: cancels leftover meta.wait steps (decide() would spawn a session for an action the
-  // registry no longer has), then re-arms the timers a restart dropped.
+  // Startup: re-arms the timers a restart dropped. A timed meta.wait already due fires on the
+  // next macrotask, and the tick it runs resolves it (actionHandler.decide → resolve-wait).
   reconcileStartDelays(): void {
     const now = this.ctx.now();
     for (const j of this.opts.queue.list()) {
-      if (j.state === 'done' || j.state === 'abandoned') continue;
-      const swept = this.sweepRetiredWaits(j);
-      if (j.state === 'executing' || j.state === 'failed') {
-        for (const s of j.steps) {
-          if (s.cancelled || s.failure) continue;
-          if (s.type === 'orchestrated' && s.state === 'waiting') { this.syncOrchestratedWake(j.id, s.id); continue; }
-          if (s.startAt != null && s.startAt > now) this.scheduleStartWake(j.id, s.id, s.startAt - now);
-        }
+      if (j.state !== 'executing' && j.state !== 'failed') continue;
+      for (const s of j.steps) {
+        if (s.cancelled || s.failure) continue;
+        if (s.type === 'orchestrated' && s.state === 'waiting') { this.syncOrchestratedWake(j.id, s.id); continue; }
+        if (s.type === 'action' && s.state === 'waiting' && s.resumeAt != null) { this.scheduleStartWake(j.id, s.id, s.resumeAt - now); continue; }
+        if (s.startAt != null && s.startAt > now) this.scheduleStartWake(j.id, s.id, s.startAt - now);
       }
-      if (swept) void this.tickOne(j.id);
     }
-  }
-
-  private sweepRetiredWaits(j: JobRecord): boolean {
-    const stale = j.steps.filter((s) => s.type === 'action' && s.action === 'meta.wait' && !s.cancelled && s.state !== 'resolved');
-    for (const s of stale) {
-      this.mutate(j.id, (jj) => this.appendEvent(
-        { ...jj, steps: jj.steps.map((x) => x.id === s.id ? { ...x, cancelled: true, updatedAt: this.ctx.now() } : x) },
-        { kind: 'plan_reconciled', who: 'system', stepId: s.id, body: `${s.title || 'meta.wait'} — meta.wait was removed; step cancelled, the plan continues without it` },
-      ));
-    }
-    return stale.length > 0;
   }
 
   // A parked controller has nothing else that would ever tick it: the daemon runs no periodic
@@ -3728,6 +3760,20 @@ const PROPOSABLE: Record<Step['type'], readonly string[]> = {
 function proposableFields(p: ProposedStep): Record<string, unknown> {
   const src = p as unknown as Record<string, unknown>;
   return Object.fromEntries(PROPOSABLE[p.type].filter((k) => src[k] !== undefined).map((k) => [k, src[k]]));
+}
+
+// A meta.wait's timer, in whole seconds, or undefined for a hold that waits on the user. Same
+// ceiling as delaySec; the plan boundary refuses anything else (waitDurationError).
+function waitDurationSec(v: unknown): number | undefined {
+  return Number.isInteger(v) && (v as number) > 0 ? Math.min(v as number, MAX_DELAY_SEC) : undefined;
+}
+
+export function waitDurationError(action: string | undefined, inputs: Record<string, unknown> | undefined): string | null {
+  if (action !== 'meta.wait' || inputs?.duration_sec === undefined) return null;
+  const v = inputs.duration_sec;
+  return Number.isInteger(v) && (v as number) > 0 && (v as number) <= MAX_DELAY_SEC
+    ? null
+    : `meta.wait inputs.duration_sec must be a whole number of seconds between 1 and ${MAX_DELAY_SEC}; omit it to wait for the user`;
 }
 
 // Human-friendly start delay for the event body ("1h", "90m", "45s").

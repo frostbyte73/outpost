@@ -10,7 +10,7 @@ import { isTerminalStep, hasUnapprovedDraft, draftAwaitsUser, startDelay } from 
 import { shortName } from '../../utils/formatting.js';
 import { stepFeedHtml } from './wheel-toggle.js';
 import { sessionsApi } from '../../net/sessions.js';
-import { waitSessionLabel, openWaitStepSession, isSessionStep, sessionDoneComposerHtml, markSessionDone } from './wait-session.js';
+import { waitSessionLabel, openWaitStepSession, isSessionStep, isWaitStep, sessionDoneComposerHtml, markSessionDone } from './wait-session.js';
 import { nav } from '../../state/nav.js';
 
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
@@ -39,7 +39,7 @@ function stateTone(s) {
   // The hard hold, either kind: a human_gate action before an external write, or an
   // orchestrated step whose controller gated its own move.
   if (s.state === 'gate_pending_approval') return 'gate';
-  // A meta.session waiting on the user to mark it done. An orchestrated step's `waiting`
+  // A meta.session waiting on the user to mark it done, or a meta.wait on the user to resume it. An orchestrated step's `waiting`
   // is on CI/review/dispatches, so it stays active, not a gate.
   if (s.type === 'action' && s.state === 'waiting') return 'gate';
   return 'active';
@@ -137,10 +137,10 @@ function actionFor(job, s) {
   // An orchestrated step's affordances (gate, message, mark-resolved) all live in its
   // own card, which owns the wiring too.
   if (s.type === 'orchestrated') return '';
-  if (isSessionStep(s) && s.state === 'waiting') {
-    return sessionDoneComposerHtml(s.id, 'data-step-action="resume"') + waitSessionButton(job, s);
+  if ((isSessionStep(s) || isWaitStep(s)) && s.state === 'waiting') {
+    return sessionDoneComposerHtml(s, 'data-step-action="resume"') + waitSessionButton(job, s);
   }
-  if (isSessionStep(s)) return waitSessionButton(job, s);
+  if (isSessionStep(s) || isWaitStep(s)) return waitSessionButton(job, s);
   // human_gate: the drafted write itself renders via renderWriteDraft (draftsHtml below),
   // which carries its own Accept/Propose changes/Deny buttons — nothing to add here.
   // Resolve is a manual fallback for action steps whose session subprocess
@@ -228,6 +228,23 @@ function waitSessionButton(job, s) {
   if (!label) return '';
   const variant = s.state === 'waiting' ? 'o-btn--default' : 'o-btn--ghost';
   return `<button class="o-btn ${variant}" data-step-action="wait-session">${escapeHtml(label)}</button>`;
+}
+
+// A parked meta.wait: its timer, or that it waits for the user, and why. The countdown is a
+// per-render snapshot — it refreshes whenever the timeline repaints.
+function waitBlockHtml(s) {
+  if (!isWaitStep(s) || s.state !== 'waiting' || s.cancelled || s.failure) return '';
+  let timer = 'Waiting for you to resume';
+  if (typeof s.resumeAt === 'number') {
+    const ms = s.resumeAt - Date.now();
+    timer = ms > 0 ? `Continues in ~${humanizeMs(ms)}` : 'Continuing…';
+  }
+  const reason = typeof s.inputs?.reason === 'string' ? s.inputs.reason : '';
+  return `
+    <div class="tl-wait">
+      <div class="tl-wait-timer">⏸ ${escapeHtml(timer)}</div>
+      ${reason ? `<div class="tl-wait-reason">${escapeHtml(reason)}</div>` : ''}
+    </div>`;
 }
 
 // The countdown is a per-render snapshot — it refreshes whenever the timeline repaints.
@@ -336,6 +353,7 @@ export function renderTimelineStep(job, s, index, groupPos, opts = {}) {
           ${s.failure ? `<div class="tl-failure">${escapeHtml(s.failure.reason ?? 'Step failed')}</div>` : ''}
           ${s.state === 'replan_requested' ? `<div class="tl-replan">Asked for a replan: ${escapeHtml(s.replanRequest?.reason ?? '')}</div>` : ''}
           ${attemptsHtml(s)}
+          ${waitBlockHtml(s)}
           ${childJobHtml(s)}
           ${draftsHtml(s)}
           ${orchestrated ? '' : stepFeedHtml(job, s)}

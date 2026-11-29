@@ -51,9 +51,11 @@ const ACTION_HTML = {
       </div>`;
   },
   wait(job, a) {
-    const sessionLabel = waitSessionLabel(job, stepOf(job, a.stepId));
-    return `<div class="ckb-tl-sub">${escapeHtml(a.reason || 'Your session — mark it done when you are.')}</div>
-      ${sessionDoneComposerHtml(a.stepId, `data-ckb-body="resume-wait" data-step-id="${escapeHtml(a.stepId)}"`)}
+    const step = stepOf(job, a.stepId);
+    const sessionLabel = waitSessionLabel(job, step);
+    const fallback = a.hold ? 'Holding until you resume.' : 'Your session — mark it done when you are.';
+    return `<div class="ckb-tl-sub">${escapeHtml(a.reason || fallback)}</div>
+      ${sessionDoneComposerHtml(step ?? { id: a.stepId }, `data-ckb-body="resume-wait" data-step-id="${escapeHtml(a.stepId)}"`)}
       <div class="ckb-body-actions">
         ${sessionLabel ? `<button type="button" class="o-btn o-btn--default" data-ckb-body="wait-session" data-step-id="${escapeHtml(a.stepId)}">${escapeHtml(sessionLabel)}</button>` : ''}
         <button type="button" class="o-btn o-btn--danger" data-ckb-body="abandon">Abandon job</button>

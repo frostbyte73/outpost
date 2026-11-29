@@ -119,6 +119,12 @@ describe('job rows', () => {
     expect(r.status.text).toBe('2 need you');
   });
 
+  it('an untimed meta.wait needs you; a timed one is just soaking', () => {
+    const hold = { id: 'w', type: 'action', action: 'meta.wait', title: 'Wait for prod', state: 'waiting', inputs: { reason: 'Until PR #412 is live in prod' }, createdAt: NOW, updatedAt: NOW };
+    expect(board({ jobs: [job({ steps: [hold] })] }).started[0].status.text).toBe('On hold: Until PR #412 is live in prod');
+    expect(board({ jobs: [job({ steps: [{ ...hold, resumeAt: NOW + 60_000 }] })] }).started[0].status.text).toBe('Soaking');
+  });
+
   it('a failed job offers retry', () => {
     const r = board({ jobs: [job({ state: 'failed', failure: { reason: 'boom', at: NOW } })] }).started[0];
     expect(r.tone).toBe('failed');

@@ -67,9 +67,9 @@ function jobActions(j, pendingApprovals, openingWaits) {
     if (s.sessionId && driven.has(s.sessionId)) { out.push({ kind: 'driven', stepId: s.id, sessionId: s.sessionId }); continue; }
     if (s.type === 'orchestrated' && s.gate) out.push({ kind: 'gate', stepId: s.id, phase: s.phase ?? null, question: s.gate.question ?? '' });
     for (const d of s.drafts ?? []) if (draftAwaitsUser(s, d)) out.push({ kind: 'draft', stepId: s.id, draftId: d.id });
-    if (s.type === 'action' && s.state === 'waiting') {
+    if (s.type === 'action' && s.state === 'waiting' && s.resumeAt == null) {
       out.push({
-        kind: 'wait', stepId: s.id, reason: s.inputs?.reason ? String(s.inputs.reason) : '',
+        kind: 'wait', stepId: s.id, hold: s.action === 'meta.wait', reason: s.inputs?.reason ? String(s.inputs.reason) : '',
         session: s.manualSession ?? null, opening: openingWaits.has(`${j.id}:${s.id}`),
       });
     }
@@ -93,7 +93,10 @@ const ACTION_TEXT = {
   gate: (a) => (a.phase === 'spec' ? 'Spec ready' : a.phase === 'plan' ? 'Plan ready' : (a.question || 'Approve move')),
   draft: () => '1 write to approve',
   failed: (a) => `Failed: ${a.reason}`,
-  wait: (a) => (a.reason ? `Your session: ${a.reason}` : 'Your session'),
+  wait: (a) => {
+    const label = a.hold ? 'On hold' : 'Your session';
+    return a.reason ? `${label}: ${a.reason}` : label;
+  },
   stall: (a) => (a.auth ? 'Sign in needed' : `Stopped: ${STOP_LABEL[a.error] ?? 'API error'}`),
   push: () => 'Review diff & push',
   approval: (a) => `Approve ${a.toolName}`,
@@ -131,7 +134,8 @@ function idleText(j, feeds) {
   if (step.type !== 'orchestrated') {
     if (step.action === 'meta.job' && step.childJobId) return step.title;
     if (step.state !== 'waiting') return 'Queued';
-    return step.action === 'meta.session' ? 'Your session' : 'Soaking';
+    if (step.action === 'meta.session') return 'Your session';
+    return step.action === 'meta.wait' && step.resumeAt == null ? 'On hold' : 'Soaking';
   }
   const line = orchestratedRows(step).statusLine ?? 'Waiting';
   const pr = prNumber(step.pr?.prUrl);

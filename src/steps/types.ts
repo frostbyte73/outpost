@@ -6,6 +6,10 @@ export type Action =
   | { kind: 'spawn-orchestrator'; jobId: string; mode: 'initial' | 'replan'; envelopePath: string }
   // A step with `delaySec` just became next: stamp its `startAt` and arm the wake.
   | { kind: 'arm-start-delay'; jobId: string; stepId: string }
+  // meta.wait (builtin runner): park the step, spawning nothing. `resolve-wait` fires when a timed
+  // wait's `resumeAt` passes; the user's Resume goes through engine.resumeSession directly.
+  | { kind: 'enter-wait'; jobId: string; stepId: string }
+  | { kind: 'resolve-wait'; jobId: string; stepId: string }
   // meta.session (builtin runner): park the step and start the user's session on it.
   | { kind: 'start-session'; jobId: string; stepId: string }
   // meta.job (builtin runner): create or link the step's child job.

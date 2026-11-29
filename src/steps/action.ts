@@ -29,7 +29,8 @@ export const actionHandler: StepHandler<ActionStep> = {
     if (s.cancelled || s.failure) return null;
 
     // Builtin-runner actions are daemon-implemented — never spawn an action-bound session.
-    // meta.session parks the step behind a session the user drives.
+    // meta.session parks the step behind a session the user drives; meta.wait parks it until
+    // its timer (`resumeAt`) passes or, with none, until the user resumes it.
     const runner = ctx.actionRegistry?.getAction(s.action)?.frontmatter.outpost.runner;
     if (runner === 'builtin') {
       if (s.action === 'meta.job') {
@@ -37,6 +38,12 @@ export const actionHandler: StepHandler<ActionStep> = {
       }
       if (s.action === 'meta.session') {
         return s.state === 'running' ? { kind: 'start-session', jobId: job.id, stepId: s.id } : null;
+      }
+      if (s.action === 'meta.wait') {
+        if (s.state === 'running') return { kind: 'enter-wait', jobId: job.id, stepId: s.id };
+        return s.state === 'waiting' && s.resumeAt != null && ctx.now() >= s.resumeAt
+          ? { kind: 'resolve-wait', jobId: job.id, stepId: s.id }
+          : null;
       }
       return null;
     }
