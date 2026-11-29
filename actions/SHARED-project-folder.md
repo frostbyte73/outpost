@@ -66,6 +66,10 @@ The `project.*`, `design.*` and `arch.*` actions are read-only. None of them edi
 returns the files it wrote as its step output, and a later `code.orchestrate-pr` step commits
 them.
 
+`arch.spike` is the exception. It edits its own throwaway worktree, returns an answer and no
+`files[]`, and none of its code is ever committed. Its answer survives only as its step output
+in `previousSteps`, until a later step records it in the folder.
+
 - The `output` passed to `submit_step_output` is a JSON string:
   `{"slug": "<slug>", "files": [{"path": "docs/projects/<slug>/brief.md", "content": "…"}], "summary": "<1–3 lines>", …}`.
   `path` is relative to the repo root and under `docs/projects/<slug>/`, with one exception:
