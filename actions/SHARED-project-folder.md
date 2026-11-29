@@ -70,6 +70,9 @@ them.
 `files[]`, and none of its code is ever committed. Its answer survives only as its step output
 in `previousSteps`, until a later step records it in the folder.
 
+`arch.review` and `project.check-readiness` write nothing either. They judge the folder, and
+their findings or verdict are the whole step output, with no `files[]`.
+
 - The `output` passed to `submit_step_output` is a JSON string:
   `{"slug": "<slug>", "files": [{"path": "docs/projects/<slug>/brief.md", "content": "…"}], "summary": "<1–3 lines>", …}`.
   `path` is relative to the repo root and under `docs/projects/<slug>/`, with one exception:
@@ -112,5 +115,8 @@ in `previousSteps`, until a later step records it in the folder.
 An action that needs a file the folder doesn't have says so — in its output, or as
 `[NEEDS CLARIFICATION]` in the document it writes — rather than inventing the content. When
 the missing file is one the action requires as input (`brief.md` for `project.requirements` and `arch.design`;
-`brief.md` and `features.json` for `project.decompose`), it fails the step with
-`submit_step_failed`, naming the path.
+`brief.md` and `features.json` for `project.decompose`; `brief.md` and `architecture.md` for
+`arch.review`), it fails the step with `submit_step_failed`, naming the path.
+
+`project.check-readiness` is the exception: a missing file is what it exists to find, so it
+reports one as a FAIL reason and never fails the step for it.

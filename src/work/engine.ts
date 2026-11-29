@@ -66,6 +66,7 @@ import { runGh as defaultRunGh, type RunGh } from '../integrations/gh-cli.js';
 import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
 import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
 import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
+import { readinessHalt } from '../steps/readiness.js';
 import { takeUiSnapshot } from './ui-snapshots.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
 import {
@@ -1656,6 +1657,13 @@ export class WorkEngine {
     if (step?.type === 'orchestrated') return;
     // Its session closes asynchronously and may still submit; the planner owns the step now.
     if (step?.state === 'replan_requested') return;
+    const halt = step?.type === 'action' ? readinessHalt(step.action, payload?.output) : undefined;
+    if (halt) {
+      // The verdict's reasons stay on the step; the failure is what stops the job.
+      if (payload?.output) this.mutateStep(jobId, stepId, (s) => (s.type === 'action' ? { ...s, output: payload.output } : s));
+      this.onStepFailed(jobId, stepId, halt.reason, { journal: halt.journal });
+      return;
+    }
     let didResolve = false;
     this.mutateStep(jobId, stepId, (s) => {
       didResolve = true;

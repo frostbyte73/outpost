@@ -21,6 +21,7 @@ describe('plannable scope', () => {
   it('offers the orchestrator only what it may emit as a step', () => {
     expect(names({ kind: 'plannable' })).toEqual([
       'arch.design',
+      'arch.review',
       'arch.spike',
       'code.orchestrate-pr',
       'code.orchestrate-review',
@@ -33,6 +34,7 @@ describe('plannable scope', () => {
       'meta.job',
       'meta.session',
       'meta.wait',
+      'project.check-readiness',
       'project.decompose',
       'project.requirements',
       'project.shape',

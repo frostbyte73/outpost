@@ -63,7 +63,7 @@ How it differs from the other ways a step stops:
 | declined write draft | the user vetoed a write | step-review re-plans after the group settles |
 | `replan_requested` | the step judged the *plan* wrong | the planner runs at once with the step's reasoning; the user approves the amendment |
 
-`actions/SHARED-replan-requests.md` says when to use it: only when the step can't get past the problem without the plan changing, never because the work is hard. `code.orchestrate-pr`, `code.orchestrate-review`, the meta.session context and the project.* actions point to it.
+`actions/SHARED-replan-requests.md` says when to use it: only when the step can't get past the problem without the plan changing, never because the work is hard. `code.orchestrate-pr`, `code.orchestrate-review`, the meta.session context and the project.* actions point to it. `project.check-readiness` never asks for one over its verdict: the engine turns a FAIL into a step failure ([orchestrator.md](orchestrator.md)).
 
 ## D4. Migration
 

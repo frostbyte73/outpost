@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "arch.review output",
+  "description": "Submitted as a JSON string. Every file is a path under docs/projects/<slug>/, every line a line of that file's newest copy.",
+  "type": "object",
+  "required": ["slug", "premortem", "scenarios", "scope_creep", "findings", "verdict", "summary"],
+  "definitions": {
+    "file": { "type": "string", "pattern": "^docs/projects/[a-z0-9]+(-[a-z0-9]+)*/.+$" },
+    "line": { "type": "integer", "minimum": 1 }
+  },
+  "properties": {
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "premortem": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 7,
+      "items": {
+        "type": "object",
+        "required": ["failure", "cause", "file", "line"],
+        "properties": {
+          "failure": { "type": "string" },
+          "cause": { "type": "string" },
+          "file": { "$ref": "#/definitions/file" },
+          "line": { "$ref": "#/definitions/line" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "scenarios": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 6,
+      "items": {
+        "type": "object",
+        "required": ["name", "walkthrough", "file", "line"],
+        "properties": {
+          "name": { "type": "string" },
+          "walkthrough": { "type": "string", "description": "The scenario traced through architecture.md's containers, one hop at a time." },
+          "gap": { "type": "string", "description": "Where the scenario has no owner or a missing interface. Absent when it walks through cleanly." },
+          "file": { "$ref": "#/definitions/file" },
+          "line": { "$ref": "#/definitions/line" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "scope_creep": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["item", "no_go", "file", "line"],
+        "properties": {
+          "item": { "type": "string" },
+          "no_go": { "type": "string", "description": "The brief.md no-go line it breaks, quoted." },
+          "file": { "$ref": "#/definitions/file" },
+          "line": { "$ref": "#/definitions/line" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["severity", "file", "line", "comment"],
+        "properties": {
+          "severity": { "enum": ["error", "warn", "info"] },
+          "file": { "$ref": "#/definitions/file" },
+          "line": { "$ref": "#/definitions/line" },
+          "comment": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "verdict": { "enum": ["sound", "concerns", "unsound"], "description": "unsound: any scope_creep or error finding; concerns: any warn; sound otherwise." },
+    "summary": { "type": "string", "description": "1-3 lines." }
+  },
+  "additionalProperties": false
+}
