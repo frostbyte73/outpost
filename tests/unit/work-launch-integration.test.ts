@@ -131,6 +131,28 @@ describe('WorkEngine ↔ LaunchGovernor', () => {
     expect(JSON.parse(readFileSync(join(h.dir, 'jobs', job.id, 'steps', step.id, 'envelope.json'), 'utf8')))
       .toMatchObject({ boundAction: step.controller, delivered: selected.pendingRound?.delivered });
   });
+  it('a message sent to a controller step before it starts does not lock out its first submit', async () => {
+    const h = makeHarness({ snapshot: healthy, concurrency: 1 });
+    const job = h.engine.createJob({ source: 'manual', title: 't', description: 'd' });
+    const step: OrchestratedStep = {
+      id: 'step-early', title: 't', description: 'd', type: 'orchestrated',
+      controller: 'code.orchestrate-pr', workspace: { kind: 'none' },
+      state: 'running', goal: 'g',
+      dispatches: [], inbox: [], roundsSpent: 0, consecutiveSelfRounds: 0,
+      createdAt: 1, updatedAt: 1,
+    };
+    h.queue.upsert({ ...h.queue.get(job.id)!, steps: [step], state: 'executing' });
+    h.engine.pushStepInbox(job.id, step.id, { kind: 'user-message', body: 'hello?' });
+    await h.engine.tick(job.id);
+    await flush();
+    const started = h.queue.get(job.id)!.steps[0] as OrchestratedStep;
+    expect(started.sessionId).toBeDefined();
+    expect(started.pendingRound).toBeUndefined();
+    expect(() => h.engine.onStepProgress(job.id, step.id, {
+      next: { kind: 'wait', wait: { reason: 'Waiting for input', events: ['pr-state'] } },
+    })).not.toThrow();
+  });
+
   it('a blocking snapshot parks the first step; healthy + onUsageSnapshot spawns it', async () => {
     const h = makeHarness({ snapshot: blocking, concurrency: 1 });
     await seedExecuting(h, [actionStep()]);

@@ -3631,7 +3631,12 @@ export class WorkEngine {
           STEP_TYPE: s.type,
         }, 'default', runtime);
         this.stampActionSession(sessionId, actionName, s.title || 'Step');
-        this.mutateStep(jobId, stepId, (st) => this.appendStepEvent({ ...st, sessionId } as Step, 'spawned', 'orchestrator'));
+        // A message sent before the step started leaves a round that resumeControllerRound could
+        // never admit (no session to resume), and onStepProgress refuses every submit while it
+        // stands. This spawn is that round — its envelope already carries lastDelivered.
+        this.mutateStep(jobId, stepId, (st) => this.appendStepEvent(
+          { ...st, sessionId, ...(st.type === 'orchestrated' ? { pendingRound: undefined } : {}) } as Step,
+          'spawned', 'orchestrator'));
         this.mutate(jobId, (j) => this.appendEvent(j, {
           kind: 'step_started', who: 'orchestrator', stepId, body: this.stepLabel(jobId, stepId),
         }));
