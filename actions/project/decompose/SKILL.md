@@ -32,8 +32,9 @@ Take each file's newest copy (a `previousSteps` `files[]` entry, else the checko
 
 - `brief.md` and `features.json` — required. Without either, fail the step with
   `submit_step_failed` naming the path.
-- `DESIGN.md`, `architecture.md`, `decisions/` — read when present; a milestone brief points
-  at them rather than restating them.
+- `DESIGN.md`, `ux-flows.md`, `gameplay.md`, `architecture.md`, `decisions/` — read when
+  present; a milestone brief's Read first names the ones it builds against rather than
+  restating them.
 - `roadmap.md` and `progress.md` — when present, this is a re-decompose. A milestone
   `progress.md` records as landed is finished: keep it in `roadmap.md`, but leave it out of
   `milestones[]` (Step 4). Never renumber or reuse a milestone ID. Every existing milestone
@@ -47,7 +48,9 @@ Take each file's newest copy (a `previousSteps` `files[]` entry, else the checko
 ## Step 2 — Order the milestones
 
 1. **The thinnest end-to-end slice first** — every layer the finished project has, each doing
-   the least it can, so the next milestones extend something that runs.
+   the least it can, so the next milestones extend something that runs. In a game with a
+   `gameplay.md`, cut it from the Vertical slice section; what that section says is not in
+   the slice comes after the riskiest unknown.
 2. **Then the riskiest unknown** — the brief's worst rabbit hole, so it fails early and cheap.
 3. Then the rest, in dependency order.
 
@@ -67,7 +70,8 @@ the answers, and never renumbers.
 A child job's planner sees **only** this text, so it stands alone. Five parts:
 
 - **Goal** — one or two sentences.
-- **Scope** — what this milestone builds.
+- **Scope** — what this milestone builds; a milestone that builds screens names the
+  `ux-flows.md` screens it builds.
 - **Out of scope** — what a neighbouring milestone owns, named so it isn't built twice.
 - **Read first** — folder files by repo path (`docs/projects/<slug>/brief.md`, …).
 - **Done when** — each acceptance feature's `steps` work end to end, plus anything else

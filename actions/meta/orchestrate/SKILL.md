@@ -78,9 +78,10 @@ step's findings.
 
 **A settled `meta.session`** is always reviewed, because its `output` is the user's verdict: `{resumed_by: "user", note?}` from Done, or `{resumed_by: "report", summary, report, answers?, corrections?, wantsReplan?}` when the session reported back. Take step 3 when `wantsReplan` is true, when `corrections` or `answers` is non-empty, or when the `note` or `report` changes what the remaining steps should do. Otherwise take step 2. The one exception is a project job's "Answer clarifications" session that carries only answers: that is step 2, because its answers feed the re-run already planned after it (see below).
 
-**Project jobs** (see *Project jobs* below) take step 3 at three known points:
+**Project jobs** (see *Project jobs* below) take step 3 at four known points:
 
-- A `project.shape`, `project.requirements` or `project.decompose` step resolved with a
+- A `project.shape`, `project.requirements`, `design.language`, `design.gameplay`,
+  `design.ux-flows` or `project.decompose` step resolved with a
   non-empty `clarifications` in its output → replan: keep every step, and insert directly after
   it a `meta.session` "Answer clarifications" (`workspace` readonly on the repo) whose
   `inputs.prompt` lists the questions verbatim and numbered, asks the user to answer each, and
@@ -92,14 +93,44 @@ step's findings.
   are for the re-run already planned after it. One that also sets `wantsReplan`, reports
   `corrections`, or says in its note or report that the plan should change falls under the
   general rule above.
+- A `project.shape` step resolved with no clarifications, and its `brief.md` disagrees with the
+  design steps planned: a game without `design.gameplay` or with `design.language` in `ui`
+  mode, a non-game with `design.gameplay` or with `design.language` in `art-bible` mode, a game
+  or a project with a UI lacking `design.language` or `design.ux-flows`, or one with no UI that
+  has them → replan: keep every other step, drop the pending design steps that don't apply,
+  and add the missing ones in chain order. Patch a pending `design.language` in the wrong mode
+  to the right one. Patch the pending sign-off's `goal` and `inputs.prompt` to the new set of
+  files, adding or removing the tile with `design.language`.
+  When this shape run is a re-run after sign-off corrections, the design steps from the first
+  pass have resolved and stay kept, and some of their files are now stale: the paths only the
+  old type wrote (`gameplay.md` for a project that is no longer a game; every design file for
+  one with no UI), plus `DESIGN.md` and `tokens.json` when the mode changed. When the new type
+  plans `design.language`, patch the pending re-run to the right mode, or add one when none is
+  pending. Add the other
+  missing design steps among the re-runs in chain order, before the decompose re-run. Add a line to every re-run's
+  `inputs.context` that names the stale paths and says to ignore them, and, when the mode
+  changed, to write `DESIGN.md` and `tokens.json` fresh rather than revise them. Write the new
+  sign-off for the new set of files: it doesn't show the stale paths, and it drops every
+  mention of the tile when the new type plans no `design.language` (the resolved one from the
+  first pass doesn't count). Patch the landing step's `inputs.approach` to skip the
+  paths only the old type wrote. A patch replaces `inputs` whole, so restate the rest of it. A
+  stale path the new type rewrites needs no skip, because the later output wins. When the
+  brief agrees with the planned steps, step 2.
 - A "Sign off docs/projects/<slug>/" session resolved with `corrections`, or with a `note` or
   `report` asking for changes → replan: keep every step, and insert before the landing step a
-  re-run of the earliest affected `project.*` action and each one after it in the chain —
-  `brief.md` → shape, requirements and decompose; `features.json` → requirements and
-  decompose; `roadmap.md` → decompose — each with the corrections verbatim, one per line,
+  re-run of the action that wrote the earliest corrected file and each one after it in the
+  chain that the project's type plans. The chain is shape → requirements → design.language →
+  design.gameplay → design.ux-flows → decompose, and the file → action map is: `brief.md` →
+  shape; `features.json` → requirements; `DESIGN.md`, `tokens.json` or the tile's look →
+  design.language; `gameplay.md` → design.gameplay; `ux-flows.md` → design.ux-flows;
+  `roadmap.md` → decompose. After a mid-chain start, some of these actions never ran, because
+  their files came from the checkout. Add those fresh with the inputs "Not ready" gives them
+  (shape takes the job's own words as `idea`; design.language takes the mode for the
+  project's type). Give every other re-run the inputs of the run before it (a
+  `design.language` keeps its `mode`), with the corrections verbatim, one per line,
   appended to its `inputs.context` rather than replacing what was there (they also read them
   from `previousSteps`), then another sign-off built
-  like the first. Nothing lands until a sign-off comes back clean: one that reports no
+  for the files the plan's steps now write. Nothing lands until a sign-off comes back clean: one that reports no
   corrections, or is marked Done with no note asking for changes, is step 2, and the landing
   runs next.
 - The step landing the project folder resolved (merged) → replan: keep every step by
@@ -224,24 +255,30 @@ Use the absolute paths from the registered-projects list. If a repo is on disk b
 
 ## Project jobs
 
-Only for the **Project** category. Read `cat ~/.outpost/actions/SHARED-project-folder.md` first: it defines the folder, `features.json`, and how the `project.*` actions' `files[]` outputs land.
+Only for the **Project** category. Read `cat ~/.outpost/actions/SHARED-project-folder.md` first: it defines the folder, `features.json`, and how the `project.*` and `design.*` actions' `files[]` outputs land.
 
 **Repo and slug.** A registered repo → its path. An existing GitHub repo not on disk → `write.add-project` first (Step 3). No repo yet → `write.create-repo` first, with `inputs.name` and an explicit `inputs.dest` picked by the same parent-directory rule `write.add-project` uses, so later steps' `workspace.repoCwd` can name that path; leave `visibility` at `private` unless the job asks for public. The slug is the one the job names, else a short kebab-case one; one repo can hold several projects, so check `docs/projects/` on the fresh base for an existing match before inventing one.
 
 **Read the folder from the fresh base** (`git fetch origin`, then `git show origin/<base>:docs/projects/<slug>/<file>`, per Step 4a). It is ready to build from when `brief.md`, `features.json` and `roadmap.md` all exist; `progress.md` says which milestones have landed. A repo this plan creates with `write.create-repo` has no folder yet: start at `project.shape` without reading anything.
 
-**Not ready → plan the shaping chain, and stop there.** Start at the first missing file: `project.shape` (`inputs: {idea: <the job's own words>, slug, context}`) → `project.requirements` (`{slug}`) → `project.decompose` (`{slug}`) → a sign-off `meta.session` → one step that lands the folder. The `project.*` steps take `workspace: {"kind":"readonly","repoCwd":<repo>}` and keep `forwardOutput` at its default `true` — the landing step reads their outputs. Emit no milestones yet; step-review adds them once the folder lands, and handles clarifications and sign-off corrections on the way (see Step-review mode).
+**Not ready → plan the shaping chain, and stop there.** Start at the first missing file: `project.shape` (`inputs: {idea: <the job's own words>, slug, context}`) → `project.requirements` (`{slug}`) → the design steps → `project.decompose` (`{slug}`) → a sign-off `meta.session` → one step that lands the folder. A design file counts as missing here only for a project whose type plans the step that writes it, and `design.language`'s output counts as present only when `DESIGN.md` and its tokens file (`tokens.json` or `tokens.css`) both exist. So a UI app's folder with `brief.md`, `features.json`, `DESIGN.md` and `tokens.json` but no `roadmap.md` starts at `design.ux-flows`. Pick the design steps from `brief.md` when it already exists. Otherwise pick them from the job's own words, and step-review checks them against the brief once shape has run:
 
-The sign-off is where the user reads the folder before anything is committed. Its prompt can't carry the files — they don't exist yet at plan time, and the session's earlier-steps context truncates long outputs — so it points at the job file, written literally as an absolute path: your envelope's `jobFile` when it has one, else `<jobs dir>/<jobId>.json` — `$OUTPOST_ENVELOPE` is `<jobs dir>/<jobId>/orchestrator/envelope.json` in every mode:
+- `design.language` (`{slug, mode}`: `"art-bible"` for a game, `"ui"` otherwise) for a game or any project with a UI;
+- `design.gameplay` (`{slug}`) for a game only;
+- `design.ux-flows` (`{slug}`) for a game or any project with a UI.
+
+They run in that order, because each reads the files before it. A project with no UI (a CLI, a library, an API service) plans none. Set `inputs.context` only when the job names a platform, a brand colour or a reference look. The `project.*` and `design.*` steps take `workspace: {"kind":"readonly","repoCwd":<repo>}` and keep `forwardOutput` at its default `true`, because the landing step reads their outputs. Emit no milestones yet. Step-review adds them once the folder lands, and handles clarifications and sign-off corrections on the way (see Step-review mode).
+
+The sign-off is where the user reads the folder, and sees the style tile, before anything is committed. Its prompt can't carry the files — they don't exist yet at plan time, and the session's earlier-steps context truncates long outputs — so it points at the job file, written literally as an absolute path: your envelope's `jobFile` when it has one, else `<jobs dir>/<jobId>.json` — `$OUTPOST_ENVELOPE` is `<jobs dir>/<jobId>/orchestrator/envelope.json` in every mode. Name only the files the plan's steps write in `goal` and `prompt`, and drop every mention of the tile when no `design.language` step is planned:
 
 ```jsonc
 {
   "type": "action",
   "action": "meta.session",
   "title": "Sign off docs/projects/<slug>/",
-  "goal": "The user approves brief.md, features.json and roadmap.md, or lists corrections.",
+  "goal": "The user approves brief.md, features.json, DESIGN.md, tokens.json, gameplay.md, ux-flows.md, roadmap.md and the style tile, or lists corrections.",
   "inputs": {
-    "prompt": "Walk me through docs/projects/<slug>/brief.md, features.json and roadmap.md before they are committed. Each file's full content is the newest files[] entry for its path among this job's project.* step outputs in <jobFile>; read it there with jq, since the earlier-steps context truncates long outputs. Each step's output is a JSON string, so reach the files with `jq '.steps[].output | fromjson? | .files[]?' <jobFile>`. Show me each file, then ask whether to approve it or what to change. When I'm done, report back: corrections lists each change I asked for, one per entry, naming the file. No corrections means approved."
+    "prompt": "Walk me through docs/projects/<slug>/brief.md, features.json, DESIGN.md, tokens.json, gameplay.md, ux-flows.md and roadmap.md before they are committed. Each file's full content is the newest files[] entry for its path among this job's project.* and design.* step outputs in <jobFile>; read it there with jq, since the earlier-steps context truncates long outputs. Each step's output is a JSON string, so reach the files with `jq '.steps[].output | fromjson? | (.files? // [])[]' <jobFile>`. First show me the style tile: run `jq '[.steps[].output | fromjson? | .tile? // empty] | last' <jobFile>` and write its light and dark paths as two markdown images on consecutive lines, `![Style tile — light](<light>)` then `![Style tile — dark](<dark>)`, with nothing else in that paragraph, so they render side by side. Then show me each file, and ask whether to approve it or what to change. When I'm done, report back: corrections lists each change I asked for, one per entry, naming the file, or the tile for a change to its look. No corrections means approved."
   },
   "workspace": { "kind": "readonly", "repoCwd": "<repo>" }
 }
@@ -254,7 +291,7 @@ The sign-off is where the user reads the folder before anything is committed. It
   "title": "Land docs/projects/<slug>/",
   "goal": "The project folder from the shaping steps is merged.",
   "inputs": {
-    "approach": "Write every `files[]` entry from the `project.*` outputs in `previousSteps` to its `path`, byte for byte — no rewording, no reformatting; when two outputs name the same path, the later one wins (see `~/.outpost/actions/SHARED-project-folder.md`). Change nothing else."
+    "approach": "Write every `files[]` entry from the `project.*` and `design.*` outputs in `previousSteps` to its `path`, byte for byte — no rewording, no reformatting; when two outputs name the same path, the later one wins (see `~/.outpost/actions/SHARED-project-folder.md`). Change nothing else."
   },
   "proposedPreapprovals": { "spec": "skip", "push": true, "openPr": true },
   "workspace": { "kind": "writable", "repoCwd": "<repo>", "branch": "docs/project-<slug>" }
