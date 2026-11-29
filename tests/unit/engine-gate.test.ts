@@ -1612,3 +1612,27 @@ describe('reconcileInterruptedSteps — inherited inbox backlog', () => {
     expect(orchestratedStepOf(queue, jobId, 'o1').inbox.map((i) => i.id)).toEqual(['m1', 'w1', 'w2']);
   });
 });
+
+describe('onStepRetry — orchestrated round state', () => {
+  // A gate resolve whose resume never fired leaves an undelivered round behind; carried into
+  // the retry, it made every attempt's submit_step_progress throw and the step fail again.
+  it('drops an undelivered round and a policy strike so the next attempt can report', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seedOrchestratedJob(queue, engine, [orchestratedStep('o1', 'code.orchestrate-pr', [], {
+      state: 'failed', sessionId: undefined, failure: { reason: 'ended without submitting', at: 1000 },
+      pendingRound: { id: 'r1', action: 'code.orchestrate-pr' }, pendingPolicyStrike: true,
+    } as Partial<OrchestratedStep>)]);
+
+    engine.onStepRetry(jobId, 'o1');
+
+    const step = orchestratedStepOf(queue, jobId, 'o1');
+    expect(step.pendingRound).toBeUndefined();
+    expect(step.pendingPolicyStrike).toBe(false);
+    queue.mutate(jobId, (j) => ({
+      ...j, steps: j.steps.map((s) => ({ ...s, state: 'running', sessionId: 'o1-sess2' }) as Step),
+    }));
+    expect(() => engine.onStepProgress(jobId, 'o1', {
+      phase: 'spec', memo: 'm', next: { kind: 'wait', wait: { reason: 'r', events: ['ci'] } },
+    })).not.toThrow();
+  });
+});

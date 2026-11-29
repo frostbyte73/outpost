@@ -3164,8 +3164,11 @@ export class WorkEngine {
       // The round count resets with it: it measures ONE attempt, and this is a new attempt —
       // a cold spawn with no transcript, which is why `attempts[]` exists to carry the
       // history instead.
+      //
+      // A round left undelivered by the dead attempt would make onStepProgress refuse every
+      // move the respawned session reports.
       ...(s.type === 'orchestrated'
-        ? { boundAction: undefined, roundsSpent: 0, consecutiveSelfRounds: 0 }
+        ? { boundAction: undefined, roundsSpent: 0, consecutiveSelfRounds: 0, pendingRound: undefined, pendingPolicyStrike: false }
         : {}),
       ...(s.type === 'action' && s.action === 'meta.job' ? { childJobId: undefined } : {}),
     } as Step;
