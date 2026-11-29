@@ -69,7 +69,7 @@ export function validateDispositions(current: Step[], proposed: ProposedStep[], 
       if (changed.length > 0) {
         return {
           ok: false,
-          error: `step "${p.keepId}" ("${cur.title}") already completed — keep it with keepId and type alone instead of changing ${changed.join(', ')}. Completed work is a record of what happened; propose a NEW step for the follow-up you have in mind.`,
+          error: `step "${p.keepId}" ("${cur.title}") already completed — keep it with keepId, its type and its action (or controller), all unchanged, instead of changing ${changed.join(', ')}. Completed work is a record of what happened; propose a NEW step for the follow-up you have in mind.`,
         };
       }
       if (p.type !== cur.type) {
@@ -90,7 +90,7 @@ export function validateDispositions(current: Step[], proposed: ProposedStep[], 
     if (isCompleted(cur)) {
       return {
         ok: false,
-        error: `step "${id}" ("${cur.title}") already completed and cannot be dropped — keep it (keepId, unchanged). Dropping it would erase work that already ran from the plan.`,
+        error: `step "${id}" ("${cur.title}") already completed and cannot be dropped — keep it with keepId, its type and its action (or controller), all unchanged. Dropping it would erase work that already ran from the plan.`,
       };
     }
     dropSet.add(id);
