@@ -1,0 +1,28 @@
+name: fitness
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  fitness:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Fitness functions
+        run: |
+          status=0
+          for f in scripts/fitness/*.sh; do
+            echo "== $f"
+            sh "$f" || status=1
+          done
+          exit $status
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc --noEmit
