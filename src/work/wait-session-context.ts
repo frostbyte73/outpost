@@ -55,7 +55,8 @@ function reportingBack(jobId: string, stepId: string): string[] {
 
 function earlierStep(s: Step): string[] {
   const out = [`## ${s.title} (${s.failure ? 'failed' : s.state})`];
-  if (s.goal.trim()) out.push(`Goal: ${s.goal.trim()}`);
+  // `goal` is typed required but the plan boundary doesn't enforce it; planners do omit it.
+  if (s.goal?.trim()) out.push(`Goal: ${s.goal.trim()}`);
   if (s.type === 'orchestrated' && s.pr?.prUrl) out.push(`PR: ${s.pr.prUrl}${s.pr.prState ? ` (${s.pr.prState})` : ''}`);
   if (s.failure) out.push(`Failure: ${s.failure.reason}`);
   if (s.type === 'action' && s.output?.trim()) {

@@ -50,6 +50,14 @@ describe('waitSessionContext', () => {
     expect(text).not.toContain('x'.repeat(2001));
   });
 
+  it('builds when an earlier step was planned without a goal', () => {
+    const noGoal = action('inv', { output: 'done' }) as Partial<ActionStep>;
+    delete noGoal.goal;
+    const text = waitSessionContext(job([noGoal as ActionStep, session('s')]), 's');
+    expect(text).toContain('## title inv (resolved)');
+    expect(text).not.toContain('Goal:');
+  });
+
   it('builds for a first step with no reason', () => {
     const text = waitSessionContext(job([session('s')]), 's');
     expect(text).not.toContain('undefined');
