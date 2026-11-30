@@ -1,8 +1,17 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 import { isSystemInjection } from './transcript-parse.js';
 
+export interface TitleSources {
+  summary?: string;
+  firstUserMsg?: string;
+  aiTitle?: string;
+  // Every record is an `ai-title`: what a headless --no-session-persistence run (e.g. a plugin's
+  // background hook review) still leaves behind. It was never a session anyone can open.
+  titleOnly: boolean;
+}
+
 // Chunked scan that bails as soon as both title sources are found; avoids parsing multi-MB session files.
-export function scanTitleSources(path: string): { summary?: string; firstUserMsg?: string } {
+export function scanTitleSources(path: string): TitleSources {
   const fd = openSync(path, 'r');
   try {
     const CHUNK = 16 * 1024;
@@ -12,6 +21,9 @@ export function scanTitleSources(path: string): { summary?: string; firstUserMsg
     let offset = 0;
     let summary: string | undefined;
     let firstUserMsg: string | undefined;
+    let aiTitle: string | undefined;
+    let sawRecord = false;
+    let sawOther = false;
 
     while (offset < MAX) {
       const bytes = readSync(fd, buf, 0, CHUNK, offset);
@@ -26,7 +38,11 @@ export function scanTitleSources(path: string): { summary?: string; firstUserMsg
         if (!line) continue;
         let obj: unknown;
         try { obj = JSON.parse(line); } catch { continue; }
-        const o = obj as { type?: string; summary?: string; message?: { content?: string | unknown[] } };
+        const o = obj as { type?: string; summary?: string; aiTitle?: string; message?: { content?: string | unknown[] } };
+        sawRecord = true;
+        if (o.type === 'ai-title') {
+          if (typeof o.aiTitle === 'string' && o.aiTitle.trim()) aiTitle = o.aiTitle;
+        } else sawOther = true;
         if (o.type === 'summary' && typeof o.summary === 'string' && !summary) summary = o.summary;
         if (o.type === 'user' && !firstUserMsg) {
           const c = o.message?.content;
@@ -47,11 +63,11 @@ export function scanTitleSources(path: string): { summary?: string; firstUserMsg
             }
           }
         }
-        if (summary && firstUserMsg) return { summary, firstUserMsg };
+        if (summary && firstUserMsg) return { summary, firstUserMsg, aiTitle, titleOnly: false };
       }
       if (bytes < CHUNK) break;
     }
-    return { summary, firstUserMsg };
+    return { summary, firstUserMsg, aiTitle, titleOnly: sawRecord && !sawOther };
   } finally {
     closeSync(fd);
   }

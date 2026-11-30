@@ -185,8 +185,9 @@ export class ClaudeTranscripts implements TranscriptReader {
       let cached: string | undefined;
       try { cached = readFileSync(titlePath, 'utf8').trim(); } catch { /* no sidecar */ }
       if (cached) return { id, title: cached, ...act, path };
-      const { summary, firstUserMsg } = scanTitleSources(path);
-      const rawTitle = summary ?? firstUserMsg;
+      const { summary, firstUserMsg, aiTitle, titleOnly } = scanTitleSources(path);
+      if (titleOnly) return null;
+      const rawTitle = summary ?? firstUserMsg ?? aiTitle;
       // Don't cache "Untitled session" for a brand-new session that hasn't been written to disk yet.
       if (rawTitle) {
         try { writeFileSync(titlePath, cleanTitle(rawTitle)); } catch { /* best-effort cache */ }
