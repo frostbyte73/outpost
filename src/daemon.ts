@@ -53,7 +53,7 @@ import { InteractiveStore } from './session/interactive-store.js';
 import { ActionRegistry } from './actions/index.js';
 import { actionDirFor } from './actions/registry.js';
 import type { PermissionGroupMap } from './actions/types.js';
-import { createRuntimeHost, summarizeToolInput } from './runtime/daemon-host.js';
+import { createRuntimeHost, pushConversationalNeedsYou, summarizeToolInput } from './runtime/daemon-host.js';
 import type { RuntimeHost, StatuslineUsage } from './runtime/types.js';
 import { type ApprovalMode, ApprovalModeStore } from './permissions/approval-mode.js';
 import { RecurrenceTracker } from './storage/recurrence-tracker.js';
@@ -536,7 +536,7 @@ async function main() {
       if (!exit.expected && manager.runtimeVersion(sessionId) !== sessionId) {
         engine.onRuntimeSwitched(sessionId, true);
       } else {
-        engine.onSessionExit(sessionId, code, exit);
+        if (engine.onSessionExit(sessionId, code, exit)) pushConversationalNeedsYou(engine, pushSender, sessionId);
       }
       if (exit.expected === 'runtime-switch') return;
       // Scheduler has no visibility into session completion on its own; a schedule-spawned

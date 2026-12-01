@@ -31,6 +31,10 @@ describe('parseAuthorDraft', () => {
     }
   });
 
+  it('refuses a draft with no files', () => {
+    expect(parseAuthorDraft('project.shape', draft({ files: [] }))).toBe('files must hold at least one file');
+  });
+
   it('refuses paths outside the project folder', () => {
     for (const path of ['docs/projects/other/brief.md', 'docs/projects/space-game/../../src/a.ts', '/etc/passwd', 'src/a.ts', 'scripts/fitness/x.sh']) {
       const r = parseAuthorDraft('project.shape', draft({ files: [{ path, content: '' }] }));

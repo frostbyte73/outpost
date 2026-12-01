@@ -47,3 +47,45 @@ describe('onTurnEnded on a conversational step', () => {
     expect(pushes[0]).toMatchObject({ title: 'Claude finished: session title' });
   });
 });
+
+describe('onTurnFailed on a conversational step', () => {
+  function failed(opts: { conversational: boolean; error?: string }) {
+    const pushes: Array<Record<string, unknown>> = [];
+    const calls: string[] = [];
+    const engine = {
+      consumeStaleTurnStop: () => false,
+      onApiStop: () => { calls.push('stall'); return true; },
+      onConversationalTurnEnded: () => { calls.push('waiting'); return opts.conversational; },
+      conversationalStepFor: () => opts.conversational ? { jobId: 'j', step: { title: 'Shape the brief' } } : undefined,
+    };
+    const h = createRuntimeHost({
+      engine, manager: {}, endTurn() {},
+      stopTracker: { consume: () => ({ shouldNotify: false }) },
+      pushSender: { send: async (p: Record<string, unknown>) => { pushes.push(p); } },
+      findSessionTitle: () => 'session title',
+      noteAuthFailure: () => { pushes.push({ auth: true }); },
+    } as never);
+    h.onTurnFailed('sess-1', opts.error ?? 'rate_limit');
+    return { pushes, calls };
+  }
+
+  it('keeps the stall, parks the step and sends only the needs-you push', () => {
+    const { pushes, calls } = failed({ conversational: true });
+    expect(calls).toEqual(['stall', 'waiting']);
+    expect(pushes).toEqual([{
+      title: 'Shape the brief needs you',
+      body: 'Stopped on an API error: rate limit. Reply or resume to continue.',
+      tag: 'stop-sess-1', data: { kind: 'stop', sessionId: 'sess-1' },
+    }]);
+  });
+
+  it('adds nothing to the auth card', () => {
+    const { pushes } = failed({ conversational: true, error: 'authentication_failed' });
+    expect(pushes).toEqual([{ auth: true }]);
+  });
+
+  it('leaves other sessions on the API-error push', () => {
+    const { pushes } = failed({ conversational: false });
+    expect(pushes).toEqual([expect.objectContaining({ title: 'Stopped on an API error: rate limit', tag: 'api-error-rate_limit' })]);
+  });
+});

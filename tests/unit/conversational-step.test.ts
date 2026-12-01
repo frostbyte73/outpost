@@ -103,6 +103,15 @@ describe('conversational drafts', () => {
     await expect(engine.onAuthorDraft(settled, 's', draft('x'))).rejects.toThrow('the step has already settled');
   });
 
+  it('a draft from a session the step was retried away from during the render is dropped', async () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, shapeStep());
+    const pending = engine.onAuthorDraft(jobId, 's', draft('stale'));
+    queue.mutate(jobId, (j): JobRecord => ({ ...j, steps: [{ ...j.steps[0]!, sessionId: 'sess-2' } as ActionStep] }));
+    await expect(pending).rejects.toThrow('this session no longer runs the step');
+    expect(stepOf(queue, jobId).authorDraft).toBeUndefined();
+  });
+
   it('approve resolves with the draft output', async () => {
     const { engine, queue, closed } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
@@ -204,6 +213,46 @@ describe('conversational lifecycle', () => {
     expect(spawned).toEqual([]);
   });
 
+  it('an unexpected exit mid-turn hands the conversation back instead of leaving it running', () => {
+    const { engine, queue, jobId } = bound();
+    expect(engine.onSessionExit('sess-1', 1, { stderrTail: 'boom' })).toBe(true);
+    const step = stepOf(queue, jobId);
+    expect(step.state).toBe('waiting');
+    expect(step.failure).toBeUndefined();
+    expect(step.sessionId).toBe('sess-1');
+  });
+
+  it('an exit while already waiting, or an expected one, owes no push', () => {
+    const waiting = bound(shapeStep({ state: 'waiting' }));
+    expect(waiting.engine.onSessionExit('sess-1', 1, { stderrTail: '' })).toBe(false);
+    expect(stepOf(waiting.queue, waiting.jobId).state).toBe('waiting');
+    const closed = bound();
+    expect(closed.engine.onSessionExit('sess-1', 0, { expected: 'archived', stderrTail: '' })).toBe(false);
+    expect(stepOf(closed.queue, closed.jobId).state).toBe('running');
+  });
+
+  it('an unexpected exit still fails an ordinary step', () => {
+    const { engine, queue, jobId } = bound(shapeStep({ action: 'read.investigate' }));
+    expect(engine.onSessionExit('sess-1', 1, { stderrTail: '' })).toBe(false);
+    expect(JSON.stringify(stepOf(queue, jobId).failure)).toMatch(/session exited unexpectedly/);
+  });
+
+  it('a live conversation can be cancelled, which closes its session', async () => {
+    for (const state of ['running', 'waiting'] as const) {
+      const { engine, queue, closed, jobId } = bound(shapeStep({ state }));
+      expect(engine.cancelStepManually(jobId, 's')).toBe(true);
+      expect(stepOf(queue, jobId).cancelled).toBe(true);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(closed).toContain('sess-1');
+    }
+  });
+
+  it('a mid-turn ordinary step still refuses a cancel', () => {
+    const { engine, queue, jobId } = bound(shapeStep({ action: 'read.investigate' }));
+    expect(engine.cancelStepManually(jobId, 's')).toBe(false);
+    expect(stepOf(queue, jobId).cancelled).toBeUndefined();
+  });
+
   it('wheel refused', () => {
     const { engine } = bound();
     expect(engine.wheelRefusal('sess-1')).toBe('This step is already a conversation with you — reply in it instead of taking the wheel.');
@@ -263,6 +312,25 @@ describe('conversational replans and retries', () => {
     expect(s.attempts!.at(-1)!.lastDraft).toBe(v3);
     const env = actionHandler.buildEnvelope(s, queue.get(jobId)!, {} as never) as { previousAttempts: { lastDraft?: string }[] };
     expect(env.previousAttempts.at(-1)!.lastDraft).toBe(v3);
+  });
+
+  it('only the newest attempt carries a draft', () => {
+    const { engine, queue } = makeEngine();
+    const older = { at: 1, kind: 'replan' as const, failure: 'asked for a replan: x', lastDraft: draft('one') };
+    const jobId = seed(queue, engine, shapeStep({ attempts: [older], authorDraft: { version: 3, output: v3, at: 1000 } }));
+    engine.onStepRetry(jobId, 's');
+    const attempts = stepOf(queue, jobId).attempts!;
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]).toEqual({ at: 1, kind: 'replan', failure: 'asked for a replan: x' });
+    expect(attempts[1]!.lastDraft).toBe(v3);
+  });
+
+  it('a reset with no new draft keeps the older one', () => {
+    const { engine, queue } = makeEngine();
+    const older = { at: 1, kind: 'replan' as const, failure: 'asked for a replan: x', lastDraft: draft('one') };
+    const jobId = seed(queue, engine, shapeStep({ attempts: [older] }));
+    engine.onStepRetry(jobId, 's');
+    expect(stepOf(queue, jobId).attempts![0]).toEqual(older);
   });
 
   it('a replan amendment carries the draft', () => {

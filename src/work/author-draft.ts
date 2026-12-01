@@ -32,6 +32,7 @@ export function parseAuthorDraft(action: string, output: unknown): { slug: strin
   const wellFormed = (f: unknown): f is DraftFile =>
     !!f && typeof f === 'object' && typeof (f as DraftFile).path === 'string' && typeof (f as DraftFile).content === 'string';
   if (!Array.isArray(files) || !files.every(wellFormed)) return 'files must be [{path, content}] strings';
+  if (!files.length) return 'files must hold at least one file';
   for (const f of files) if (!pathAllowed(action, slug, f.path)) return `path not allowed for ${action}: ${f.path}`;
   return { slug, files };
 }

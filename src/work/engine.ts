@@ -834,15 +834,21 @@ export class WorkEngine {
   }
 
   // A crash fires no Stop hook, so without this a step whose subprocess died stays `running` forever.
-  onSessionExit(sessionId: string, code: number | null, exit: SessionExit): void {
+  // Returns true when the exit handed a live conversational step back to the user: the caller
+  // owes them the same "needs you" push a Stop would have sent.
+  onSessionExit(sessionId: string, code: number | null, exit: SessionExit): boolean {
     if (exit.expected === 'runtime-switch') this.owedStaleStops.delete(sessionId);
-    if (exit.expected) return;
+    if (exit.expected) return false;
+    // Left `running`, the card says Claude is replying and Approve stays disabled forever; the
+    // user's next message resumes the conversation through sendOrResume.
+    if (this.onConversationalTurnEnded(sessionId)) return true;
     const target = this.unresolvedFailable(sessionId);
-    if (!target) return;
+    if (!target) return false;
     this.cancelUnresolvedCheck(sessionId);
     const tail = exit.stderrTail.trim().split('\n').slice(-5).join('\n');
     this.onStepFailed(target.jobId, target.stepId,
       `session exited unexpectedly (code ${code ?? 'none'})${tail ? `: ${tail}` : ''}`, { journal: false });
+    return false;
   }
 
   private async tickOne(jobId: string): Promise<void> {
@@ -1741,15 +1747,20 @@ export class WorkEngine {
     if (isTerminalStep(step)) throw new Error('the step has already settled');
     const parsed = parseAuthorDraft(step.action, output);
     if (typeof parsed === 'string') throw new Error(parsed);
+    const submitter = step.sessionId;
     const diagram = await draftDiagramRefusal(parsed.files);
     if (diagram) throw new Error(diagram);
     let version = 0;
+    let superseded = false;
     this.mutateStep(jobId, stepId, (s) => {
-      // Re-checked after the render await: the step may have settled meanwhile.
+      // Re-checked after the render await: the step may have settled meanwhile, or been retried
+      // onto a new session — the old session's draft must not land on the new attempt.
       if (s.type !== 'action' || isTerminalStep(s)) return s;
+      if (s.sessionId !== submitter) { superseded = true; return s; }
       version = (s.authorDraft?.version ?? 0) + 1;
       return { ...s, authorDraft: { version, output: output as string, at: this.ctx.now() }, updatedAt: this.ctx.now() };
     });
+    if (superseded) throw new Error('this session no longer runs the step');
     if (!version) throw new Error('the step has already settled');
     return version;
   }
@@ -3250,11 +3261,17 @@ export class WorkEngine {
   private resetStep(s: Step, attempt: StepAttempt): Step {
     // The next session is cold; the draft rides in attempts so the author resumes from it
     // rather than starting over.
+    // Only the newest attempt keeps one: replans are unlimited, and every older draft is
+    // superseded by it, so carrying them all would grow the envelope by a draft per reset.
     const carried = s.type === 'action' && s.authorDraft ? s.authorDraft.output : undefined;
-    if (carried !== undefined) attempt = { ...attempt, lastDraft: carried };
+    let earlier = s.attempts ?? [];
+    if (carried !== undefined) {
+      attempt = { ...attempt, lastDraft: carried };
+      earlier = earlier.map(({ lastDraft: _superseded, ...a }) => a);
+    }
     return {
       ...s, failure: undefined, authorDraft: undefined, sessionId: undefined, state: handlerFor(s).initialState,
-      attempts: [...(s.attempts ?? []), attempt],
+      attempts: [...earlier, attempt],
       reviewed: undefined, drafts: undefined, replanRequest: undefined, updatedAt: this.ctx.now(),
       // A retried orchestrated step always cold-respawns bound to `s.controller` (see
       // spawnStepSession), never to a persisted `boundAction` — the same reasoning as
@@ -3340,7 +3357,8 @@ export class WorkEngine {
     return step;
   }
 
-  // Cancels a step that hasn't started or has failed; refuses one that is mid-turn or resolved.
+  // Cancels a step that hasn't started, has failed, or is a live conversation; refuses one that
+  // is mid-turn or resolved.
   // Cancelling does NOT reap the worktree: a failed step's checkout is the evidence of why it
   // failed (see settleOrchestratedStep's `keep`), and terminateJobResources still sweeps every
   // step — cancelled included — when the job ends, so nothing leaks.
@@ -3351,11 +3369,15 @@ export class WorkEngine {
     if (!step) return false;
     if (step.state === 'resolved') return false;
     if (step.cancelled) return true;
-    if (!stepAcceptsEdits(step)) return false;
+    // A conversational step only ever ends on the user's word, so a live one must be
+    // cancellable too — otherwise a conversation that went nowhere holds the job forever.
+    const conversation = !isTerminalStep(step) && this.isConversationalStep(jobId, stepId) ? step.sessionId : undefined;
+    if (!conversation && !stepAcceptsEdits(step)) return false;
     this.mutate(jobId, (jj) => this.appendEvent(
       { ...jj, steps: jj.steps.map((s) => s.id === stepId ? { ...s, cancelled: true } : s) },
       { kind: 'plan_reconciled', who: 'user', body: 'step cancelled manually', stepId },
     ));
+    if (conversation) void this.closeSessions([conversation]);
     this.detachCancelledChildren(jobId);
     void this.tickOne(jobId);
     return true;

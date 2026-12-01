@@ -152,14 +152,7 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
       } else if (engine.onConversationalTurnEnded(sessionId)) {
         // The step now waits on the user however short the turn was, so this push ignores
         // shouldNotify and replaces the generic one rather than joining it.
-        const step = engine.conversationalStepFor(sessionId)?.step;
-        const version = step?.authorDraft?.version;
-        void pushSender.send({
-          title: `${step?.title ?? 'A step'} needs you`,
-          body: version ? `Draft v${version} is ready.` : 'Claude is waiting for your answer.',
-          tag: `stop-${sessionId}`,
-          data: { kind: 'stop', sessionId },
-        });
+        pushConversationalNeedsYou(engine, pushSender, sessionId);
         return;
       } else {
         // If this session is bound to an unresolved step, the assistant ended its turn
@@ -198,9 +191,17 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
       // The trailing turn end of a round a queued resume already superseded — that resume is
       // the live round now, so there is nothing to park.
       if (engine.consumeStaleTurnStop(sessionId)) return;
+      const parked = engine.onApiStop(sessionId, error);
+      // A conversational step keeps its stall (Resume still works), but left `running` it would
+      // read as Claude replying with Approve disabled. Its needs-you push replaces the API-error
+      // one; auth already pushed its card above.
+      if (engine.onConversationalTurnEnded(sessionId)) {
+        if (!auth) pushConversationalNeedsYou(engine, pushSender, sessionId, `Stopped on an API error: ${error.replace(/_/g, ' ')}. Reply or resume to continue.`);
+        return;
+      }
       // Auth already pushed its one card above; anything else gets its own, tagged per error so
       // a rate limit hitting every running job at once lands as one notification.
-      if (!engine.onApiStop(sessionId, error) || auth) return;
+      if (!parked || auth) return;
       const title = d.findSessionTitle(sessionId);
       void pushSender.send({
         title: `Stopped on an API error: ${error.replace(/_/g, ' ')}`,
@@ -220,6 +221,21 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
       if (typeof sl.model?.id === 'string' && sl.model.id) d.actionRunLedger.noteSessionModel(sessionId, sl.model.id);
     },
   };
+}
+
+type ConversationalEngine = Pick<RuntimeHostDeps['engine'], 'conversationalStepFor'>;
+
+// Sent whenever a live conversational step hands the conversation back to the user — a turn
+// end, a crash, an API error — since only then can they reply or approve.
+export function pushConversationalNeedsYou(engine: ConversationalEngine, pushSender: Pick<PushSender, 'send'>, sessionId: string, body?: string): void {
+  const step = engine.conversationalStepFor(sessionId)?.step;
+  const version = step?.authorDraft?.version;
+  void pushSender.send({
+    title: `${step?.title ?? 'A step'} needs you`,
+    body: body ?? (version ? `Draft v${version} is ready.` : 'Claude is waiting for your answer.'),
+    tag: `stop-${sessionId}`,
+    data: { kind: 'stop', sessionId },
+  });
 }
 
 export function summarizeToolInput(toolName: string, toolInput: unknown): string {
