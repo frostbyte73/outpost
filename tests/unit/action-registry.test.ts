@@ -54,6 +54,55 @@ function defaultActionFrontmatter(category: string, name: string): string {
 }
 
 describe('ActionRegistry', () => {
+  describe('outpost.conversational', () => {
+    const fm = (extra: string[], over: { kind?: string; runner?: string } = {}) => [
+      'name: read.talk',
+      'description: test',
+      'outpost:',
+      `  kind: ${over.kind ?? 'action'}`,
+      '  category: read',
+      '  side_effects: none',
+      `  runner: ${over.runner ?? 'claude'}`,
+      ...extra.map((l) => `  ${l}`),
+    ].join('\n');
+    const load = (frontmatter: string) => {
+      writeAction('read', 'talk', { frontmatter });
+      const reg = new ActionRegistry(actionsDir);
+      return { reg, run: () => reg.load() };
+    };
+
+    it('parses conversational: true on a claude action', () => {
+      const { reg, run } = load(fm(['conversational: true']));
+      run();
+      expect(reg.getAction('read.talk')!.frontmatter.outpost.conversational).toBe(true);
+    });
+
+    it('leaves conversational undefined when absent', () => {
+      const { reg, run } = load(fm([]));
+      run();
+      expect(reg.getAction('read.talk')!.frontmatter.outpost.conversational).toBeUndefined();
+    });
+
+    it('rejects a non-boolean conversational', () => {
+      expect(load(fm(['conversational: "yes"'])).run).toThrow(/outpost\.conversational must be a boolean/);
+    });
+
+    it('rejects conversational on a builtin runner', () => {
+      expect(load(fm(['conversational: true'], { runner: 'builtin' })).run)
+        .toThrow(/outpost\.conversational needs runner: claude/);
+    });
+
+    it('rejects conversational on a step-orchestrator', () => {
+      expect(load(fm(['conversational: true'], { kind: 'step-orchestrator' })).run)
+        .toThrow(/outpost\.conversational is only for kind: action/);
+    });
+
+    it('rejects conversational on a non-claude runtime', () => {
+      expect(load(fm(['conversational: true', 'runtime: codex'])).run)
+        .toThrow(/outpost\.conversational runs on claude only/);
+    });
+  });
+
   it('loads a valid action and exposes it by name', () => {
     writeAction('read', 'thing', {
       input: { type: 'object', required: ['x'], properties: { x: { type: 'string' } } },

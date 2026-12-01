@@ -236,6 +236,16 @@ export class ActionRegistry {
     if (o.plannable !== undefined && typeof o.plannable !== 'boolean')
       throw new Error('outpost.plannable must be a boolean');
 
+    if (o.conversational !== undefined) {
+      if (typeof o.conversational !== 'boolean') throw new Error('outpost.conversational must be a boolean');
+      if (o.conversational) {
+        if (o.runner !== 'claude') throw new Error('outpost.conversational needs runner: claude');
+        if (kind !== 'action') throw new Error('outpost.conversational is only for kind: action');
+        if (o.runtime !== undefined && o.runtime !== 'claude')
+          throw new Error('outpost.conversational runs on claude only');
+      }
+    }
+
     const roster = o.roster;
     if (roster !== undefined) {
       if (!(Array.isArray(roster) && roster.every((x) => typeof x === 'string')))
@@ -259,6 +269,7 @@ export class ActionRegistry {
         runner: o.runner as ActionRunner,
         permissions: permissions as string[] | undefined,
         plannable: o.plannable as boolean | undefined,
+        conversational: o.conversational as boolean | undefined,
         roster: roster as string[] | undefined,
         ...(isRuntimeId(o.runtime) ? { runtime: o.runtime } : {}),
         timeout_sec: typeof o.timeout_sec === 'number' ? o.timeout_sec : undefined,

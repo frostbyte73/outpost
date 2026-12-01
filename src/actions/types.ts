@@ -27,6 +27,8 @@ export interface ActionFrontmatter {
     // ever reached some other way — a controller round, a UI button, a schedule — so it stays
     // out of the orchestrator's catalog instead of competing with the actions it can plan.
     plannable?: boolean;
+    // Holds the step open as a live conversation with the user; it resolves only on their Approve.
+    conversational?: boolean;
     // step-orchestrator only: the sub-actions this controller may rebind to or dispatch. Its
     // decision turns see exactly these plus itself. Omitted means the whole catalog.
     roster?: string[];
