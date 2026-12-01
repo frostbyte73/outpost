@@ -24,6 +24,7 @@ import { mountSessionView } from '../session-view/index.js';
 import { authorDraftView } from '../../vm/author-draft.js';
 import { authorDraftPaneHtml, bindAuthorDraftPane } from '../work/author-draft-pane.js';
 import { sessionsApi } from '../../net/sessions.js';
+import { sessions } from '../../state/sessions.js';
 import { openSession } from '../../app-bridge.js';
 import { wireAutogrow } from '../../utils/autogrow.js';
 import { relPast } from '../../utils/formatting.js';
@@ -69,7 +70,9 @@ const ACTION_HTML = {
     return `<div class="ckb-body-actions"><button type="button" class="o-btn o-btn--primary" data-ckb-body="${a.auth ? 'sign-in' : 'resume-stalled'}">${a.auth ? 'Sign in' : 'Resume'}</button></div>`;
   },
   conversation(job, a) {
-    const view = authorDraftView(stepOf(job, a.stepId), { working: false, conversational: true });
+    const step = stepOf(job, a.stepId);
+    const working = a.working || !!(a.sessionId && sessions.getSlice(a.sessionId)?.thinking);
+    const view = authorDraftView(step, { working, conversational: true });
     return `<div class="ad-split">
         ${a.sessionId ? `<div class="ad-convo"><div class="ckb-session" data-ckb-session="${escapeHtml(a.sessionId)}"></div></div>` : ''}
         <div class="ad-pane">${authorDraftPaneHtml(view, { jobId: job.id, stepId: a.stepId })}</div>
@@ -219,7 +222,7 @@ function wireStepControls(el, job) {
   });
 }
 
-function wireAction(wrap, job, a, sessionMounts) {
+function wireAction(wrap, job, a, sessionMounts, kept) {
   wireStepControls(wrap, job);
   if (a.kind === 'plan-review') {
     wirePlanActions(wrap, job);
@@ -232,18 +235,28 @@ function wireAction(wrap, job, a, sessionMounts) {
   }
   wrap.querySelectorAll('[data-ckb-session]').forEach((m) => {
     const id = m.getAttribute('data-ckb-session');
+    // The same session's live view from the previous paint moves into the new body whole, so a
+    // conversation keeps its transcript and socket across the running/waiting flip each turn.
+    const prior = kept.get(id);
+    if (prior) {
+      kept.delete(id);
+      m.replaceWith(prior.el);
+      sessionMounts.set(id, prior);
+      return;
+    }
     const cwd = m.getAttribute('data-ckb-session-cwd') ?? undefined;
-    sessionMounts.set(id, mountSessionView(m, id, {
+    const handle = mountSessionView(m, id, {
       jobId: job.id, cwd, scopedHotkeys: true, onMaximize: () => openSession({ id, cwd, fromTicketId: job.id }),
-    }));
+    });
+    sessionMounts.set(id, { el: m, unmount: () => handle.unmount() });
   });
   wireBodyButtons(wrap, job);
 }
 
-function wireActionBody(el, root, entries, sessionMounts) {
+function wireActionBody(el, root, entries, sessionMounts, kept) {
   el.querySelectorAll('[data-ckb-act]').forEach((wrap) => {
     const entry = entries[Number(wrap.getAttribute('data-ckb-act'))];
-    if (entry) wireAction(wrap, entry.job, entry.a, sessionMounts);
+    if (entry) wireAction(wrap, entry.job, entry.a, sessionMounts, kept);
   });
   wireBodyButtons(el.querySelector('[data-ckb-foot]'), root);
   wireAutogrow(el);
@@ -260,9 +273,10 @@ function mountActionBody(el, model) {
     const next = entries.map(({ job: j, a }) => `${j.id}:${JSON.stringify(a)}:${(stepOf(j, a.stepId)?.gate?.draft ?? '').length}`).join('|');
     if (next === sig) return;
     sig = next;
-    for (const h of sessionMounts.values()) h.unmount();
+    const kept = new Map(sessionMounts);
     sessionMounts.clear();
-    rerender(el, actionBodyHtml(job, entries), () => wireActionBody(el, job, entries, sessionMounts));
+    rerender(el, actionBodyHtml(job, entries), () => wireActionBody(el, job, entries, sessionMounts, kept));
+    for (const h of kept.values()) h.unmount();
   };
   paint(model);
   return {

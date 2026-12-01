@@ -73,9 +73,16 @@ function jobActions(j, pendingApprovals, openingWaits) {
     if (s.sessionId && driven.has(s.sessionId)) { out.push({ kind: 'driven', stepId: s.id, sessionId: s.sessionId }); continue; }
     if (s.type === 'orchestrated' && s.gate) out.push({ kind: 'gate', stepId: s.id, phase: s.phase ?? null, question: s.gate.question ?? '' });
     for (const d of s.drafts ?? []) if (draftAwaitsUser(s, d)) out.push({ kind: 'draft', stepId: s.id, draftId: d.id });
-    // Not a `wait`: its Done would end a conversation only an approved draft may end.
-    if (s.type === 'action' && s.conversational && s.state === 'waiting') {
-      out.push({ kind: 'conversation', stepId: s.id, sessionId: s.sessionId ?? null, label: conversationalLabel(s), version: s.authorDraft?.version ?? null });
+    // Not a `wait`: its Done would end a conversation only an approved draft may end. Kept while
+    // Claude replies too — every message the user sends from this body flips the step to
+    // `running`, and dropping the action then would tear the conversation out from under them.
+    // `working` keeps that turn from counting as needing the user.
+    if (s.type === 'action' && s.conversational && s.sessionId && (s.state === 'waiting' || s.state === 'running')) {
+      const working = s.state === 'running';
+      out.push({
+        kind: 'conversation', stepId: s.id, sessionId: s.sessionId, working,
+        label: working ? 'Claude is replying' : conversationalLabel(s), version: s.authorDraft?.version ?? null,
+      });
       continue;
     }
     if (s.type === 'action' && s.state === 'waiting' && s.resumeAt == null) {
@@ -178,18 +185,20 @@ function jobRow(j, pendingApprovals, openingWaits, childrenOf = new Map()) {
   const feeds = jobFeeds(j);
   const childFeeds = descendantFeeds(children, childrenOf);
   const childLive = childFeeds.length > 0;
-  const onlyFailed = actions.length > 0 && actions.every((a) => a.kind === 'failed');
+  // A conversation mid-turn stays in `actions` so its body keeps its mount, but it asks nothing.
+  const asks = actions.filter((a) => !a.working);
+  const onlyFailed = asks.length > 0 && asks.every((a) => a.kind === 'failed');
   const finished = j.state === 'done' || j.state === 'failed';
   let tone;
   if (j.state === 'failed') tone = 'failed';
   else if (feeds.length || childLive) tone = 'live';
   else if (onlyFailed) tone = 'failed';
-  else if (actions.length) tone = 'you';
+  else if (asks.length) tone = 'you';
   else tone = planIsLive(j) ? 'parked' : 'idle';
   if (j.state === 'done') tone = 'done';
   let status;
   if (j.state === 'done') status = { text: 'Done', tone: 'mute' };
-  else if (actions.length) status = { text: actionsText(actions, j), tone: onlyFailed ? 'failed' : 'you' };
+  else if (asks.length) status = { text: actionsText(asks, j), tone: onlyFailed ? 'failed' : 'you' };
   else status = { text: idleText(j, feeds), tone: feeds.length || childLive ? 'live' : 'mute' };
   return {
     key: `job:${j.id}`, kind: 'job', id: j.id,
@@ -285,7 +294,7 @@ export function cockpitBoard({
   return {
     tally: {
       working: all.filter((r) => r.tone === 'live').length,
-      needYou: all.filter((r) => r.actions.length > 0 || (r.kind === 'other' && r.tone === 'you')).length,
+      needYou: all.filter((r) => r.actions.some((a) => !a.working) || (r.kind === 'other' && r.tone === 'you')).length,
       parked: all.filter((r) => r.tone === 'parked').length,
       failed: all.filter((r) => r.tone === 'failed').length,
     },
@@ -313,7 +322,7 @@ export function sessionsShownInBody(row, mode) {
   if (!mode) return [];
   if (row.kind === 'session') return [row.id];
   if (row.kind === 'job' && mode === 'action') {
-    return row.actions.filter((a) => a.kind === 'driven').map((a) => a.sessionId);
+    return row.actions.filter((a) => a.kind === 'driven' || a.kind === 'conversation').map((a) => a.sessionId);
   }
   // The caret body's step card carries the step's own feeds, and a child job's planner sits in the
   // child's plan card under its meta.job step; only the root's planner stays on the row.

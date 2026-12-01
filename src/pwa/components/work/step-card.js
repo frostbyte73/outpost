@@ -169,7 +169,9 @@ function conversationHtml(job, s) {
   const settled = isTerminalStep(s);
   const working = s.state === 'running' || !!(s.sessionId && sessions.getSlice(s.sessionId)?.thinking);
   const view = authorDraftView(s, { working, conversational: true });
-  const pane = `<div class="ad-pane">${authorDraftPaneHtml(view, { jobId: job.id, stepId: s.id, settled })}</div>`;
+  // isTerminalStep also covers failed, cancelled and replan_requested; only `resolved` was approved.
+  const approved = s.state === 'resolved' && !s.failure && !s.cancelled;
+  const pane = `<div class="ad-pane">${authorDraftPaneHtml(view, { jobId: job.id, stepId: s.id, settled, approved })}</div>`;
   if (settled) return stepFeedHtml(job, s) + (s.authorDraft ? pane : '');
   return `<div class="ad-split"><div class="ad-convo">${stepFeedHtml(job, s)}</div>${pane}</div>`;
 }

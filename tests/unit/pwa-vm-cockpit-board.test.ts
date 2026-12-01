@@ -125,6 +125,37 @@ describe('job rows', () => {
     expect(board({ jobs: [job({ steps: [{ ...hold, resumeAt: NOW + 60_000 }] })] }).started[0].status.text).toBe('Soaking');
   });
 
+  describe('a conversational step', () => {
+    const convo = (over: Record<string, unknown> = {}) => ({
+      id: 'c', type: 'action', action: 'project.shape', title: 'Shape', state: 'waiting', conversational: true,
+      sessionId: 'sess-c', authorDraft: { version: 2, output: '{}', at: NOW }, createdAt: NOW, updatedAt: NOW, ...over,
+    });
+
+    it('waiting on the user, it offers the draft and needs you', () => {
+      const b = board({ jobs: [job({ steps: [convo()] })] });
+      const r = b.started[0];
+      expect(r.actions).toEqual([{ kind: 'conversation', stepId: 'c', sessionId: 'sess-c', working: false, label: 'Draft v2 ready', version: 2 }]);
+      expect(r.status).toEqual({ text: 'Draft v2 ready', tone: 'you' });
+      expect(b.tally.needYou).toBe(1);
+      expect(sessionsShownInBody(r, 'action')).toEqual(['sess-c']);
+    });
+
+    it('mid-turn, it keeps the action (and its body) but asks nothing', () => {
+      const b = board({ jobs: [job({ steps: [convo({ state: 'running' })] })] });
+      const r = b.started[0];
+      expect(r.actions).toEqual([{ kind: 'conversation', stepId: 'c', sessionId: 'sess-c', working: true, label: 'Claude is replying', version: 2 }]);
+      expect(isOpenable(r.actions[0])).toBe(true);
+      expect(r.status.tone).not.toBe('you');
+      expect(r.tone).not.toBe('you');
+      expect(b.tally.needYou).toBe(0);
+    });
+
+    it('never falls into the meta.session Done', () => {
+      const b = board({ jobs: [job({ steps: [convo()] })] });
+      expect(b.started[0].actions.some((a: any) => a.kind === 'wait')).toBe(false);
+    });
+  });
+
   it('a failed job offers retry', () => {
     const r = board({ jobs: [job({ state: 'failed', failure: { reason: 'boom', at: NOW } })] }).started[0];
     expect(r.tone).toBe('failed');

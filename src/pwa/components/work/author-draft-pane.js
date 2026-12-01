@@ -68,7 +68,14 @@ function approveHtml(view, { settled }) {
     data-version="${view.version}"${view.approvable ? '' : ' disabled'}>${escapeHtml(label)}</button>`;
 }
 
-// `ids` is `{ jobId, stepId, settled }`; a settled step shows its approved draft read-only.
+// A step that failed, was cancelled or asked for a replan settled without anyone approving it.
+function draftWord({ settled, approved }) {
+  if (!settled) return 'Draft';
+  return approved ? 'Approved' : 'Last draft';
+}
+
+// `ids` is `{ jobId, stepId, settled, approved }`; a settled step shows its last draft read-only,
+// and calls it approved only when `approved` says the user's click is what settled it.
 export function authorDraftPaneHtml(view, ids) {
   if (!view) return '';
   const k = key(ids.jobId, ids.stepId);
@@ -80,7 +87,7 @@ export function authorDraftPaneHtml(view, ids) {
     : '';
   const panels = tabs.map((t) => `<div class="ad-panel" role="tabpanel" data-ad-panel="${escapeHtml(tabKey(t))}"${tabKey(t) === sel ? '' : ' hidden'}>${panelHtml(t, ids)}</div>`).join('');
   const refusal = ids.settled ? null : refusals.get(k);
-  const title = view.version == null ? view.label : `${ids.settled ? 'Approved' : 'Draft'} v${view.version}`;
+  const title = view.version == null ? view.label : `${draftWord(ids)} v${view.version}`;
   return `
     <div class="ad-head">
       <span class="o-microhead">${escapeHtml(title)}</span>

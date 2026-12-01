@@ -16,6 +16,8 @@ const SEED_JSONL = readFileSync(resolvePath(__dirname, 'fixtures', 'seeded-sessi
 
 const JOB_ID = 'cvs-job-1';
 const STEP_ID = 'cvs-step-1';
+const FAILED_JOB_ID = 'cvs-job-2';
+const FAILED_ID = 'cvs-step-2';
 const SESSION = '66666666-6666-6666-6666-666666666666';
 const STALE = 'draft v2 is stale; v3 is current';
 
@@ -43,6 +45,23 @@ function seedJob(cwd: string) {
   };
 }
 
+// Settled without anyone approving it. Tracked hides cancelled steps outright, so a failure is the
+// visible case of "terminal but never approved" (replan_requested renders the same way).
+function failedJob() {
+  const now = Date.now();
+  return {
+    id: FAILED_JOB_ID, source: 'manual', title: 'Old game', description: '', state: 'executing',
+    steps: [{
+      id: FAILED_ID, type: 'action', action: 'project.shape', title: 'Shape it first', description: '',
+      goal: 'g', inputs: {}, state: 'waiting', failure: { reason: 'session died', at: now },
+      workspace: { kind: 'none' }, conversational: true,
+      authorDraft: { version: 1, output: JSON.stringify(DRAFT), at: now },
+      createdAt: now, updatedAt: now,
+    }],
+    createdAt: now, updatedAt: now,
+  };
+}
+
 const seededTest = test.extend<{ daemon: DaemonHandle }>({
   daemon: async ({}, use) => {
     const repo = mkdtempSync(join(tmpdir(), 'outpost-e2e-cvs-'));
@@ -51,7 +70,7 @@ const seededTest = test.extend<{ daemon: DaemonHandle }>({
     const handle = await startDaemon({
       fixturePath: FIXTURE,
       initialProjects: [{ cwd: repo, sessions: [{ id: SESSION, jsonl: SEED_JSONL }] }],
-      initialJobs: [seedJob(repo)],
+      initialJobs: [seedJob(repo), failedJob()],
     });
     await use(handle);
     await handle.stop();
@@ -119,6 +138,43 @@ seededTest.describe('desktop', () => {
     const body = row.locator('.ckb-body');
     await expect(body.getByRole('button', { name: 'Approve draft v2' })).toBeEnabled();
     await expect(body.locator('[data-composer="session-done"]')).toHaveCount(0);
+  });
+
+  // Each message the user sends flips the step to `running` until Claude's turn ends; the body
+  // must keep the same live session view through that, with Approve held off.
+  seededTest('the cockpit body keeps its conversation while Claude replies', async ({ outpostPage }) => {
+    await outpostPage.locator('.o-sidebar-item[data-surface="cockpit"]').click();
+    const row = outpostPage.locator(`.ckb-item[data-row-key="job:${JOB_ID}"]`);
+    await row.locator('.ckb-title').click();
+    await outpostPage.keyboard.press('a');
+    const body = row.locator('.ckb-body');
+    const session = body.locator('.ad-convo .ckb-session');
+    await expect(session.locator('.sv-composer')).toBeVisible();
+    await session.evaluate((el) => { (el as HTMLElement).dataset.marker = 'first-mount'; });
+
+    // The 409 makes the pane refetch the job; the refetch is where the turn shows up as running.
+    await stubStaleApprove(outpostPage);
+    await outpostPage.route(`**/api/work/jobs/${JOB_ID}`, async (route) => {
+      const res = await route.fetch();
+      const data = await res.json();
+      for (const s of data.job.steps) if (s.id === STEP_ID) { s.state = 'running'; s.updatedAt = Date.now() + 60_000; }
+      data.job.updatedAt = Date.now() + 60_000;
+      await route.fulfill({ response: res, json: data });
+    });
+    await body.getByRole('button', { name: 'Approve draft v2' }).click();
+
+    await expect(body.getByRole('button', { name: 'Approve draft v2' })).toBeDisabled();
+    await expect(session).toHaveAttribute('data-marker', 'first-mount');
+    await expect(session.locator('.sv-composer')).toBeVisible();
+  });
+
+  seededTest('a failed step shows its last draft, not an approved one', async ({ outpostPage }) => {
+    await outpostPage.locator('.o-sidebar-item[data-surface="tracked"]').click();
+    await outpostPage.locator(`.lr-row[data-job-id="${FAILED_JOB_ID}"]`).click();
+    const step = outpostPage.locator(`.tl-step[data-step-id="${FAILED_ID}"]`);
+    await expect(step.locator('.ad-head')).toContainText('Last draft v1');
+    await expect(step.locator('.ad-head')).not.toContainText('Approved');
+    await expect(step.locator('[data-author-draft="approve"]')).toHaveCount(0);
   });
 });
 
