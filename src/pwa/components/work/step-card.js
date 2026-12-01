@@ -163,8 +163,7 @@ function actionFor(job, s) {
   return '';
 }
 
-// A conversational step: its conversation beside the newest draft (stacked under it in a
-// narrow card). Settled, the approved draft stands in for the Findings its output would otherwise be.
+// A conversational step: the newest draft across the top, its conversation under it. Settled, the approved draft stands in for the Findings its output would otherwise be.
 function conversationHtml(job, s) {
   const settled = isTerminalStep(s);
   const working = conversationWorking(s, s.sessionId && sessions.getSlice(s.sessionId));
@@ -173,7 +172,7 @@ function conversationHtml(job, s) {
   const approved = s.state === 'resolved' && !s.failure && !s.cancelled;
   const pane = authorDraftPaneHtml(view, { jobId: job.id, stepId: s.id, settled, approved });
   if (settled) return stepFeedHtml(job, s) + (s.authorDraft ? pane : '');
-  return `<div class="ad-split"><div class="ad-cols"><div class="ad-convo">${stepFeedHtml(job, s)}</div>${pane}</div></div>`;
+  return `<div class="ad-split">${pane}<div class="ad-convo">${stepFeedHtml(job, s)}</div></div>`;
 }
 
 // ── Timeline rendering (Tracked drill-in) ───────────────────────────────
