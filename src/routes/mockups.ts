@@ -63,12 +63,14 @@ export function registerMockupRoutes(server: Server, deps: MockupRoutesDeps): vo
     if (!files) return notFound(res);
 
     if (ext === 'html') {
+      const page = inlineTokens(files.html, files.css);
+      const html = await embedFonts(page, join(deps.screenshotsDir, '..', 'fonts')).then((f) => f.html, () => page);
       res.statusCode = 200;
       res.setHeader('content-type', 'text/html; charset=utf-8');
       res.setHeader('content-security-policy', PROTOTYPE_CSP);
       res.setHeader('x-content-type-options', 'nosniff');
       res.setHeader('cache-control', 'no-store');
-      res.end((await embedFonts(inlineTokens(files.html, files.css), join(deps.screenshotsDir, '..', 'fonts'))).html);
+      res.end(html);
       return;
     }
 

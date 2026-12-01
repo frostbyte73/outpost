@@ -36,4 +36,22 @@ describe('embedFonts', () => {
     expect(again.html).toBe(first.html);
     expect(calls).toEqual([]);
   });
+
+  it('ignores weight and style keywords, and retries a family whose fetch failed on the network', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fonts-'));
+    const html = `<style>:root { --font-weight-medium: medium; --font-style-alt: oblique; --font-family-body: "Fraunces", serif; }</style>`;
+    const calls: string[] = [];
+    let down = true;
+    const flaky: Fetcher = async (url, init) => {
+      if (down) throw new Error('ENOTFOUND');
+      return fakeFetch(calls)(url, init);
+    };
+
+    const offline = await embedFonts(html, dir, flaky);
+    expect(offline.missing).toEqual(['Fraunces']);
+    down = false;
+    const online = await embedFonts(html, dir, flaky);
+    expect(online.missing).toEqual([]);
+    expect(calls.some((u) => /medium|oblique/.test(u))).toBe(false);
+  });
 });

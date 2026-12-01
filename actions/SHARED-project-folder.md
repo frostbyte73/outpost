@@ -26,7 +26,7 @@ with the user in the conversation and marked `upstream` (below).
 | `brief.md` | L0 prose: problem, audience, goals, appetite, no-gos, kill criteria. ≤ 1 page | frame (others upstream) |
 | `map.json` | The tree: goals, actors, activities, screens, components, containers, interfaces, features, risks, milestones, prerequisites, concerns | **the daemon**, from your ops |
 | `architecture.md` | L1-L2: C4 context and container views in d2, cross-cutting concepts. ≤ ~150 lines | frame, structure |
-| `experience.md` | UI/game: experience goals, chosen look, design principles, navigation breadboard. ≤ ~150 lines | frame, structure |
+| `experience.md` | UI/game: experience goals, chosen look and its signature, design principles, navigation breadboard, `## Flows` (task flows, `SHARED-ux.md`). ≤ ~150 lines | frame, structure |
 | `gameplay.md` | Games: core loop (L1), mechanics (L2). ≤ 80 lines | frame, structure |
 | `DESIGN.md`, `tokens.json` | The visual language. `mockups/_tokens.css` is generated from tokens.json — never write it | design.language |
 | `decisions/NNNN-<slug>.md` | One ADR each, numbered from the highest existing one, never renumbered | structure, elaborate |
@@ -115,7 +115,8 @@ project that should split or stop — call `mcp__outpost__submit_replan_request`
 Project steps are read-only. Each returns `{slug, files, …}`, and a later `code.orchestrate-pr`
 step writes every `files[]` entry byte for byte; when two steps wrote the same path, the later
 wins. The only `files[]` paths outside the folder are `scripts/fitness/*.sh` and
-`.github/workflows/fitness.yml`, from `project.structure`. `project.spike` and `project.explore`
+`.github/workflows/fitness.yml`, from `project.structure`, and later `scripts/fitness/*.sh`
+contract checks from `project.elaborate`. `project.spike` and `project.explore`
 build in a throwaway worktree that is never committed.
 
 **Only `project.accept-milestone` records a pass**, with end-to-end evidence. Unit tests, CI and

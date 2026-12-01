@@ -94,8 +94,9 @@ Then L3 for `<milestone>` only:
 - **Interfaces**: `interfaces/<I-id>.<ext>` for each the slice uses — the exact contract and its
   failure behaviour, naming everything `SHARED-architecture.md`'s *Interfaces and contracts* lists.
   Extend an existing one rather than replacing it. Give each new contract its CI check as
-  `scripts/fitness/<name>.sh` (a schema lint or contract test), shown failing once against a
-  deliberate violation in the draft's summary.
+  `scripts/fitness/<name>.sh` (a schema lint or contract test); in the summary, show the
+  one-line change that would make it fail. `.github/workflows/fitness.yml` runs
+  `scripts/fitness/*.sh` by glob, so a new check runs without touching it.
 - **Tuning** (`game`): the slice's table in `gameplay.md`, real numbers with units.
 - **Concerns** due by this milestone: settle every one (`{query: "concerns", due: "<milestone>"}`).
 - **`milestones/<milestone>.md`** — the only thing the child job's planner reads, so it stands

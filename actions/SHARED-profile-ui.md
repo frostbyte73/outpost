@@ -62,4 +62,6 @@ The build's visual review judges each screen from a matrix of captures (`SHARED-
 *A repo's screenshot matrix*). A ui project builds its `ui:matrix` script in M1, as part of the
 walking skeleton: M1 has a quality feature for it ("`npm run ui:matrix -- --surface <S-id>`
 prints a manifest with every listed state at 375, 768 and 1440, light and dark"). Without it no
-later milestone's screens get a visual review.
+later milestone's screens get a visual review. The app serves its fonts itself (an
+`@fontsource/*` package or files in the repo), never from a CDN: a capture refuses any request
+to another host.

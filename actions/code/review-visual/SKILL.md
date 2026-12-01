@@ -86,6 +86,8 @@ Score each dimension 1 to 5. Every score cites at least one cell id from the mat
 | `consistency` | Looks like a different app: new colours, controls or shapes the rest of the product doesn't use. | Mostly the product's system, with one or two components that don't match their siblings or the kit, or desktop and mobile disagree. | Indistinguishable in kind from the best screens of this product (in a project: its kit and approved mockups); same components, tokens and behaviour at every width. |
 | `notGeneric` | Reads as a stock template: several banned defaults, or none of the direction's signature. | One banned default, or the signature only partly carried, or a layout that could be any app's. | Nothing from the banned lists; every signature element `DESIGN.md` names is present and the accent is spent only where it says; next to a component library's default theme it plainly isn't one. |
 
+In a project, a choice the approved mockup or `DESIGN.md` deliberately makes is the direction, not a default, even when it's on a banned list: score `notGeneric` against `DESIGN.md` and the mockup first, and never ask for a fix that moves the screen away from its approved mockup.
+
 `spacing` scores the rhythm between groups. An element touching an edge is hard rule 8, not a spacing score.
 
 `total` is the sum (5 to 25).

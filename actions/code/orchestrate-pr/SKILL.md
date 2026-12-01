@@ -176,7 +176,7 @@ as part of its condition.
 | 3 | `artifacts.spec` present, no `artifacts.implPlan`, and `gateApproved === true` or `preapprovals.spec === "auto"` | the plan round writes `implPlan` | `self-round` as `code.plan` | `plan` |
 | 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` — as `code.implement-ui` when `inputs.lenses` includes `visual` | `implement` |
 | 4v | `visualLoop` present and not `kept` | `visualLoop.kept` | the visual loop, §3c — its rows V0-V9 come before row 5 | `review` |
-| 4u | `inputs.lenses` includes `ux`, `artifacts.implementation` present, no `artifacts.uxCapture` and no `artifacts.uxApp` | the capture round writes either | `self-round` as `code.implement`, note `ux capture: <the flows to walk, from ux-flows.md or the spec's acceptance criteria>` (§3a) | `review` |
+| 4u | `inputs.lenses` includes `ux`, `artifacts.implementation` present, no `artifacts.uxCapture` and no `artifacts.uxApp` | the capture round writes either | `self-round` as `code.implement`, note `ux capture: <the flows to walk, from experience.md's ## Flows or the spec's acceptance criteria>` (§3a) | `review` |
 | 5 | `artifacts.implementation` present, the current pass has no lenses out and no `artifacts.review` for it (§3a) | you dispatch them | `dispatch` the review lenses at your worktree — on pass 1 with the ux lens on, `code.review-ux` too | `review` |
 | 6 | Every lens dispatch for the current pass has settled, `artifacts.review` not yet written for it | this turn's submit writes `review` | synthesize **on this turn**, write `artifacts.review` | `review` |
 | 7 | `artifacts.review` reports blocking findings for pass *n*, `artifacts.reviewFixes` records no pass *n* | the fix round writes `reviewFixes` for pass *n* | `self-round` as `code.implement`, findings verbatim in `note` | `review` |
@@ -438,7 +438,7 @@ on the turn you see it, one line each: `pick: visual pass <n> fix <k> = A|B|feed
 
 | # | Where the loop stands | No longer true once | Move |
 |---|---|---|---|
-| V0 | your last `code.implement-ui` round's submit added no entry to `visualLoop.snapshots` (the snapshot failed) | a snapshot appears | `self-round` as `code.implement-ui`, note `re-capture: the last snapshot failed`. If that one adds none either, `gate` the user |
+| V0 | your last `code.implement-ui` round's submit added no entry to `visualLoop.snapshots` (the snapshot failed) | a snapshot appears | `artifacts.uiMatrix` starting `none:` (the repo has no `ui:matrix` script): `gate` the user with that reason, since no re-capture can help. Otherwise `self-round` as `code.implement-ui`, note `re-capture: the last snapshot failed`, and if that one adds none either, `gate` the user |
 | V1 | the latest restore round (V5's A or V8) listed `could not restore` paths in `implementation`, and your memo records no deletion for it | the user answers | `gate` with those paths, asking the user to delete them by hand. Declined: `fail`, naming the paths |
 | V2 | a V1 or V9 gate was approved (record `deleted:`), no snapshot since | a snapshot appears | `self-round` as `code.implement-ui`, note `re-capture after manual deletion` |
 | V3 | the lowest-numbered `### Taste` entry *k* of the latest pass *n*'s `visualFixes` with no recorded pick, and `artifacts.tasteVariant` doesn't name `visual pass <n> fix <k>` | the variant round writes `tasteVariant` naming it | `self-round` as `code.implement-ui`, note `variant: apply fix <k> of visual pass <n> on top of the current tree` |
@@ -457,7 +457,8 @@ move):
 { action: "code.review-visual", brief: "visual pass <n> — <surface> …", workspace: { kind: "none" },
   inputs: { worktreePath: "<your worktree>", matrix: <artifacts.uiMatrix, parsed>, pass: <n>,
             previousBest: { pass, total, scores, matrix } /* the best pass's own output and matrix */,
-            context: { goal: "…", spec: "<artifacts.spec>", uiPlan: "<artifacts.uiPlan>" } } }
+            context: { goal: "…", spec: "<artifacts.spec>", uiPlan: "<artifacts.uiPlan>" },
+            mockups: [{ screen: "<S-id>", path: "docs/projects/<slug>/mockups/<S-id>.html" }] /* from inputs.mockups; omit when absent */ } }
 ```
 
 Re-reviewing the same snapshot after a review whose output didn't parse needs a distinct brief,

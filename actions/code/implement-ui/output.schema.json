@@ -15,7 +15,7 @@
     },
     "uiShots": {
       "type": "string",
-      "description": "The `markdown` field of the ui:matrix manifest, verbatim: 24 screenshot citations and the probe lines."
+      "description": "The `markdown` field of the ui:matrix manifest, verbatim: a screenshot citation per cell, and the probe lines when the repo's script emits them."
     },
     "uiMatrix": {
       "type": "string",
@@ -23,7 +23,7 @@
     },
     "uiCheck": {
       "type": "string",
-      "description": "The `npm run ui:check` summary line and every finding still open, each with why."
+      "description": "The repo's UI lint summary line (`npm run ui:check` in Outpost) and every finding still open, each with why, or `none: <repo> has no UI lint`."
     },
     "styleCheck": {
       "type": "string",

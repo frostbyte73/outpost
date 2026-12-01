@@ -92,7 +92,8 @@ is their answer, and anything still unknown you decide and record.
   edited: a changed decision is a new ADR that supersedes it, and the old one's `Status` names it.
 - **Fitness checks**: plain-sh `scripts/fitness/<name>.sh` that fail CI when an ADR is broken
   (an import that crosses a boundary, a dependency outside the allowlist, a cycle), each named
-  in an ADR's `## Confirmation`, and `.github/workflows/fitness.yml` running them. Each passes
+  in an ADR's `## Confirmation`, and `.github/workflows/fitness.yml` running every
+  `scripts/fitness/*.sh` by glob, so later milestones' checks run without editing it. Each passes
   on an empty tree and exits non-zero with a message naming the violation; in the summary, show
   the one-line change that would make each fail. A check that can't fail checks nothing.
 - **Design principles** (`ui`/`game`): 3-5 in the direction the explore spike chose (its

@@ -41,7 +41,7 @@ Precedence: the repo's `CLAUDE.md` / `AGENTS.md` and an accepted ADR win, then t
   - `Status` (proposed, accepted, superseded by NNNN);
   - neutral `Context`;
   - `Decision` in the form "We will…";
-  - `Options considered`: at least two that someone could reasonably pick, and for the stack at least three, including the boring one and anything the user already runs;
+  - `Alternatives`: at least two that someone could reasonably pick, and for the stack at least three, including the boring one and anything the user already runs;
   - `Consequences`, at least one of them negative;
   - `Confirmation`: the fitness check that enforces it, or "manual review" with the reason.
 - **Failures:**

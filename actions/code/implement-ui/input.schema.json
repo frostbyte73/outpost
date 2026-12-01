@@ -36,16 +36,13 @@
           "type": "string"
         },
         "surface": {
-          "enum": [
-            "sessions",
-            "tracked",
-            "skills",
-            "cockpit",
-            "runs",
-            "schedules",
-            "settings"
-          ],
-          "description": "The PWA surface key `npm run ui:matrix` captures."
+          "type": "string",
+          "description": "The key `npm run ui:matrix` captures: an Outpost surface (sessions, tracked, skills, cockpit, runs, schedules, settings) or a project screen's S- id."
+        },
+        "mockups": {
+          "type": "array",
+          "items": { "type": "object", "properties": { "screen": { "type": "string" }, "path": { "type": "string" } } },
+          "description": "Approved mockups the screen is built to, under docs/projects/<slug>/mockups/."
         }
       }
     },

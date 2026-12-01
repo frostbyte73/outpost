@@ -69,7 +69,8 @@ npm run --silent ui:matrix -- --surface <key> --json
 
 - `shot` is a name `outpost-screenshot` printed, so the shot lives in the daemon's screenshots dir and can be shown.
 - `<key>` is whatever the repo names its screens by. In Outpost it's a surface (`cockpit`, `tracked`, …). In a project it's the screen's `S-` id.
-- The states are the ones the screen lists: for a project, the screen's `states` in the map. A cell that couldn't reach its state has an `error` and no `shot`.
+- The states are the ones the screen lists: for a project, the screen's `states` in the map, the same ones its mockup has a `data-state` section for. A cell that couldn't reach its state has an `error` and no `shot`.
+- The app serves everything from its own origin. `outpost-screenshot` refuses a page that requests any other host, so fonts come from the repo (an `@fontsource/*` package or files it serves), never a Google Fonts `<link>` or another CDN.
 - A cell may also carry `probes`: overflow, overlap and font findings. Outpost's own script adds them; a project's needn't.
 
 Outpost's own is `tests/ui-check/matrix.ts`. A ui project builds its own in M1 (`SHARED-profile-ui.md`). It is typically a short script that:
