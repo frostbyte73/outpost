@@ -29,6 +29,7 @@ export interface SessionsRoutesDeps {
   runtimes?: RuntimeRegistry;
   switchRefusal?: (id: string, runtime: RuntimeId) => string | undefined;
   resumeRefusal?: (id: string, runtime: RuntimeId) => string | undefined;
+  wheelRefusal?: (id: string) => string | undefined;
   onRuntimeSwitched?: (id: string, interrupted: boolean) => void;
   worktreeManager: WorktreeManager;
   queue: ApprovalQueue;
@@ -160,6 +161,8 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
       if (refusal) { res.statusCode = 409; res.end(refusal); return; }
     }
     if (payload.on) {
+      const refusal = deps.wheelRefusal?.(sessionId);
+      if (refusal) { res.statusCode = 409; res.end(refusal); return; }
       // Set before the interrupt: the Stop this provokes must already see the flag, or the
       // engine arms an unresolved-step failure against a session the user just took over.
       interactive.set(sessionId, true);

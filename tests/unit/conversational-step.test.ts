@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { WorkEngine } from '../../src/work/engine.js';
 import { JobQueue } from '../../src/work/work-queue.js';
 import { actionHandler } from '../../src/steps/action.js';
+import { OUTPOST_MCP_TOOLS } from '../../src/mcp-server.js';
 import type { ActionStep, JobRecord } from '../../src/work/work-types.js';
 
 const actionRegistry = {
@@ -264,5 +265,15 @@ describe('conversational replans and retries', () => {
     const reset = e.resetStep(cur, e.replanAttempt(cur));
     expect(reset.authorDraft).toBeUndefined();
     expect(reset.attempts!.at(-1)).toMatchObject({ kind: 'replan', lastDraft: v3 });
+  });
+});
+
+describe('submit_step_draft tool', () => {
+  it('takes jobId, stepId and an output string', () => {
+    const tool = OUTPOST_MCP_TOOLS.find((t) => t.name === 'submit_step_draft')!;
+    const schema = tool.inputSchema as { properties: Record<string, { type: string }>; required: string[] };
+    expect(schema.required).toEqual(['jobId', 'stepId', 'output']);
+    expect(schema.properties.output!.type).toBe('string');
+    expect(tool.description).toMatch(/submit_step_output/);
   });
 });

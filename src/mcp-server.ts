@@ -203,6 +203,21 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'submit_step_draft',
+    description: 'Post your newest draft of this conversational step\'s files for the user to read. Call it after every '
+      + 'revision. `output` is a JSON-encoded string, the same shape the step\'s final output takes. The step resolves '
+      + 'only when the user approves a draft; never call submit_step_output on this step. Returns the draft\'s version.',
+    inputSchema: {
+      type: 'object',
+      required: ['jobId', 'stepId', 'output'],
+      properties: {
+        jobId: { type: 'string' },
+        stepId: { type: 'string' },
+        output: { type: 'string' },
+      },
+    },
+  },
+  {
     name: 'submit_write_draft',
     description:
       'Submit the exact payload of an external write for the user\'s approval, and DO NOT perform '

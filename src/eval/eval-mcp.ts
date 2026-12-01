@@ -3,7 +3,7 @@ import { readInputKey } from '../permissions/read-recording.js';
 import type { EvalSession, EvalSessions } from './eval-sessions.js';
 
 const CAPTURED = [
-  'submit_write_draft', 'submit_step_progress', 'submit_step_output', 'submit_step_failed', 'submit_plan', 'submit_continue',
+  'submit_write_draft', 'submit_step_progress', 'submit_step_output', 'submit_step_draft', 'submit_step_failed', 'submit_plan', 'submit_continue',
 ];
 const REFUSED = ['create_job', 'submit_action_proposal', 'submit_schedule_proposal'];
 

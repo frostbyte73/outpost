@@ -149,6 +149,18 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
       // a step that's actively running — drop it here and wait for the real turn-end Stop.
       if (engine.consumeStaleTurnStop(sessionId)) {
         console.log(`[work] stop session=${sessionId.slice(0,8)} → stale (superseded round), ignored`);
+      } else if (engine.onConversationalTurnEnded(sessionId)) {
+        // The step now waits on the user however short the turn was, so this push ignores
+        // shouldNotify and replaces the generic one rather than joining it.
+        const step = engine.conversationalStepFor(sessionId)?.step;
+        const version = step?.authorDraft?.version;
+        void pushSender.send({
+          title: `${step?.title ?? 'A step'} needs you`,
+          body: version ? `Draft v${version} is ready.` : 'Claude is waiting for your answer.',
+          tag: `stop-${sessionId}`,
+          data: { kind: 'stop', sessionId },
+        });
+        return;
       } else {
         // If this session is bound to an unresolved step, the assistant ended its turn
         // without calling submit_step_output. Arm the failure rather than applying it —

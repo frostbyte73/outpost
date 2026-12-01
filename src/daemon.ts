@@ -73,6 +73,7 @@ import { uploadsRootFor } from './session/attachments.js';
 import { registerGitRoutes } from './routes/git.js';
 import { registerJobsRoutes } from './routes/jobs.js';
 import { registerSessionsRoutes } from './routes/sessions.js';
+import { registerAuthorDraftRoutes } from './routes/author-drafts.js';
 import { registerProjectsRoutes } from './routes/projects.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerMetaRoutes, createGroupApplier } from './routes/meta.js';
@@ -946,9 +947,19 @@ async function main() {
         checkWorkLaunch(credential, a.jobId as string, a.stepId as string);
         const refusal = engine.interactiveRefusal(a.jobId as string, a.stepId as string);
         if (refusal) throw new Error(refusal);
+        const conversational = engine.conversationalOutputRefusal(a.jobId as string, a.stepId as string);
+        if (conversational) throw new Error(conversational);
         noteRoundOutput('submit_step_output', a);
         engine.onStepResolved(a.jobId as string, a.stepId as string, { output: a.output as string | undefined });
         return { ok: true };
+      },
+      submit_step_draft: async (a) => {
+        checkWorkLaunch(credential, a.jobId as string, a.stepId as string);
+        const refusal = engine.interactiveRefusal(a.jobId as string, a.stepId as string);
+        if (refusal) throw new Error(refusal);
+        noteRoundOutput('submit_step_draft', a);
+        const version = await engine.onAuthorDraft(a.jobId as string, a.stepId as string, a.output);
+        return { ok: true, version };
       },
       submit_continue: async (a) => {
         checkWorkLaunch(credential, a.jobId as string);
@@ -1097,6 +1108,7 @@ async function main() {
     sessionStore, manager, runtime, runtimes, worktreeManager, queue, recurrence, allowlist,
     switchRefusal: (id, target) => engine.sessionSwitchRefusal(id, target),
     resumeRefusal: (id, target) => engine.sessionRuntimeRefusal(id, target),
+    wheelRefusal: (id) => engine.wheelRefusal(id),
     onRuntimeSwitched: (id, interrupted) => engine.onRuntimeSwitched(id, interrupted),
     latestStatuslineBySession, cwdForSession, summarizeToolInput, captureSessionEnd,
     interactive,
@@ -1119,6 +1131,7 @@ async function main() {
   registerGitRoutes(server, { sessionStore, worktreeManager, engine, prWatcher, preferencesStore, jobQueue });
   registerProjectsRoutes(server, { sessionStore, projectRegistry });
   registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes });
+  registerAuthorDraftRoutes(server, { jobQueue, engine });
   registerPushRoutes(server, { pushStore, pushSender, userPrsWatcher });
   registerMetaRoutes(server, {
     actionRegistry, permissionGroups, allowlist, allowlistPath: ALLOWLIST_PATH, projectAllowlistDir,
@@ -1490,7 +1503,11 @@ async function main() {
           queue, manager, modes, shell: sessionShell, log: (l) => console.log(l),
           uploadsRoot: uploadsRootFor(RUNTIME_DIR),
           reply: (m) => ws.send(JSON.stringify(m)),
-          onUserMessage: (id) => { const jobId = engine.jobIdForSession(id); if (jobId) engine.markEngaged(jobId); },
+          onUserMessage: (id) => {
+            const jobId = engine.jobIdForSession(id);
+            if (jobId) engine.markEngaged(jobId);
+            engine.onConversationalUserMessage(id);
+          },
         });
       } catch (e) {
         console.error(`[api] session ${sessionId.slice(0, 8)} message handler threw: ${(e as Error).message}`);

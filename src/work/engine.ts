@@ -1703,7 +1703,7 @@ export class WorkEngine {
   }
 
   // The live conversational step behind a session, or undefined.
-  private conversationalStepFor(sessionId: string): { jobId: string; step: ActionStep } | undefined {
+  conversationalStepFor(sessionId: string): { jobId: string; step: ActionStep } | undefined {
     const role = this.roleBySession.get(sessionId);
     if (role?.role !== 'step') return undefined;
     const step = this.opts.queue.get(role.jobId)?.steps.find((x) => x.id === role.stepId);
