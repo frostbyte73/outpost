@@ -3,6 +3,16 @@ import { diagramRefusal, renderDiagram } from './plan-diagram.js';
 export interface AuthorDraft { version: number; output: string; at: number }
 export interface DraftFile { path: string; content: string }
 
+export const CONVERSATIONAL_OUTPUT_REFUSAL =
+  'This step is conversational: submit drafts with submit_step_draft and wait for the user to approve one. Do not call submit_step_output.';
+
+// The click carries the version the user read; anything newer must be read before it can be approved.
+export function approveVersionRefusal(current: AuthorDraft | undefined, version: number): string | undefined {
+  if (!current) return 'no draft yet';
+  if (version === current.version) return undefined;
+  return version < current.version ? `draft v${current.version} is newer — review it first` : `no draft v${version}`;
+}
+
 const D2_FENCE = /^```d2[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
 
 function pathAllowed(action: string, slug: string, path: string): boolean {

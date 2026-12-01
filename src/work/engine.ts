@@ -67,6 +67,7 @@ import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
 import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
 import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
 import { readinessHalt } from '../steps/readiness.js';
+import { approveVersionRefusal, CONVERSATIONAL_OUTPUT_REFUSAL, draftDiagramRefusal, parseAuthorDraft } from './author-draft.js';
 import { takeUiSnapshot } from './ui-snapshots.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
 import {
@@ -1677,6 +1678,53 @@ export class WorkEngine {
       }));
     }
     void this.tickOne(jobId);
+  }
+
+  // ─────────────────────────────────────────────────────────
+  // Conversational steps — resolved only by the user approving a draft.
+  // ─────────────────────────────────────────────────────────
+
+  isConversationalStep(jobId: string, stepId: string): boolean {
+    const s = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
+    return s?.type === 'action' && !!this.opts.actionRegistry?.getAction(s.action)?.frontmatter.outpost.conversational;
+  }
+
+  conversationalOutputRefusal(jobId: string, stepId: string): string | undefined {
+    return this.isConversationalStep(jobId, stepId) ? CONVERSATIONAL_OUTPUT_REFUSAL : undefined;
+  }
+
+  async onAuthorDraft(jobId: string, stepId: string, output: unknown): Promise<number> {
+    const step = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
+    if (!step) throw new Error(`unknown step ${stepId}`);
+    if (step.type !== 'action' || !this.isConversationalStep(jobId, stepId)) throw new Error('submit_step_draft is only for conversational steps');
+    if (isTerminalStep(step)) throw new Error('the step has already settled');
+    const parsed = parseAuthorDraft(step.action, output);
+    if (typeof parsed === 'string') throw new Error(parsed);
+    const diagram = await draftDiagramRefusal(parsed.files);
+    if (diagram) throw new Error(diagram);
+    let version = 0;
+    this.mutateStep(jobId, stepId, (s) => {
+      // Re-checked after the render await: the step may have settled meanwhile.
+      if (s.type !== 'action' || isTerminalStep(s)) return s;
+      version = (s.authorDraft?.version ?? 0) + 1;
+      return { ...s, authorDraft: { version, output: output as string, at: this.ctx.now() }, updatedAt: this.ctx.now() };
+    });
+    if (!version) throw new Error('the step has already settled');
+    return version;
+  }
+
+  approveAuthorDraft(jobId: string, stepId: string, version: number): { ok: true } | { ok: false; status: 404 | 409; reason: string } {
+    const step = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
+    if (!step) return { ok: false, status: 404, reason: 'unknown step' };
+    if (step.type !== 'action' || !this.isConversationalStep(jobId, stepId)) return { ok: false, status: 409, reason: 'not a conversational step' };
+    if (isTerminalStep(step)) return { ok: false, status: 409, reason: 'the step has already settled' };
+    const refusal = approveVersionRefusal(step.authorDraft, version);
+    if (refusal) return { ok: false, status: 409, reason: refusal };
+    if (this.isSessionWorking(step.sessionId)) return { ok: false, status: 409, reason: 'wait for Claude to finish this turn' };
+    this.onStepResolved(jobId, stepId, { output: step.authorDraft!.output });
+    // The transcript stays as history; only the live session goes.
+    if (step.sessionId) void this.closeSessions([step.sessionId]);
+    return { ok: true };
   }
 
   // ─────────────────────────────────────────────────────────

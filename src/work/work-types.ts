@@ -1,5 +1,6 @@
 import type { WriteDraft } from './write-draft.js';
 import type { RuntimeId } from '../runtime/types.js';
+import type { AuthorDraft } from './author-draft.js';
 
 export type JobState =
   | 'planning'
@@ -113,6 +114,9 @@ export interface StepAttempt {
   note?: string;
   // The attempt ended in a replan request. A second request from a step holding one fails it.
   kind?: 'replan';
+  // A conversational step's newest draft output when this attempt ended, so the next session
+  // revises it rather than starting over.
+  lastDraft?: string;
 }
 
 export interface ReplanRequest {
@@ -195,6 +199,8 @@ export interface ActionStep extends StepBase {
   resumeAt?: number;
   // A meta.job step's child job, once created or linked.
   childJobId?: string;
+  // A conversational step's newest draft. Not `drafts`, which are write drafts.
+  authorDraft?: AuthorDraft;
 }
 
 export interface Dispatch {
