@@ -57,7 +57,7 @@ async function start(extra: Partial<ActionStep> = {}) {
   });
   const step: ActionStep = {
     id: 's1', type: 'action', title: 'Design', description: '', goal: 'g', action: 'arch.design', inputs: {},
-    state: 'waiting', sessionId: 'sess-1', workspace: { kind: 'none' }, createdAt: 1000, updatedAt: 1000,
+    state: 'waiting', sessionId: 'sess-1', conversational: true, workspace: { kind: 'none' }, createdAt: 1000, updatedAt: 1000,
     authorDraft: { version: 2, output, at: 1000 }, ...extra,
   };
   const job: JobRecord = { id: 'job-1', source: 'manual', title: 't', description: 'd', state: 'executing', steps: [step], createdAt: 1000, updatedAt: 1000 };

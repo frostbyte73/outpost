@@ -1,4 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { RouteHandler, Server } from '../server.js';
+import type { WorkEngine } from '../work/engine.js';
+import { d2ThemeFor, renderDiagram, themeOverrides } from '../work/plan-diagram.js';
 
 // Every request body the daemon serves comes through readBody, so an uncapped one is a
 // whole-process memory hazard from a single request. Sized for the largest thing the PWA
@@ -105,4 +108,31 @@ export function parseWindowMs(raw: string | null): number | undefined {
   if (!m) return undefined;
   const unitMs = m[2] === 'm' ? 60_000 : m[2] === 'h' ? 3_600_000 : 86_400_000;
   return Number(m[1]) * unitMs;
+}
+
+// Only routes that are the user acting on a job — never the watcher, a tick, or a sync — mark it engaged.
+export function engagedRouter(server: Server, engine: Pick<WorkEngine, 'markEngaged'>) {
+  return (method: string, path: string, h: RouteHandler): void => {
+    server.route(method, path, async (req, res) => {
+      await h(req, res);
+      const id = /^\/api\/work\/jobs\/([\w-][\w.-]*)\//.exec(req.url ?? '')?.[1];
+      if (id && res.statusCode < 400) engine.markEngaged(id);
+    });
+  };
+}
+
+// A d2 diagram painted in the PWA theme's own tokens (one query param per token). The CSP is for
+// whoever opens the URL directly: as an <img> an SVG runs nothing, as a document it would run in
+// the PWA's origin.
+export async function sendThemedDiagram(res: ServerResponse, src: string, url: URL): Promise<void> {
+  try {
+    const svg = await renderDiagram(src, d2ThemeFor(url.searchParams.get('theme')), themeOverrides((t) => url.searchParams.get(t)));
+    res.statusCode = 200;
+    res.setHeader('content-type', 'image/svg+xml');
+    res.setHeader('cache-control', 'no-cache');
+    res.setHeader('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:");
+    res.end(svg);
+  } catch (err) {
+    res.statusCode = 422; res.end((err as Error).message);
+  }
 }

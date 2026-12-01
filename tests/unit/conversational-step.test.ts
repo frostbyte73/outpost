@@ -41,10 +41,13 @@ function makeEngine() {
   return { engine, queue, closed, spawned, setWorking: (v: boolean) => { working = v; } };
 }
 
+// A spawned step carries the stamp its spawn wrote from the registry.
 function shapeStep(extra: Partial<ActionStep> = {}): ActionStep {
+  const action = extra.action ?? 'project.shape';
   return {
     id: 's', type: 'action', title: 'Shape', description: '', goal: 'g',
-    action: 'project.shape', inputs: {}, state: 'running', sessionId: 'sess-1',
+    action, inputs: {}, state: 'running', sessionId: 'sess-1',
+    ...(action === 'project.shape' ? { conversational: true } : {}),
     workspace: { kind: 'none' }, createdAt: 1000, updatedAt: 1000, ...extra,
   };
 }
@@ -163,6 +166,16 @@ describe('conversational drafts', () => {
       'This step is conversational: submit drafts with submit_step_draft and wait for the user to approve one. Do not call submit_step_output.',
     );
     expect(engine.conversationalOutputRefusal(other, 's')).toBeUndefined();
+  });
+
+  it('a spawned step answers from its stamp; only an unspawned one asks the registry', () => {
+    const { engine, queue } = makeEngine();
+    const stampedOther = seed(queue, engine, shapeStep({ action: 'read.investigate', conversational: true }));
+    const unstampedShape = seed(queue, engine, shapeStep({ conversational: undefined }));
+    const pending = seed(queue, engine, shapeStep({ sessionId: undefined, conversational: undefined }));
+    expect(engine.isConversationalStep(stampedOther, 's')).toBe(true);
+    expect(engine.isConversationalStep(unstampedShape, 's')).toBe(false);
+    expect(engine.isConversationalStep(pending, 's')).toBe(true);
   });
 });
 

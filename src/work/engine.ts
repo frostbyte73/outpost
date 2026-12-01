@@ -67,7 +67,11 @@ import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
 import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
 import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
 import { readinessHalt } from '../steps/readiness.js';
-import { approveVersionRefusal, CONVERSATIONAL_OUTPUT_REFUSAL, draftDiagramRefusal, parseAuthorDraft } from './author-draft.js';
+import { CONVERSATIONAL_OUTPUT_REFUSAL } from './author-draft.js';
+import {
+  approveAuthorDraft, attemptsCarryingDraft, conversationalStepFor, flipConversationalState, isConversational, submitAuthorDraft,
+  type ApproveResult, type ConversationalHost,
+} from '../steps/conversational.js';
 import { takeUiSnapshot } from './ui-snapshots.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
 import {
@@ -1699,37 +1703,38 @@ export class WorkEngine {
   // Conversational steps — resolved only by the user approving a draft.
   // ─────────────────────────────────────────────────────────
 
+  private readonly conversationalHost: ConversationalHost = {
+    step: (jobId, stepId) => this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId),
+    stepOfSession: (sessionId) => {
+      const role = this.roleBySession.get(sessionId);
+      return role?.role === 'step' ? role : undefined;
+    },
+    actionIsConversational: (action) => !!this.opts.actionRegistry?.getAction(action)?.frontmatter.outpost.conversational,
+    mutateStep: (jobId, stepId, fn) => this.mutateStep(jobId, stepId, fn),
+    now: () => this.ctx.now(),
+    isSessionWorking: (sessionId) => this.isSessionWorking(sessionId),
+    resolve: (jobId, stepId, output) => this.onStepResolved(jobId, stepId, { output }),
+    closeSession: (sessionId) => { void this.closeSessions([sessionId]); },
+  };
+
   isConversationalStep(jobId: string, stepId: string): boolean {
-    const s = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
-    return s?.type === 'action' && !!this.opts.actionRegistry?.getAction(s.action)?.frontmatter.outpost.conversational;
+    return isConversational(this.conversationalHost, this.conversationalHost.step(jobId, stepId));
   }
 
   conversationalOutputRefusal(jobId: string, stepId: string): string | undefined {
     return this.isConversationalStep(jobId, stepId) ? CONVERSATIONAL_OUTPUT_REFUSAL : undefined;
   }
 
-  // The live conversational step behind a session, or undefined.
   conversationalStepFor(sessionId: string): { jobId: string; step: ActionStep } | undefined {
-    const role = this.roleBySession.get(sessionId);
-    if (role?.role !== 'step') return undefined;
-    const step = this.opts.queue.get(role.jobId)?.steps.find((x) => x.id === role.stepId);
-    if (step?.type !== 'action' || step.sessionId !== sessionId || isTerminalStep(step)) return undefined;
-    return this.isConversationalStep(role.jobId, step.id) ? { jobId: role.jobId, step } : undefined;
-  }
-
-  private setConversationalState(sessionId: string, from: ActionStep['state'], to: ActionStep['state']): boolean {
-    const hit = this.conversationalStepFor(sessionId);
-    if (hit?.step.state !== from) return false;
-    this.mutateStep(hit.jobId, hit.step.id, (s) => s.state === from ? { ...s, state: to, updatedAt: this.ctx.now() } as Step : s);
-    return true;
+    return conversationalStepFor(this.conversationalHost, sessionId);
   }
 
   onConversationalTurnEnded(sessionId: string): boolean {
-    return this.setConversationalState(sessionId, 'running', 'waiting');
+    return flipConversationalState(this.conversationalHost, sessionId, 'running', 'waiting');
   }
 
   onConversationalUserMessage(sessionId: string): void {
-    this.setConversationalState(sessionId, 'waiting', 'running');
+    flipConversationalState(this.conversationalHost, sessionId, 'waiting', 'running');
   }
 
   // Taking the wheel drops the action binding and refuses every submit_*, so the step could
@@ -1740,43 +1745,12 @@ export class WorkEngine {
       : undefined;
   }
 
-  async onAuthorDraft(jobId: string, stepId: string, output: unknown): Promise<number> {
-    const step = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
-    if (!step) throw new Error(`unknown step ${stepId}`);
-    if (step.type !== 'action' || !this.isConversationalStep(jobId, stepId)) throw new Error('submit_step_draft is only for conversational steps');
-    if (isTerminalStep(step)) throw new Error('the step has already settled');
-    const parsed = parseAuthorDraft(step.action, output);
-    if (typeof parsed === 'string') throw new Error(parsed);
-    const submitter = step.sessionId;
-    const diagram = await draftDiagramRefusal(parsed.files);
-    if (diagram) throw new Error(diagram);
-    let version = 0;
-    let superseded = false;
-    this.mutateStep(jobId, stepId, (s) => {
-      // Re-checked after the render await: the step may have settled meanwhile, or been retried
-      // onto a new session — the old session's draft must not land on the new attempt.
-      if (s.type !== 'action' || isTerminalStep(s)) return s;
-      if (s.sessionId !== submitter) { superseded = true; return s; }
-      version = (s.authorDraft?.version ?? 0) + 1;
-      return { ...s, authorDraft: { version, output: output as string, at: this.ctx.now() }, updatedAt: this.ctx.now() };
-    });
-    if (superseded) throw new Error('this session no longer runs the step');
-    if (!version) throw new Error('the step has already settled');
-    return version;
+  onAuthorDraft(jobId: string, stepId: string, output: unknown): Promise<number> {
+    return submitAuthorDraft(this.conversationalHost, jobId, stepId, output);
   }
 
-  approveAuthorDraft(jobId: string, stepId: string, version: number): { ok: true } | { ok: false; status: 404 | 409; reason: string } {
-    const step = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
-    if (!step) return { ok: false, status: 404, reason: 'unknown step' };
-    if (step.type !== 'action' || !this.isConversationalStep(jobId, stepId)) return { ok: false, status: 409, reason: 'not a conversational step' };
-    if (isTerminalStep(step)) return { ok: false, status: 409, reason: 'the step has already settled' };
-    const refusal = approveVersionRefusal(step.authorDraft, version);
-    if (refusal) return { ok: false, status: 409, reason: refusal };
-    if (this.isSessionWorking(step.sessionId)) return { ok: false, status: 409, reason: 'wait for Claude to finish this turn' };
-    this.onStepResolved(jobId, stepId, { output: step.authorDraft!.output });
-    // The transcript stays as history; only the live session goes.
-    if (step.sessionId) void this.closeSessions([step.sessionId]);
-    return { ok: true };
+  approveAuthorDraft(jobId: string, stepId: string, version: number): ApproveResult {
+    return approveAuthorDraft(this.conversationalHost, jobId, stepId, version);
   }
 
   // ─────────────────────────────────────────────────────────
@@ -3259,19 +3233,9 @@ export class WorkEngine {
   }
 
   private resetStep(s: Step, attempt: StepAttempt): Step {
-    // The next session is cold; the draft rides in attempts so the author resumes from it
-    // rather than starting over.
-    // Only the newest attempt keeps one: replans are unlimited, and every older draft is
-    // superseded by it, so carrying them all would grow the envelope by a draft per reset.
-    const carried = s.type === 'action' && s.authorDraft ? s.authorDraft.output : undefined;
-    let earlier = s.attempts ?? [];
-    if (carried !== undefined) {
-      attempt = { ...attempt, lastDraft: carried };
-      earlier = earlier.map(({ lastDraft: _superseded, ...a }) => a);
-    }
     return {
       ...s, failure: undefined, authorDraft: undefined, sessionId: undefined, state: handlerFor(s).initialState,
-      attempts: [...earlier, attempt],
+      attempts: attemptsCarryingDraft(s, attempt),
       reviewed: undefined, drafts: undefined, replanRequest: undefined, updatedAt: this.ctx.now(),
       // A retried orchestrated step always cold-respawns bound to `s.controller` (see
       // spawnStepSession), never to a persisted `boundAction` — the same reasoning as
@@ -3799,7 +3763,7 @@ export class WorkEngine {
           {
             ...st, sessionId,
             ...(st.type === 'orchestrated' ? { pendingRound: undefined } : {}),
-            ...(this.isConversationalStep(jobId, stepId) ? { conversational: true } : {}),
+            ...(st.type === 'action' && this.conversationalHost.actionIsConversational(st.action) ? { conversational: true } : {}),
           } as Step,
           'spawned', 'orchestrator'));
         this.mutate(jobId, (j) => this.appendEvent(j, {
