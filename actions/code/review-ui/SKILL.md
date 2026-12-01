@@ -1,6 +1,6 @@
 ---
 name: code.review-ui
-description: Read the uncommitted/branch diff in a worktree and return structured UI/UX + design-system-conformance findings (severity, category, file, line, comment) for PWA-facing changes, checked against DESIGN.md, the .o-* primitives, and the desktop/mobile parity model. Read-only — recommends only, does not edit.
+description: Read the uncommitted/branch diff in a worktree and return structured UI/UX + design-system-conformance findings (severity, category, file, line, comment) for UI changes, checked against the repo's DESIGN.md (Outpost's PWA, or a project's), its components and tokens, the direction's signature, and the desktop/mobile parity model. Read-only — recommends only, does not edit.
 outpost:
   kind: action
   category: code
@@ -69,13 +69,17 @@ If `diffRange` is absent, run `git status` + `git diff` to see the changes — t
 
 `diffRange` exists for reviewing a PR's worktree, which is a clean detached checkout with no uncommitted changes — `git diff` there finds nothing and this action would report "no issues" on a diff it never looked at. Pass the three-dot form, `<merge-base>...<head>`, never `<base>..<head>` (two dots): three dots is "what this branch actually changed since it forked" (`git diff A...B` *means* `git diff $(git merge-base A B) B` — semantics, not a recipe: `git merge-base` is not in this action's grant and running it is denied, so write the three dots and let git find the base), while two dots also pulls in whatever landed on the base branch after the fork, and you'd flag other people's code as the PR author's.
 
-Then, *before flagging anything*, read (when present):
+Then, *before flagging anything*, read the repo's design system. The repo is **Outpost itself** when `src/pwa/DESIGN.md` exists; **a project** when the diff builds screens for `docs/projects/<slug>/`, whose `DESIGN.md`, `tokens.json`, `experience.md` and `mockups/` are then the design system (its direction, signature, principles and banned defaults), checked the same way as Outpost's below. In either, also read `~/.outpost/actions/SHARED-ui.md` (*Judging it*) and `~/.outpost/actions/SHARED-banned-defaults.md`.
+
+For Outpost itself (when present):
 
 - `src/pwa/DESIGN.md` — the design language, codename **Signal**: color is fully tokenized in `base.css` across 9 themes × {dark, light} (never a raw hex/`rgba()` in a component); `.o-*` is the canonical component namespace; the left-edge colored border is the load-bearing state-rail motif; `.o-microhead` is the eyebrow/micro-label; `.o-row` is the canonical list row; design dark-first, then verify light.
 - The **PWA section of the root `CLAUDE.md`** — surface/`vm` layout rules (one dir per surface under `components/`, a pure view-model per surface under `vm/`), the deps-injection / `app-bridge` patterns, and "keep modules small".
 - `src/pwa/css/primitives.css` and `src/pwa/css/base.css` (the actual `.o-*` set and token names) and `src/pwa/css/overlays.css` (shared sheet/modal/popover chrome).
 
-Understand a convention before reporting its absence, and don't flag a deliberate pattern as a bug. Never ask for a test of basic logic or rendering. If `DESIGN.md` is absent (a non-PWA repo), fall back to CLAUDE.md + observed conventions and say so in the `summary`.
+Understand a convention before reporting its absence, and don't flag a deliberate pattern as a bug. Never ask for a test of basic logic or rendering. If neither Outpost's nor a project's `DESIGN.md` exists, fall back to CLAUDE.md + observed conventions and say so in the `summary`.
+
+The buckets below are written for Outpost's PWA; in a project, read them against its own system: its tokens and kit components for `design-system`, its signature elements and banned defaults for `layout`, and `SHARED-ux.md`'s *Screen states* for `states`. `parity` applies only where the repo has separate desktop and mobile renderers.
 
 ## What to look for
 
@@ -97,7 +101,7 @@ This is a *static* review — it reads the diff and the relevant PWA source; it 
 {
   "summary": "Two components changed; one hard-coded color bypassing tokens, one mobile path re-implementing the desktop row renderer.",
   "issues": [
-    { "severity": "warn",  "category": "design-system", "file": "src/pwa/components/cockpit/index.js", "line": 88, "comment": "Raw #1e88e5 instead of an --accent token; violates the token-only rule." },
+    { "severity": "warn",  "category": "design-system", "file": "src/pwa/components/cockpit/index.js", "line": 88, "comment": "Raw literal colour instead of the --accent token; violates the token-only rule." },
     { "severity": "error", "category": "parity", "file": "src/pwa/components/mobile-shell/index.js", "line": 142, "comment": "Re-implements the cockpit row instead of mounting the shared renderer; the two will drift." }
   ]
 }

@@ -1,6 +1,6 @@
 ---
 name: code.review-visual
-description: Judge a PWA screen from a fixed `npm run ui:matrix` screenshot matrix (375/768/1440 px × light/dark × empty/loading/error/long-text) with fresh context. Applies hard don't-ship rules (clipped, overlapping or unwantedly wrapped text, a control covered or partly off-screen, content touching an edge with no margin, mixed type families, sideways page overflow, an incomplete matrix), scores a five-part rubric where every score cites matrix cells, lists at most 5 located fixes, compares against the previous best pass and the calibration set, and returns ship or don't-ship. Read-only — recommends only, does not edit.
+description: Judge a screen — in Outpost's PWA or in a project built to approved mockups — from its `npm run ui:matrix` screenshot matrix (375/768/1440 px × light/dark × each state) with fresh context. Applies hard don't-ship rules (clipped, overlapping or unwantedly wrapped text, a control covered or partly off-screen, content touching an edge with no margin, mixed type families, sideways page overflow, an incomplete matrix), scores a five-part rubric where every score cites matrix cells, lists at most 5 located fixes, compares against the previous best pass and the calibration set, and returns ship or don't-ship. Read-only — recommends only, does not edit.
 outpost:
   kind: action
   category: code
@@ -30,31 +30,33 @@ If the envelope is unset or the read fails, load `mcp__outpost__submit_step_fail
 
 | Field | Required | Meaning |
 |---|---|---|
-| `worktreePath` | yes | Absolute path of the worktree holding the change. Read `DESIGN.md`, the CSS and the calibration set under it. |
+| `worktreePath` | yes | Absolute path of the worktree holding the change. Read its design system (step 2) under it. |
 | `matrix` | yes | The manifest `npm run --silent ui:matrix -- --surface <key> --json` printed (`code.implement-ui` keeps it as its `uiMatrix` artifact): `{surface, detail, head, worktree, cells[], markdown}`. Each cell is `{id, state, width, scheme, shot?, error?, probes?}`. |
 | `previousBest` | no | The best earlier pass: `{pass, total, scores, matrix}`. |
 | `context` | no | `{goal, spec, uiPlan}`: what the screen was meant to be. |
 | `mockups` | no | `[{screen, path}]`: approved mockups the screen was built to (`docs/projects/<slug>/mockups/<S-id>.html` under `worktreePath`). Each adds a reference pass (step 6). |
 | `pass` | no | This pass's number. Echo it back. |
 
-You don't capture screenshots. `ui:matrix` boots the worktree's PWA, which a read-only session can't do, so the controller runs it and hands you the result. Judge what's in the matrix.
+You don't capture screenshots. `ui:matrix` serves the worktree's app, which a read-only session can't do, so the implementer runs it and the controller hands you the result. Judge what's in the matrix.
+
+The repo is **Outpost itself** when `<worktreePath>/src/pwa/DESIGN.md` exists, and **a project** otherwise. Then `mockups` names `docs/projects/<slug>/mockups/…`, and the project's design system is in that folder.
 
 ## 1. Check the matrix is complete
 
-There must be 24 cells: each of the states `empty`, `loading`, `error` and `long-text` at widths 375, 768 and 1440, in `light` and `dark`. A cell that's missing, has an `error` and no `shot`, or whose PNG you can't open is a hard fail (`incomplete-matrix`) that names the cell ids. Keep going and review what you have.
+Every state must have a cell at widths 375, 768 and 1440, in `light` and `dark`. In Outpost the states are `empty`, `loading`, `error` and `long-text`, so 24 cells. In a project they're every state the screen's mockup has a `data-state` section for. A cell that's missing, has an `error` and no `shot`, or whose PNG you can't open is a hard fail (`incomplete-matrix`) that names the cell ids. Keep going and review what you have.
 
 Each `shot` is a file name under the daemon's screenshots dir, `<runtimeDir>/screenshots/`. That's `/Users/<you>/.outpost/screenshots/` unless `$OUTPOST_RUNTIME_DIR` moves it. `Read` it by that absolute path, because `Read` doesn't expand `~`. Cite it in markdown as `/api/screenshots/<shot>` (see `~/.outpost/actions/SHARED-screenshots.md`). Cell ids look like `error-375-dark`.
 
-The `long-text` state lengthens the seeded job, step and session text. So it only tests something on surfaces that show those, which today are `tracked`, `cockpit` and `sessions`. On any other surface its cells match the default content, so don't score long-text handling from them, and say so.
+In Outpost, the `long-text` state lengthens the seeded job, step and session text. So it only tests something on surfaces that show those, which today are `tracked`, `cockpit` and `sessions`. On any other surface its cells match the default content, so don't score long-text handling from them, and say so.
 
 A cell with both `shot` and `error` was captured but didn't reach what was asked. For example, `no row for --detail` on an empty list means the shot shows the list, not the detail pane. Judge it as what it shows. It isn't a missing cell; only an `error` with no `shot` is.
 
 ## 2. Read everything
 
-- Every cell's PNG. All 24, not a sample.
-- `<worktreePath>/src/pwa/DESIGN.md`: what the system says a screen should be.
-- `~/.outpost/actions/SHARED-banned-defaults.md`: the defaults you score `notGeneric` against.
-- The calibration set at `<worktreePath>/docs/design/ui-calibration/`: its `README.md`, every note under `good/` and `bad/`, and the PNGs they name. If it's empty, say "calibration set empty" in `comparison.calibration` and carry on.
+- Every cell's PNG. All of them, not a sample.
+- The design system: what a screen should be. In Outpost, `<worktreePath>/src/pwa/DESIGN.md`, including §11 *Banned defaults*. In a project, its `DESIGN.md` (direction, signature, principles, banned defaults), `tokens.json`, `experience.md` and the kit `mockups/_kit.html`.
+- `~/.outpost/actions/SHARED-banned-defaults.md` and `~/.outpost/actions/SHARED-ui.md` (*Judging it*): the defaults and the character checks you score `notGeneric` against.
+- The calibration set, Outpost only: `<worktreePath>/docs/design/ui-calibration/`, its `README.md`, every note under `good/` and `bad/`, and the PNGs they name. If it's empty or absent, say so in `comparison.calibration` and carry on. A project has none; its approved mockups are the reference.
 - `context.spec` and `context.uiPlan`, if given: what the screen was supposed to become.
 
 ## 3. Hard rules
@@ -63,7 +65,7 @@ Check these before you score anything. **Any one of them means `verdict: "dont-s
 
 1. **Clipped text.** A probe `overflow` finding with rule `text-overflow` or `clipped`, or text you can see cut off in a cell. Text that ends in an ellipsis on purpose isn't clipped.
 2. **Overlapping text.** A probe `overlap` finding, or text drawn over other text or over a control in any cell, including a toast or banner that covers a heading. The probe only compares an element with its later siblings, only elements with text of their own, and skips absolutely and fixed-positioned ones. It can't see text spilling out of one container into the next, or an overlay covering content. Look for those. An overlay covering a control is rule 7.
-3. **Mixed type families.** A `fontFamilies` entry that isn't in `allowedFamilies`, including a generic family like `monospace` or `serif` that leaked in from browser defaults, or a screen you can see uses more families than DESIGN.md's `--font-body`, `--font-mono` and `--font-display`. The probe reads the declared font, not the face that rendered. It can't see a web font that failed to load and fell back, or text inside inputs and placeholders. Look for those yourself. One deliberate exception: theme previews (Settings › Theme) render each theme in its own fonts, so the families they add aren't a mix.
+3. **Mixed type families.** A `fontFamilies` entry that isn't in `allowedFamilies`, including a generic family like `monospace` or `serif` that leaked in from browser defaults, or a screen you can see uses more families than the design system's font tokens name. The probe reads the declared font, not the face that rendered. It can't see a web font that failed to load and fell back, or text inside inputs and placeholders. Look for those yourself. One deliberate exception: theme previews (Settings › Theme) render each theme in its own fonts, so the families they add aren't a mix.
 4. **Page overflow.** A probe `page-overflow` finding, or a cell that's visibly wider than its viewport.
 5. **Incomplete matrix**, from step 1.
 6. **Unwanted wrapping.** A word broken mid-word, or a label, title, chip, button, tab or list-row name that wraps onto a second line when its row or container has room for it on one. Only short UI text counts: paragraphs, descriptions, messages and other body copy wrap legitimately. Text cut off with an ellipsis while its row has visible empty space beside it counts too. Examples: `code.orchestrate-review` wrapping to two lines in a skills list row at 1440; the step chips in tracked job detail at 375 each wrapping onto their own line; palette names like `Vermillion · Indigo` wrapping in Settings › Theme at 375; a session path cut to `tmp/se…` on the cockpit board at 1440 with empty row space beside it.
@@ -81,8 +83,8 @@ Score each dimension 1 to 5. Every score cites at least one cell id from the mat
 | `look` | Looks broken or unfinished in some state; nothing about it is pleasant to use. | Tidy and legible, but flat: nothing guides the eye, or one state looks neglected. | Calm, finished and legible in every state and both schemes; it looks like someone cared. |
 | `hierarchy` | Can't tell what matters or what to do first; everything has the same weight. | The primary thing is findable, but secondary content competes with it. | The primary content and action read first at every width; secondary content recedes. |
 | `spacing` | Cramped or uneven gaps, things touching, off-grid values. | On the grid, but the rhythm between groups is uneven or wastes space at one width. | Consistent rhythm; groups read as groups at a glance at 375 and 1440. |
-| `consistency` | Looks like a different app: new colours, controls or shapes the rest of Outpost doesn't use. | Mostly Outpost, with one or two components that don't match their siblings, or desktop and mobile disagree. | Indistinguishable in kind from the best Outpost screens; same primitives, tokens and behaviour on desktop and mobile. |
-| `notGeneric` | Reads as a stock template: several banned defaults present. | One banned default, or a layout that could be any app's. | Nothing from the banned list; it's specific to what this screen is for. |
+| `consistency` | Looks like a different app: new colours, controls or shapes the rest of the product doesn't use. | Mostly the product's system, with one or two components that don't match their siblings or the kit, or desktop and mobile disagree. | Indistinguishable in kind from the best screens of this product (in a project: its kit and approved mockups); same components, tokens and behaviour at every width. |
+| `notGeneric` | Reads as a stock template: several banned defaults, or none of the direction's signature. | One banned default, or the signature only partly carried, or a layout that could be any app's. | Nothing from the banned lists; every signature element `DESIGN.md` names is present and the accent is spent only where it says; next to a component library's default theme it plainly isn't one. |
 
 `spacing` scores the rhythm between groups. An element touching an edge is hard rule 8, not a spacing score.
 

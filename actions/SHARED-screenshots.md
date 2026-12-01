@@ -51,3 +51,29 @@ Cite the two paths on consecutive lines so they render side by side:
 ![Style tile — light](/api/screenshots/1795812345678-3fa9c01b.png)
 ![Style tile — dark](/api/screenshots/1795812345679-9b0e44d1.png)
 ```
+
+## A repo's screenshot matrix
+
+`code.implement-ui` and `code.review-visual` judge a screen from a matrix of captures. Any repo provides it the same way: an npm script `ui:matrix` that serves the app from the worktree, captures one screen in each of its states at 375, 768 and 1440 px in light and dark, tears the server down, and prints one JSON manifest.
+
+```
+npm run --silent ui:matrix -- --surface <key> --json
+```
+
+```jsonc
+{ "surface": "<key>", "head": "<commit>", "worktree": "<abs path>",
+  "cells": [ { "id": "<state>-<width>-<scheme>", "state": "empty", "width": 375, "scheme": "dark",
+               "shot": "<name>.png", "error": "<only if the cell failed>" } ],
+  "markdown": "<every shot cited as ![<id>](/api/screenshots/<shot>)>" }
+```
+
+- `shot` is a name `outpost-screenshot` printed, so the shot lives in the daemon's screenshots dir and can be shown.
+- `<key>` is whatever the repo names its screens by. In Outpost it's a surface (`cockpit`, `tracked`, …). In a project it's the screen's `S-` id.
+- The states are the ones the screen lists: for a project, the screen's `states` in the map. A cell that couldn't reach its state has an `error` and no `shot`.
+- A cell may also carry `probes`: overflow, overlap and font findings. Outpost's own script adds them; a project's needn't.
+
+Outpost's own is `tests/ui-check/matrix.ts`. A ui project builds its own in M1 (`SHARED-profile-ui.md`). It is typically a short script that:
+- starts the dev server with fixture data per state, e.g. `?state=empty`;
+- calls `outpost-screenshot --width <w> --color-scheme <s> <url>` per cell.
+
+A repo with no `ui:matrix` script has no matrix, so its screens get no visual review.
