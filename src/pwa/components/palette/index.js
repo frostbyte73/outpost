@@ -16,9 +16,9 @@
 // needed (checked: nav.select + setSessionHint is the real spawn path used
 // by shell/list-sessions.js today; work.createJob/launchOrchestrator is the real
 // tracked-job path used by new-job-dialog.js). session-ws.js's
-// sendUserMessage/sessionWsReadyState are already-exported leaf functions,
-// so the initial prompt can be sent once the freshly-spawned session's WS
-// comes up, without forking session-view's mount path.
+// hasSessionWs/reconnectAndSend are already-exported leaf functions, so the
+// initial prompt can be queued once the freshly-spawned session's view opens
+// its WS, without forking session-view's mount path.
 
 import { sessions } from '../../state/sessions.js';
 import { nav } from '../../state/nav.js';
@@ -30,7 +30,9 @@ import { settings } from '../../state/settings.js';
 import { startSession } from '../../session-launch.js';
 import { loadRuntimeOptions } from '../../net/sessions.js';
 import { startScheduleDraft } from '../schedules/draft.js';
-import { sendUserMessage, sessionWsReadyState } from '../session-view/session-ws.js';
+import { hasSessionWs, reconnectAndSend } from '../session-view/session-ws.js';
+import { PALETTE_DRAFT, discardAttachments, hasReadyAttachments, rememberSent, restoreRefused, wireAttachments } from '../session-view/attachments.js';
+import { wireAttachment } from '../../utils/attachments.js';
 import { openAddProjectSheet } from '../cwd-picker.js';
 import { registerBackHandler } from '../mobile-shell/history.js';
 import { escapeHtml } from '../../util.js';
@@ -81,6 +83,7 @@ let autocomplete = null; // { kind: 'skill'|'file', start, query, items, loading
 let acIndex = 0;
 let fileFetchToken = 0;
 let fileDebounceTimer = null;
+let attachments = null; // the step-2 tray's { busy, refuse, take }, rewired on every renderStep2
 
 let installed = false;
 // Guards launchSession/launchTrack/launchSchedule against re-entrant firing
@@ -167,6 +170,9 @@ export function closePalette() {
   document.removeEventListener('keydown', onOverlayKeydown, true);
   window.visualViewport?.removeEventListener('resize', onViewportResize);
   clearTimeout(fileDebounceTimer);
+  // Up to 30 MB of encoded files has no business outliving the palette
+  discardAttachments(PALETTE_DRAFT);
+  attachments = null;
   overlayEl.remove();
   overlayEl = null;
   modalEl = null;
@@ -462,6 +468,12 @@ function step2Html() {
         placeholder="Ask, describe a task, or type / for a skill&hellip;"
         spellcheck="false"></textarea>
       <div class="prompt-autocomplete" id="p-autocomplete" hidden></div>
+      <div class="sv-attachments p-attachments" hidden></div>
+      <button type="button" class="p-attach o-btn o-btn--ghost sm" aria-label="Attach photos or files">
+        <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1l-8.5 8.5a5.5 5.5 0 0 1-7.8-7.8l8.5-8.5a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.8-7.8"/></svg>
+        Attach
+      </button>
+      <input class="p-attach-input" type="file" multiple hidden>
       <div class="prompt-hint">
         <div><span class="o-kbd">&crarr;</span>send as session</div>
         <div><span class="o-kbd">&#8984;&#8679;&crarr;</span>track as job</div>
@@ -546,6 +558,13 @@ function renderStep2() {
   bindMobileBar(modalEl);
   bindCwdBar(modalEl.querySelector('#p-cwd-bar'));
   bindPromptArea();
+  attachments = wireAttachments({
+    attach: modalEl.querySelector('.p-attach'),
+    attachInput: modalEl.querySelector('.p-attach-input'),
+    attachments: modalEl.querySelector('.p-attachments'),
+    composer: modalEl.querySelector('#p-prompt'),
+    composerWrap: modalEl.querySelector('#p-prompt-area'),
+  }, PALETTE_DRAFT, () => {}, () => {});
   const runtimeSelect = modalEl.querySelector('#p-runtime');
   void loadRuntimeOptions(runtimeSelect, 'claude').catch((e) => showLaunchError(e.message));
   runtimeSelect.addEventListener('change', () => {
@@ -842,10 +861,13 @@ function deriveTitle(prompt, cwd) {
 // desktop cockpit the session opens inline on the board instead.
 async function launchSession() {
   if (!selectedCwd || submitting) return;
+  // A photo still being downscaled would be dropped from the first message
+  if (attachments?.busy()) { attachments.refuse('Still preparing — send again in a moment.'); return; }
   submitting = true;
   try {
     const ta = modalEl?.querySelector('#p-prompt');
     const prompt = (ta?.value ?? promptText ?? '').trim();
+    const attached = attachments?.take() ?? [];
     const cwd = selectedCwd.cwd;
     const spawnBaseBranch = worktreeMode === 'worktree' ? (baseBranch || defaultBranch || 'main') : undefined;
     const defaultApprovalMode = settings.get().defaultApprovalMode;
@@ -862,23 +884,45 @@ async function launchSession() {
     if (isDesktop() && nav.get().surface === 'cockpit') openNewSessionInCockpit(id);
     else nav.select('sessions', id);
     closePalette();
-    if (prompt) {
+    if (prompt || attached.length) {
       // Mirror the composer's send(): a brand-new session skips openSession's
       // disk fetch and the live WS user-frame handler ignores plain user text,
       // so without this optimistic append the initial prompt is sent to Claude
       // but never shows in the feed.
-      sessions.for(id).appendTranscript({ role: 'user', text: prompt, __pending: true });
-      waitForWsAndSend(id, prompt);
+      const clientId = crypto.randomUUID();
+      // Keyed by the new session, so a refused first message lands back in its composer
+      rememberSent(id, clientId, prompt, attached);
+      sessions.for(id).appendTranscript({
+        role: 'user',
+        text: prompt,
+        ...(attached.length ? { attachments: attached.map(({ kind, name, preview }) => ({ kind, name, preview })) } : {}),
+        clientId,
+        __pending: true,
+      });
+      queueFirstMessage(id, prompt, attached.map(wireAttachment), clientId);
     }
   } finally {
     submitting = false;
   }
 }
 
-function waitForWsAndSend(id, text, attempt = 0) {
-  if (sessionWsReadyState(id) === WebSocket.OPEN) { sendUserMessage(id, text); return; }
-  if (attempt > 100) return; // ~15s — give up quietly rather than surface an error for a closed palette
-  setTimeout(() => waitForWsAndSend(id, text, attempt + 1), 150);
+// Waits only for the new view to open the WS: queueing before then would reconnect without
+// the spawn hints and lose the cwd. Once queued, it flushes whenever the socket opens.
+function queueFirstMessage(id, text, wire, clientId, attempt = 0) {
+  if (hasSessionWs(id)) { reconnectAndSend(id, text, wire, clientId); return; }
+  if (attempt < 100) { setTimeout(() => queueFirstMessage(id, text, wire, clientId, attempt + 1), 150); return; }
+  // ~15s with no view: hand the message back to the session's composer like a refusal
+  const S = sessions.for(id);
+  S.setTranscript((sessions.getSlice(id)?.transcript ?? []).filter((m) => m.clientId !== clientId));
+  restoreRefused(id, clientId);
+  S.appendTranscript({ role: 'error', text: 'The session never connected, so your first message is back in the composer.' });
+}
+
+// Track and Schedule carry only text; better to say so than drop the files silently.
+function refuseAttachments(what) {
+  if (!attachments?.busy() && !hasReadyAttachments(PALETTE_DRAFT)) return false;
+  attachments?.refuse(`Attachments only go with Send — remove them to ${what}.`);
+  return true;
 }
 
 // ⌘⇧↵ — track as job. Auto-flips to worktree (spec decision) without
@@ -888,7 +932,7 @@ function waitForWsAndSend(id, text, attempt = 0) {
 // model ride along as a metadata block in the description, matching the
 // exact pattern the existing "promote session to tracked" endpoint uses.
 async function launchTrack() {
-  if (!selectedCwd || submitting) return;
+  if (!selectedCwd || submitting || refuseAttachments('track it')) return;
   submitting = true;
   showLaunchError(null);
   try {
@@ -937,7 +981,7 @@ async function launchTrack() {
 // ⇧⌘S — schedule. Navigates to the Schedules surface and opens a new draft
 // schedule in the detail pane, seeded with the palette's prompt/cwd/model.
 async function launchSchedule() {
-  if (submitting) return;
+  if (submitting || refuseAttachments('schedule it')) return;
   submitting = true;
   try {
     const ta = modalEl?.querySelector('#p-prompt');
