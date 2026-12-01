@@ -1,5 +1,14 @@
-import { describe, it, expect } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { describe, it, expect, vi } from 'vitest';
+import { renderDiagram } from '../../src/work/plan-diagram.js';
 import { draftDiagramRefusal, draftDiagramSources, parseAuthorDraft } from '../../src/work/author-draft.js';
+
+vi.mock('../../src/work/plan-diagram.js', async (orig) => {
+  const actual = await orig<typeof import('../../src/work/plan-diagram.js')>();
+  return { ...actual, renderDiagram: vi.fn(actual.renderDiagram) };
+});
+
+const hasD2 = (() => { try { execFileSync('d2', ['--version']); return true; } catch { return false; } })();
 
 const file = { path: 'docs/projects/space-game/brief.md', content: '# Brief' };
 const draft = (over: Record<string, unknown> = {}) => JSON.stringify({ slug: 'space-game', files: [file], summary: 's', ...over });
@@ -61,5 +70,16 @@ describe('draftDiagramRefusal', () => {
 
   it('is null with no diagrams', async () => {
     expect(await draftDiagramRefusal([file])).toBeNull();
+  });
+
+  it.skipIf(!hasD2)('names a block d2 cannot compile', async () => {
+    const files = [{ path: 'docs/projects/space-game/architecture.md', content: '```d2\na ->\n```\n' }];
+    expect(await draftDiagramRefusal(files)).toMatch(/^diagram 1 in docs\/projects\/space-game\/architecture\.md: ./);
+  });
+
+  it('accepts a diagram when d2 is not installed', async () => {
+    vi.mocked(renderDiagram).mockRejectedValueOnce(Object.assign(new Error('spawn d2 ENOENT'), { code: 'ENOENT' }));
+    const files = [{ path: 'docs/projects/space-game/architecture.md', content: '```d2\na -> b\n```\n' }];
+    expect(await draftDiagramRefusal(files)).toBeNull();
   });
 });

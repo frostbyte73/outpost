@@ -45,7 +45,10 @@ export async function draftDiagramRefusal(files: DraftFile[]): Promise<string | 
     const { path, src } = blocks[i]!;
     let msg = diagramRefusal(src);
     if (!msg) {
-      try { await renderDiagram(src, 0); } catch (e) { msg = e instanceof Error ? e.message : String(e); }
+      try { await renderDiagram(src, 0); } catch (e) {
+        // No d2 binary means no diagrams on this host, not a bad draft.
+        if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') msg = e instanceof Error ? e.message : String(e);
+      }
     }
     if (msg) return `diagram ${i + 1} in ${path}: ${msg}`;
   }
