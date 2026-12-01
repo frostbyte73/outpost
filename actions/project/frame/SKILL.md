@@ -27,7 +27,9 @@ Read-only: never edit, never post.
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-architecture.md
+# ui: also SHARED-ui.md (getting to a direction) and SHARED-ux.md
+cat ~/.outpost/actions/SHARED-ui.md ~/.outpost/actions/SHARED-ux.md
 ```
 
 ```
@@ -61,9 +63,15 @@ from these, skipping any the idea already settles:
    the idea plausibly fits.
 3. **The backbone** — the 3-10 things people do with it, in order. Recommend your list.
 4. **The arc** — what M1 must prove end to end, and the riskiest unknown to tackle next.
-5. **Kill criteria**, and for `ui`/`game` the experience goals and 2-3 reference products.
+5. **Kill criteria**, and for `ui`/`game` the experience goals: mood words, must-nots, and 2-3
+   reference products with the principle each lends. Recommend references from outside the
+   product's own category where they fit — a principle borrowed from signage, print or an
+   instrument shapes a look; a competitor's screenshot only copies one.
+6. **What's mandated** — a platform, language, host, budget or existing system the user must
+   use. Ask only when the idea and context don't settle it.
 
-Then end your turn and wait. Platform, stack candidate and naming are yours to decide — don't ask.
+Then end your turn and wait. Within what's mandated, the stack candidate and naming are yours to
+decide — don't ask.
 
 ## Step 3 — Draft the whole shape
 
@@ -76,7 +84,9 @@ answer, and anything still unknown you decide and record:
   person meets them, each serving a goal. This is the story map's backbone; features come later.
 - **Screens** (`ui`/`game`): the main places, a name and purpose each. No layout.
 - **Containers**: what gets built or run, with `repo` (`owner/name`, or `new`) and the data each
-  `owns`.
+  `owns`. Start from one deployable and one store, and add a container only with a reason from
+  `SHARED-architecture.md`'s *Start small*, stated in its line in `architecture.md`. Each data
+  entity has exactly one owner.
 - **Risks**: the top unknowns, each a question with a severity. A high one will need a spike,
   an ADR or the user's acceptance before structure is approved.
 - **Milestones** (3-8): a title (`M1 — …`), a `kind` and a one-line `intent`, `dependsOn` where
@@ -93,9 +103,13 @@ Prose, alongside:
 - `brief.md`, one page: `## Problem`, `## Audience`, `## Goals`, `## Appetite` (a budget the
   scope must fit, not an estimate), `## No-gos`, `## Kill criteria` (what result, by when, means
   stop or reshape), `## Assumptions` (one line per guess).
-- `architecture.md`: the C4 context and container views as ```` ```d2 ```` blocks, and a line per
-  container. Nothing about components or interfaces yet.
-- `experience.md` (`ui`/`game`): the experience goals. `gameplay.md` (`game`): `## Core loop`.
+- `architecture.md`: the C4 context and container views as ```` ```d2 ```` blocks, drawn to
+  `SHARED-architecture.md`'s *The C4 views* (no technology in context; technology on every
+  container and arrow), a line per container with its reason, the innovation tokens the
+  candidate stack spends, and the quality scenarios that matter, each with a number. Nothing
+  about components or interfaces yet.
+- `experience.md` (`ui`/`game`): the experience goals — mood words, must-nots, references each
+  with its borrowed principle, and what must stay conventional (`SHARED-ui.md`). `gameplay.md` (`game`): `## Core loop`.
 
 ```
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })

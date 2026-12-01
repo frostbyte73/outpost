@@ -66,7 +66,7 @@
         "goal": { "type": "string" },
         "spec": { "type": "string" },
         "implPlan": { "type": "string" },
-        "uxFlows": { "type": "string", "description": "The project's ux-flows.md, when it has one." }
+        "uxFlows": { "type": "string", "description": "The ## Flows section of the project's experience.md, when it has one." }
       }
     }
   },

@@ -139,7 +139,8 @@ to record the flows it will judge. This round edits no source files. Skip Steps 
 leave `implementation` and `commitMessage` alone.
 
 1. Write `/tmp/outpost-ux-flows-<stepId>.json`, one flow per task the note names, taken from
-   the project's `ux-flows.md` or the spec's acceptance criteria. Read selectors from the code you
+   the `## Flows` section of the project's `experience.md` (each flow's steps, plus its error and
+   cancel branches where the app can reach them), or the spec's acceptance criteria. Read selectors from the code you
    wrote:
 
    ```json

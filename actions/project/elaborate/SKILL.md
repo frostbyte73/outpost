@@ -13,7 +13,7 @@ outpost:
   project_model:
     levels: [L3]
     gate: L3
-  writes: ["{folder}/brief.md", "{folder}/architecture.md", "{folder}/experience.md", "{folder}/gameplay.md", "{folder}/decisions/*.md", "{folder}/screens/*.md", "{folder}/interfaces/*", "{folder}/milestones/*.md"]
+  writes: ["{folder}/brief.md", "{folder}/architecture.md", "{folder}/experience.md", "{folder}/gameplay.md", "{folder}/decisions/*.md", "{folder}/screens/*.md", "{folder}/interfaces/*", "{folder}/milestones/*.md", "scripts/fitness/*.sh"]
 ---
 
 # project.elaborate
@@ -27,6 +27,8 @@ and only that one — in full detail. Read-only: never edit, never post.
 ```bash
 cat "$OUTPOST_ENVELOPE"
 cat ~/.outpost/actions/SHARED-project-folder.md
+# ui: SHARED-ux.md (screen states, flows). More than one container: SHARED-architecture.md (contracts, fitness).
+cat ~/.outpost/actions/SHARED-ux.md ~/.outpost/actions/SHARED-architecture.md
 ```
 
 ```
@@ -86,18 +88,26 @@ Then L3 for `<milestone>` only:
   every state at 375 and 1440 px, light and dark" — plus the profile's concrete checks.
 - **Screens**: each touched screen's `states` in the map, and `screens/<S-id>.md` — purpose, the
   content and data it shows (real examples, the long and the empty), each state in words, and
-  behaviour. No ASCII wireframe: `design.mockups` draws the layout next.
+  behaviour. Each state meets `SHARED-ux.md`'s *Screen states*: an empty names what fills it, an
+  error names the recovery and keeps the input, each operation has its time budget. No ASCII
+  wireframe: `design.mockups` draws the layout next.
 - **Interfaces**: `interfaces/<I-id>.<ext>` for each the slice uses — the exact contract and its
-  failure behaviour. Extend an existing one rather than replacing it.
+  failure behaviour, naming everything `SHARED-architecture.md`'s *Interfaces and contracts* lists.
+  Extend an existing one rather than replacing it. Give each new contract its CI check as
+  `scripts/fitness/<name>.sh` (a schema lint or contract test), shown failing once against a
+  deliberate violation in the draft's summary.
 - **Tuning** (`game`): the slice's table in `gameplay.md`, real numbers with units.
 - **Concerns** due by this milestone: settle every one (`{query: "concerns", due: "<milestone>"}`).
 - **`milestones/<milestone>.md`** — the only thing the child job's planner reads, so it stands
   alone: `## Goal`; `## Scope` (feature ids, one line each); `## Out of scope` (what neighbouring
   milestones own); `## Read` (the exact files: entity files, its mockups and `mockups/_kit.html`,
-  `DESIGN.md`, the ADRs that bind it — nothing else is required reading); `## Prerequisites`
+  `DESIGN.md`, `experience.md` for its flows and signature, the ADRs that bind it, its
+  `interfaces/` contracts — nothing else is required reading); `## Flows` (the ids of the
+  `experience.md` flows this slice builds, so the planner can set the `ux` lens); `## Prerequisites`
   (each `X` id due by now, done by the user); `## Done when` (every feature's steps work end to
   end, the quality features hold, and the PR appends a `progress.md` line). M1's brief also says
-  its slice ships at final visual and interaction quality.
+  its slice ships at final visual and interaction quality, and for a ui project that it builds the
+  repo's `ui:matrix` script (`SHARED-profile-ui.md`, *The screenshot matrix*).
 
 ```
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })

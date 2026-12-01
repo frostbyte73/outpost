@@ -22,6 +22,7 @@ Your inputs are in a JSON file whose path is in `$OUTPOST_ENVELOPE`. Read it bef
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
+cat ~/.outpost/actions/SHARED-ux.md
 ```
 
 The fields below live under its `inputs`. You run with no workspace of your own (`workspace: {"kind":"none"}`), so don't look at your cwd.
@@ -33,7 +34,7 @@ If the envelope is unset or the read fails, load `mcp__outpost__submit_step_fail
 | `worktreePath` | yes | Absolute path of the worktree holding the change. Read the code under it to name elements. |
 | `capture` | one of these two | The manifest `npm run ui:flows -- --json` printed: `{head, worktree, flows[], markdown}`. Each flow is `{name, goal?, steps[]}`, each step `{n, label, do, width, shot?, error?, violations[], tabOrder[]}`, at 375 and then 1440 px. Step 0 is the landing page. |
 | `appUrl`, `paths` | one of these two | A local app the user is already serving, for a repo without `ui:flows`, and the paths to visit in flow order. You probe it live (step 5). |
-| `context` | no | `{goal, spec, implPlan, uxFlows}`: what the change was meant to do, and the project's `ux-flows.md` when it has one. |
+| `context` | no | `{goal, spec, implPlan, uxFlows}`: what the change was meant to do, and the `## Flows` section of the project's `experience.md` when it has one: the task flows the user approved, each with its error and cancel branches. |
 
 You can't click, type or run a script in a page. `ui:flows` did the driving with exec, which a read-only session doesn't have, and the probe tool takes only a URL. Judge what the capture shows.
 
@@ -56,7 +57,7 @@ A step with an `error` is `blocked`, and gets a `walkthrough` finding with the e
 
 ## 3. Heuristics
 
-Check every screen in the capture against Nielsen's ten. Cite each finding as `H1` to `H10`:
+Check every screen in the capture against Nielsen's ten, and against `SHARED-ux.md` (states that name their action or recovery, time budgets, guards, no dead ends; cite those by the section name). When `context.uxFlows` is given, also check each flow's `Error:`, `Cancel:` and `Done:` against what the capture shows. Cite each heuristic finding as `H1` to `H10`:
 
 1. **H1 Visibility of system status:** loading, saving and failure are shown, promptly.
 2. **H2 Match with the real world:** the user's words, not internal names or ids.

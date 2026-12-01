@@ -330,7 +330,7 @@ can't drive a browser, so row 4u first binds a `code.implement` round to capture
 writes `artifacts.uxCapture` (the `ui:flows` manifest), or `artifacts.uxApp` for a repo without
 `ui:flows` (`{appUrl, paths}` of a server the user already runs, or `none: <why>`). Dispatch it
 with `inputs.capture` (the parsed `uxCapture`) or `inputs.appUrl`/`inputs.paths` (from `uxApp`),
-and `context: {goal, spec, implPlan, uxFlows}` (`uxFlows` is the project's `ux-flows.md` when it
+and `context: {goal, spec, implPlan, uxFlows}` (`uxFlows` is the `## Flows` section of the project's `experience.md` when it
 has one). With `uxApp` set to `none: …`, skip the lens and say why in `artifacts.review`. Its
 `error` findings are blocking in row 6 like any other; later passes run `code.review-diff` alone,
 which checks the fixes. The daemon refuses it without the lens, after a done pass or while one

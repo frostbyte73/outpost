@@ -40,10 +40,16 @@ ToolSearch({ query: "select:mcp__outpost__query_project_map", max_results: 1 })
 mcp__outpost__query_project_map({ jobId, stepId, query: "map" })
 ```
 
+```bash
+cat ~/.outpost/actions/SHARED-architecture.md
+# ui: also the UI and UX bars
+cat ~/.outpost/actions/SHARED-ui.md ~/.outpost/actions/SHARED-ux.md
+```
+
 `query_project_map` with the given `jobId` and `stepId` serves the draft under review over the
 folder's newest approved copy. Read the prose with `{query: "file", path}`: `brief.md`,
-`architecture.md`, `experience.md`, `gameplay.md`, `decisions/*.md`, `spikes/*.md`, and for L3
-the milestone's `screens/`, `interfaces/` and `milestones/M<n>.md`.
+`architecture.md`, `experience.md`, `gameplay.md`, `decisions/*.md`, `spikes/*.md`, `scripts/fitness/*.sh`,
+and for L3 the milestone's `screens/`, `interfaces/` and `milestones/M<n>.md`.
 
 **Fresh context is the point.** Don't read the envelope, the transcript or any step's summary,
 findings or reasoning. A review that starts from the builders' explanation inherits their blind
@@ -78,13 +84,38 @@ interface the scenario needs that doesn't exist, or two documents that disagree 
 Each problem is a finding: `severity` `error` (building on this would fail or be redone), `warn`
 (a real risk) or `info`, with `file`, `line`, `comment`.
 
-### 5. Scope creep
+### 5. Against the bars
+
+Hold the folder against the shared bars, at the level just approved. Each section ends with a
+*Reviewing a plan* or *Judging it* list; walk it.
+
+- **Architecture** (every project; `SHARED-architecture.md`): a container with no stated reason;
+  an innovation token spent for nothing; data with two writers; an interface with no failure
+  behaviour; a quality attribute with no number; an ADR with one real option, no negative
+  consequence, no `Status` or no `Confirmation`; an accepted ADR edited in place instead of
+  superseded; a fitness check that can't fail or that no ADR names; (L3) a contract missing
+  errors, auth, idempotency or limits.
+- **UX** (`ui`; `SHARED-ux.md`): walk each scenario through the screens as well as the
+  containers — entry, affordance, screen, the state shown on failure, recovery. A core activity
+  with no flow in `## Flows`; a flow with no error or cancel branch, or ending on a dead end; a
+  screen unreachable from the entry or with no way out; (L3) an empty state that names no
+  action, an error state with no recovery, an operation with no time budget; a destructive
+  action with no guard.
+- **UI** (`ui`; `SHARED-ui.md`): directions in `spikes/look.md` that differ on fewer than three
+  axes; a verdict with no signature; principles that name no loser; a signature element with no
+  rule in `DESIGN.md`; a family or hue with no reason; a banned default in the tokens, kit or
+  mockups; experience goals with no must-stay-conventional line.
+
+These are `warn` findings, except an architecture finding that contradicts `brief.md`'s no-gos
+or an accepted ADR, which is an `error`.
+
+### 6. Scope creep
 
 Against `brief.md`'s no-gos and appetite: anything in the map or prose that falls under a no-go is
 `{item, no_go, file, line}` — `no_go` quotes the brief line, `file` + `line` locate the creeping
 item. Only clear breaches go here; a doubtful one is a `warn` finding.
 
-### 6. Verdict
+### 7. Verdict
 
 `unsound` — any scope creep or `error` finding; `concerns` — otherwise any `warn`; `sound` —
 otherwise.

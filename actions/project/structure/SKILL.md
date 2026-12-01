@@ -27,7 +27,9 @@ Read-only: never edit, never post.
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-architecture.md
+# ui: also SHARED-ui.md and SHARED-ux.md
+cat ~/.outpost/actions/SHARED-ui.md ~/.outpost/actions/SHARED-ux.md
 ```
 
 ```
@@ -48,7 +50,9 @@ Before drafting, send one message that asks 3-5 questions, most consequential fi
 1. **What M1 holds** — the thinnest slice that crosses every layer. Recommend its features.
 2. **The cut** — what moves later or goes when the slices don't fit the appetite. Recommend one.
 3. **Choices with real trade-offs** — the stack, an interface style, a store. Recommend one,
-   naming the alternative and why it loses.
+   naming the alternatives and why each loses; for the stack, the boring option and anything
+   the user already runs are among them. Ask what's mandated (platform, host, budget, an
+   existing system) if frame didn't record it.
 4. For `ui`/`game`: **how people move around** — the entry screen and the main paths. Recommend
    the breadboard in a few lines.
 
@@ -69,19 +73,32 @@ is their answer, and anything still unknown you decide and record.
   the cut. Raising the appetite is the user's call, as an upstream change.
 - **Screens and components** (`ui`/`game`): exactly one `entry` screen; every other screen's
   `reachedFrom`; each screen's `components` (`K-` ids). The navigation breadboard in
-  `experience.md` (see the profile).
+  `experience.md` (see the profile): every screen reachable from the entry and with a way out.
+- **Flows** (`ui`): `experience.md` `## Flows`, one task flow per core activity in
+  `SHARED-ux.md`'s shape — job story, entry, steps with screen, affordance and destination,
+  `Error:`, `Cancel:` and `Done:` — with the walking-skeleton flow marked. M1 builds it.
+- **Containers**: check frame's against `SHARED-architecture.md`'s *Start small*: each beyond one
+  deployable and one store has its reason, and every data entity one owning writer. An
+  unjustified one is an upstream change you propose, not one you keep quietly.
 - **Interfaces**: one per container pair that talks — `from`, `to`, `style`, the main `ops` in a
-  line each, `owner`, `onFailure`. The table goes in `architecture.md` too, with cross-cutting
+  line each, `owner`, `onFailure` (timeout, retry, what the caller does). The table goes in `architecture.md` too, with cross-cutting
   concepts (errors, auth, observability).
 - **ADRs**: `decisions/NNNN-<slug>.md`, numbered on from the highest existing one. Always one for
-  the stack, naming at least two alternatives and why each lost, citing any spike that bears on
-  it. One per non-obvious choice. Each: `## Context`, `## Decision`, `## Alternatives`,
-  `## Consequences`, ≤ 40 lines.
+  the stack, weighing at least three candidates (the boring one and the user's incumbent among
+  them) and why each lost, citing any spike that bears on it. One per non-obvious choice. Each:
+  `Status: accepted`, `## Context`, `## Decision` ("We will…"), `## Alternatives` (at least two
+  someone could pick), `## Consequences` (at least one negative), `## Confirmation` (the fitness
+  check that enforces it, or "manual review: <why>"), ≤ 40 lines. An accepted ADR is never
+  edited: a changed decision is a new ADR that supersedes it, and the old one's `Status` names it.
 - **Fitness checks**: plain-sh `scripts/fitness/<name>.sh` that fail CI when an ADR is broken
-  (an import that crosses a boundary, a dependency that shouldn't exist), and
-  `.github/workflows/fitness.yml` running them.
-- **Design principles** (`ui`/`game`): 3-5 checkable ones and the banned defaults, in the
-  direction the explore spike chose (its `spikes/*.md`). Game mechanics in `gameplay.md`.
+  (an import that crosses a boundary, a dependency outside the allowlist, a cycle), each named
+  in an ADR's `## Confirmation`, and `.github/workflows/fitness.yml` running them. Each passes
+  on an empty tree and exits non-zero with a message naming the violation; in the summary, show
+  the one-line change that would make each fail. A check that can't fail checks nothing.
+- **Design principles** (`ui`/`game`): 3-5 in the direction the explore spike chose (its
+  `spikes/look.md` verdict), each naming what wins and what yields, at least one lowered into a
+  value, count or ban; the direction's signature elements, each as a rule; and the banned
+  defaults (`SHARED-ui.md`, *Keeping it*). Game mechanics in `gameplay.md`.
 - **Risks**: every `high` one resolved — a spike's file, an ADR, or the user's acceptance.
 - **Concerns**: every one still open, settled now or deferred to the milestone that will settle
   it (`query_project_map {query: "concerns", state: "open"}`). Defer `tokens` to the first
