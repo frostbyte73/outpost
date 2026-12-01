@@ -783,25 +783,17 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
   overflow: hidden;
 }
 
-/* ── Conversational step: conversation beside the draft ──────────────────
-   components/work/author-draft-pane.js. Tracked's step card and the cockpit body both mount it,
-   so the split answers to its own width, not the viewport's: .ad-split is the size container,
-   and a narrow board column stacks the draft under the conversation just as a phone does. */
+/* ── Conversational step: the draft on top, the conversation under it ────
+   components/work/author-draft-pane.js. Tracked's step card and the cockpit body both mount it;
+   the draft spans the full width so its tables and diagrams get the room, at every size. */
 .ad-split {
-  container: ad-split / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-3);
   margin: var(--gap-2) 0 var(--gap-1);
 }
-.ad-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: var(--gap-3);
-  align-items: start;
-}
-@container ad-split (max-width: 640px) {
-  .ad-cols { grid-template-columns: minmax(0, 1fr); }
-}
 .ad-convo { min-width: 0; }
-/* Its own column now — the margins that spaced it from the card's other rows are the grid's job. */
+/* Spaced from the draft by the split's gap, not the margins it carries among the card's other rows. */
 .ad-convo > .step-drive { margin: 0; border-color: var(--line); }
 .ad-convo > .ckb-session { min-width: 0; }
 
@@ -829,10 +821,10 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
 
 .ad-tabs { display: flex; flex-wrap: wrap; gap: var(--gap-1); }
 
-/* Same window the conversation gets, so a long draft scrolls inside the card rather than
-   pushing every later step off screen. */
+/* A long draft scrolls inside the card, short enough that the conversation's composer under it
+   stays on screen. */
 .ad-panel {
-  max-height: min(60vh, 32rem);
+  max-height: min(45vh, 28rem);
   overflow: auto;
   min-width: 0;
   /* break-word, not anywhere: anywhere shrinks a table's min-content to one letter per line. */

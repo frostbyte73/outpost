@@ -73,10 +73,10 @@ const ACTION_HTML = {
     const step = stepOf(job, a.stepId);
     const working = conversationWorking(step, a.sessionId && sessions.getSlice(a.sessionId));
     const view = authorDraftView(step, { working });
-    return `<div class="ad-split"><div class="ad-cols">
-        ${a.sessionId ? `<div class="ad-convo"><div class="ckb-session" data-ckb-session="${escapeHtml(a.sessionId)}"></div></div>` : ''}
+    return `<div class="ad-split">
         ${authorDraftPaneHtml(view, { jobId: job.id, stepId: a.stepId })}
-      </div></div>`;
+        ${a.sessionId ? `<div class="ad-convo"><div class="ckb-session" data-ckb-session="${escapeHtml(a.sessionId)}"></div></div>` : ''}
+      </div>`;
   },
   driven(job, a) {
     return `<div class="ckb-body-actions"><button type="button" class="o-btn o-btn--default sm" data-ckb-body="hand-back" data-session-id="${escapeHtml(a.sessionId)}">Hand back</button></div>

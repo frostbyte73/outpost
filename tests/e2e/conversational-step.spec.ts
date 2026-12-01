@@ -161,17 +161,11 @@ seededTest.describe('desktop', () => {
     const session = body.locator('.ad-convo .ckb-session');
     await expect(session.locator('.sv-composer')).toBeVisible();
     await expectBareConversation(body.locator('.ad-convo'));
-    // The split answers to its own width, not the window's: this board column is narrow, so it
-    // stacks like a phone does, and only a wide one sets the two side by side.
-    const below = async () => {
-      const c = (await body.locator('.ad-convo').boundingBox())!;
-      const p = (await body.locator('.ad-pane').boundingBox())!;
-      return p.y >= c.y + c.height - 1;
-    };
-    expect(await below()).toBe(true);
-    await body.locator('.ad-split').evaluate((el) => { (el as HTMLElement).style.width = '960px'; });
-    await expect.poll(below).toBe(false);
-    await body.locator('.ad-split').evaluate((el) => { (el as HTMLElement).style.width = ''; });
+    // The draft sits across the top at the body's full width, the conversation under it.
+    const c = (await body.locator('.ad-convo').boundingBox())!;
+    const p = (await body.locator('.ad-pane').boundingBox())!;
+    expect(c.y).toBeGreaterThanOrEqual(p.y + p.height - 1);
+    expect(Math.abs(p.width - c.width)).toBeLessThan(2);
     await session.evaluate((el) => { (el as HTMLElement).dataset.marker = 'first-mount'; });
 
     // The 409 makes the pane refetch the job; the refetch is where the turn shows up as running.
@@ -239,13 +233,13 @@ seededTest.describe('desktop', () => {
 seededTest.describe('mobile', () => {
   seededTest.use({ viewport: { width: 390, height: 844 } });
 
-  seededTest('the same card stacks the draft under the conversation', async ({ outpostPage }) => {
+  seededTest('the same card puts the draft above the conversation', async ({ outpostPage }) => {
     await outpostPage.locator('.m-tab[data-tab="tracked"]').click();
     await outpostPage.locator(`.lr-row[data-job-id="${JOB_ID}"]`).click();
     const step = outpostPage.locator(`.m-tk-mount .tl-step[data-step-id="${STEP_ID}"]`);
     await expectStaleRefusal(outpostPage, step);
     const convo = await step.locator('.ad-convo').boundingBox();
     const pane = await step.locator('.ad-pane').boundingBox();
-    expect(pane!.y).toBeGreaterThanOrEqual(convo!.y + convo!.height - 1);
+    expect(convo!.y).toBeGreaterThanOrEqual(pane!.y + pane!.height - 1);
   });
 });
