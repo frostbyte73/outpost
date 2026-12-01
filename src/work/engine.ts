@@ -2658,7 +2658,7 @@ export class WorkEngine {
     const cur = j?.steps.find((s) => s.id === stepId);
     if (!j || !cur) throw new Error(`unknown step ${stepId}`);
     if (isTerminalStep(cur)) throw new Error('the step has already settled');
-    if (cur.attempts?.some((a) => a.kind === 'replan')) {
+    if (cur.attempts?.some((a) => a.kind === 'replan') && !this.isConversationalStep(jobId, stepId)) {
       this.onStepFailed(jobId, stepId, `asked for a replan twice: ${req.reason}`, opts);
       return;
     }
@@ -3248,8 +3248,12 @@ export class WorkEngine {
   }
 
   private resetStep(s: Step, attempt: StepAttempt): Step {
+    // The next session is cold; the draft rides in attempts so the author resumes from it
+    // rather than starting over.
+    const carried = s.type === 'action' && s.authorDraft ? s.authorDraft.output : undefined;
+    if (carried !== undefined) attempt = { ...attempt, lastDraft: carried };
     return {
-      ...s, failure: undefined, sessionId: undefined, state: handlerFor(s).initialState,
+      ...s, failure: undefined, authorDraft: undefined, sessionId: undefined, state: handlerFor(s).initialState,
       attempts: [...(s.attempts ?? []), attempt],
       reviewed: undefined, drafts: undefined, replanRequest: undefined, updatedAt: this.ctx.now(),
       // A retried orchestrated step always cold-respawns bound to `s.controller` (see

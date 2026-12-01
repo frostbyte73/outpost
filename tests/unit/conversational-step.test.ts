@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkEngine } from '../../src/work/engine.js';
 import { JobQueue } from '../../src/work/work-queue.js';
+import { actionHandler } from '../../src/steps/action.js';
 import type { ActionStep, JobRecord } from '../../src/work/work-types.js';
 
 const actionRegistry = {
@@ -226,5 +227,42 @@ describe('conversational lifecycle', () => {
     await engine.tick(jobId);
     await new Promise((r) => setTimeout(r, 0));
     expect(spawned).toEqual([{ sessionId: expect.any(String), runtime: 'claude' }]);
+  });
+});
+
+describe('conversational replans and retries', () => {
+  const v3 = draft('three');
+  const withDraft = () => shapeStep({ authorDraft: { version: 3, output: v3, at: 1000 } });
+
+  it('a second replan request is allowed', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, shapeStep({ attempts: [{ at: 1, kind: 'replan', failure: 'asked for a replan: x' }] }));
+    engine.onReplanRequested(jobId, 's', { reason: 'again' });
+    const s = stepOf(queue, jobId);
+    expect(s.state).toBe('replan_requested');
+    expect(s.failure).toBeUndefined();
+  });
+
+  it('reset carries the draft', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, withDraft());
+    engine.onStepRetry(jobId, 's');
+    const s = stepOf(queue, jobId);
+    expect(s.authorDraft).toBeUndefined();
+    expect(s.attempts!.at(-1)!.lastDraft).toBe(v3);
+    const env = actionHandler.buildEnvelope(s, queue.get(jobId)!, {} as never) as { previousAttempts: { lastDraft?: string }[] };
+    expect(env.previousAttempts.at(-1)!.lastDraft).toBe(v3);
+  });
+
+  it('a replan amendment carries the draft', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, withDraft());
+    engine.onReplanRequested(jobId, 's', { reason: 'wrong shape' });
+    expect(stepOf(queue, jobId).authorDraft?.version).toBe(3);
+    const e = engine as unknown as { resetStep(s: unknown, a: unknown): ActionStep; replanAttempt(s: unknown): unknown };
+    const cur = stepOf(queue, jobId);
+    const reset = e.resetStep(cur, e.replanAttempt(cur));
+    expect(reset.authorDraft).toBeUndefined();
+    expect(reset.attempts!.at(-1)).toMatchObject({ kind: 'replan', lastDraft: v3 });
   });
 });
