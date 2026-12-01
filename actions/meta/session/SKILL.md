@@ -32,6 +32,6 @@ The session opens in the step's `workspace`: `none` opens it in the user's home 
 The step settles one of two ways, and either one is followed by the planner's step-review:
 
 - **Done** in the PWA, with an optional note → `{resumed_by: "user", note?}`.
-- **A report** — Claude in the session calls `submit_session_report` when the user says they're done or asks it to report back, never on its own judgment → `{resumed_by: "report", summary, report, answers?, corrections?, wantsReplan?}`. `answers` are `[{question, answer}]` for a step that asked clarification questions; `corrections` are the changes the user asked for at a sign-off.
+- **A report** — Claude in the session calls `submit_session_report` when the user says they're done or asks it to report back, never on its own judgment → `{resumed_by: "report", summary, report, answers?, corrections?, wantsReplan?}`. `answers` are `[{question, answer}]` for a step that asked the user questions (a "Resolve review flags" session's accepted flags); `corrections` are the changes or fixes the user asked for.
 
-When the step exists to collect answers or a sign-off, say so in the `prompt`, so the session knows to put them in `answers` or `corrections`.
+When the step exists to collect answers or corrections, say so in the `prompt`, so the session knows to put them in `answers` or `corrections`.

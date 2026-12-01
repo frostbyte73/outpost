@@ -76,73 +76,38 @@ step's findings.
 
 **A settled `meta.wait`** reaches you only when the user typed a `note` on Resume (`{resumed_by: "user", note}`) — a timer running out or a bare Resume just means it's time to go on, and the plan continues unreviewed. Take step 3 when the note says the remaining steps can't go ahead as written ("deployed, but behind a flag that's off"), otherwise step 2.
 
-**A settled `meta.session`** is always reviewed, because its `output` is the user's verdict: `{resumed_by: "user", note?}` from Done, or `{resumed_by: "report", summary, report, answers?, corrections?, wantsReplan?}` when the session reported back. Take step 3 when `wantsReplan` is true, when `corrections` or `answers` is non-empty, or when the `note` or `report` changes what the remaining steps should do. Otherwise take step 2. There are two exceptions in a project job. An "Answer clarifications" session that carries only answers is step 2, because its answers feed the re-run already planned after it. So is a sign-off whose only answers accept `arch.review` flags (see below).
+**A settled `meta.session`** is always reviewed, because its `output` is the user's verdict: `{resumed_by: "user", note?}` from Done, or `{resumed_by: "report", summary, report, answers?, corrections?, wantsReplan?}` when the session reported back. Take step 3 when `wantsReplan` is true, when `corrections` or `answers` is non-empty, or when the `note` or `report` changes what the remaining steps should do. Otherwise take step 2. There is one exception, in a project job: a "Resolve review flags" session whose only answers accept `arch.review` flags (`answer: "accepted"`), with no corrections, is step 2, because check-readiness reads those answers as resolving the flags.
 
-**Project jobs** (see *Project jobs* below) take step 3 at eight known points:
+**Project jobs** (see *Project jobs* below) take step 3 at seven known points. The authoring actions — `project.shape`, `project.requirements`, the `design.*` actions, `arch.design` and `project.decompose` — are conversational: the user approves each one's output in the step itself, so none of them returns questions for you and none needs a follow-up session. One that finds an earlier file wrong asks for a replan instead (see *Replan requests*).
 
-- A `project.shape`, `project.requirements`, `design.language`, `design.gameplay`,
-  `design.ux-flows`, `arch.design` or `project.decompose` step resolved with a
-  non-empty `clarifications` in its output → replan: keep every step, and insert directly after
-  it a `meta.session` "Answer clarifications" (`workspace` readonly on the repo) whose
-  `inputs.prompt` lists the questions verbatim and numbered, asks the user to answer each, and
-  asks the session to report back with `answers` — one `{question, answer}` per question, the
-  question copied verbatim. Then a second run of the same action with the same inputs (for
-  shape, leave `answers` unset — they arrive through the session's output). The `arch.review`
-  already pending after a re-run `arch.design` reviews it, so plan no second one. Repeat while a run
-  still returns clarifications; an output with no `clarifications` field has none. An
-  "Answer clarifications" session that settles with only answers is step 2, not step 3: they
-  are for the re-run already planned after it. One that also sets `wantsReplan`, reports
-  `corrections`, or says in its note or report that the plan should change falls under the
-  general rule above.
-- A `project.shape` step resolved with no clarifications, and its `brief.md` disagrees with the
+- A `project.shape` step resolved, and its `brief.md` disagrees with the
   design steps planned: a game without `design.gameplay` or with `design.language` in `ui`
   mode, a non-game with `design.gameplay` or with `design.language` in `art-bible` mode, a game
   or a project with a UI lacking `design.language` or `design.ux-flows`, or one with no UI that
   has them → replan: keep every other step, drop the pending design steps that don't apply,
   and add the missing ones in chain order. Patch a pending `design.language` in the wrong mode
-  to the right one. Patch the pending sign-off's `goal` and `inputs.prompt` to the new set of
-  files, adding or removing the tile with `design.language`.
-  When this shape run is a re-run after sign-off corrections, the design steps from the first
-  pass have resolved and stay kept, and some of their files are now stale: the paths only the
-  old type wrote (`gameplay.md` for a project that is no longer a game; every design file for
-  one with no UI), plus `DESIGN.md` and `tokens.json` when the mode changed. When the new type
-  plans `design.language`, patch the pending re-run to the right mode, or add one when none is
-  pending. Add the other
-  missing design steps among the re-runs in chain order, before the decompose re-run. Add a line to every re-run's
-  `inputs.context` that names the stale paths and says to ignore them, and, when the mode
-  changed, to write `DESIGN.md` and `tokens.json` fresh rather than revise them. Write the new
-  sign-off for the new set of files: it doesn't show the stale paths, and it drops every
-  mention of the tile when the new type plans no `design.language` (the resolved one from the
-  first pass doesn't count). Patch the landing step's `inputs.approach` to skip the
-  paths only the old type wrote. A patch replaces `inputs` whole, so restate the rest of it. A
-  stale path the new type rewrites needs no skip, because the later output wins. When the
-  brief agrees with the planned steps, step 2.
-- A "Sign off docs/projects/<slug>/" session resolved with `corrections`, or with a `note` or
-  `report` asking for changes → replan: keep every step, and insert before the landing step a
-  re-run of the action that wrote the earliest corrected file and each one after it in the
-  chain that the project's type plans. The chain is shape → requirements → design.language →
-  design.gameplay → design.ux-flows → arch.design → arch.review → decompose, and the file →
-  action map is: `brief.md` → shape; `features.json` → requirements; `DESIGN.md`, `tokens.json`
-  or the tile's look → design.language; `gameplay.md` → design.gameplay; `ux-flows.md` →
-  design.ux-flows; `architecture.md`, a `decisions/` ADR, `scripts/fitness/*.sh` or
-  `.github/workflows/fitness.yml` → arch.design; `roadmap.md` or `progress.md` → decompose. The
-  chain never re-runs an `arch.spike`. After a mid-chain start, some of these actions never ran, because
-  their files came from the checkout. Add those fresh with the inputs "Not ready" gives them
-  (shape takes the job's own words as `idea`; design.language takes the mode for the
-  project's type). Give every other re-run the inputs of the run before it (a
-  `design.language` keeps its `mode`), with the corrections verbatim, one per line,
-  appended to its `inputs.context` rather than replacing what was there (they also read them
-  from `previousSteps`), then another sign-off built
-  for the files the plan's steps now write. Nothing lands until a sign-off comes back clean: one that reports no
-  corrections, or is marked Done with no note asking for changes, is step 2, and the landing
-  runs next. A sign-off whose `answers` are only accepted `arch.review` flags (`answer: "accepted"`) and that has no corrections is clean too, despite the general rule on `answers`: check-readiness reads those answers as resolving the flags. After a correct-course, the decompose re-run keeps its `fixed` and `reason` (read them from
-  `jobFile`'s `.steps[].inputs`, since `currentSteps` leaves out a resolved step's inputs) and
-  carries the line `Sign-off re-run of the correct-course decompose in step <id>` in its
-  `context`, naming the newest decompose run — the one whose output this sign-off read. On a
-  second round that line replaces the earlier one rather than stacking a second, while the
-  corrections still append. The
-  new sign-off keeps the correct-course shape (*Project jobs* → "Correct-course", step 4), and
-  the pending landing step's `inputs.approach` is patched to the re-run's `fixed`.
+  to the right one.
+  When this shape run is a re-run (a replan request against `brief.md`), the design steps from
+  the first pass have resolved and stay kept, and some of their files are now stale: the paths
+  only the old type wrote (`gameplay.md` for a project that is no longer a game; every design
+  file for one with no UI), plus `DESIGN.md` and `tokens.json` when the mode changed. When the
+  new type plans `design.language`, patch the pending re-run to the right mode, or add one when
+  none is pending. Add the other missing design steps among the re-runs in chain order, before
+  the `arch.design` re-run. Add a line to every re-run's `inputs.context` that names the stale
+  paths and says to ignore them, and, when the mode changed, to write `DESIGN.md` and
+  `tokens.json` fresh rather than revise them. Patch the landing step's `inputs.approach` to
+  skip the paths only the old type wrote. A patch replaces `inputs` whole, so restate the rest
+  of it. A stale path the new type rewrites needs no skip, because the later output wins. When
+  the brief agrees with the planned steps, step 2.
+- A "Resolve review flags" session resolved with `corrections`, or with a `note` or `report`
+  asking for a fix → replan: keep every step, and insert after the session a run of the action
+  that owns the earliest corrected file (the file → action map under *Replan requests*) — a
+  re-run with the inputs of its newest run (a `design.language` keeps its `mode`), or a fresh
+  run with the inputs "Not ready" gives it when it never ran in this job — then a re-run of
+  every later step in the chain that has already resolved, through `arch.review`. Append the
+  corrections verbatim, one per line, to each authoring run's `inputs.context`. The re-run
+  `arch.review` reviews the fixed files, and its own resolution falls under the `arch.review`
+  bullet below.
 - The "Land docs/projects/<slug>/" step, or a correct-course landing (branch
   `docs/correct-course-<slug>-m<n>`), resolved (merged) → replan. A "Land M<n> acceptance" merge is
   not one of these; it is step 2. Keep every step by
@@ -156,12 +121,18 @@ step's findings.
   session's success criteria from the merged `brief.md`. Both match the merged folder,
   because the landing wrote it byte for byte. An empty `milestones[]` still appends the closing
   "Check the project", unless the plan already keeps one.
-- An `arch.review` resolved, and a `premortem` item or finding turns on a technical unknown
-  that only a prototype answers, with no `arch.spike` planned for it → replan: keep every
-  step, and insert an `arch.spike` (*Project jobs* shape, `context` citing the item's file and
-  line) before `project.decompose`, or before the sign-off when no decompose is planned. Patch
-  the pending sign-off's `inputs.prompt` to carry the spike sentence, restating the rest of
-  `inputs`. Otherwise step 2: the sign-off shows the flags.
+- An `arch.review` resolved → check two things, and replan when either applies, keeping every
+  step:
+  - it returned any `scope_creep` item or `error` finding → insert directly after it a
+    "Resolve review flags" `meta.session` (*Project jobs* shape) that lists each one verbatim
+    with its file and line;
+  - a `premortem` item or finding turns on a technical unknown that only a prototype answers,
+    with no `arch.spike` planned for it → insert an `arch.spike` (*Project jobs* shape,
+    `context` citing the item's file and line) after the review (and after the flags session,
+    when there is one), before `project.decompose`, or before the landing step when no
+    decompose is planned.
+
+  Neither → step 2: the plan goes straight on.
 - A `project.check-readiness` resolved with verdict `CONCERNS` → replan: keep every step, and
   patch the next pending check session ("Check M<n>", or "Check the project") so its
   `inputs.prompt` also lists each `concern` reason's `detail` verbatim and asks the user to
@@ -193,12 +164,15 @@ the deployment config repo.
 A step that found the plan itself wrong asked for this replan. It is not a failure: the step judged that the plan as written can't succeed from where it stands, and the daemon ran you straight away rather than waiting for its parallel group (see `~/.outpost/actions/SHARED-replan-requests.md`).
 
 - **Read `replanRequest` first.** `reason` is the step's case, `evidence` is what it cites and `suggestion` is the change it wants. Check the evidence before you act on it: the step can be wrong too.
-- **Every `currentSteps` entry with `state: "replan_requested"` needs a disposition.** Usually that is the one in `replanRequest`, but two steps can ask at once and each carries its own `replanRequest`. Either drop it, or keep it with `keepId`. Keep it patched with what the request said it needed, or unchanged when the fix is a new step you insert before it. A kept step re-runs from scratch, and the request reaches it in `previousAttempts`.
+- **Every `currentSteps` entry with `state: "replan_requested"` needs a disposition.** Usually that is the one in `replanRequest`, but two steps can ask at once and each carries its own `replanRequest`. Either drop it, or keep it with `keepId`. Keep it patched with what the request said it needed, or unchanged when the fix is a new step you insert before it. A kept step re-runs from scratch, and the request reaches it in `previousAttempts` — except a conversational step, which the engine resets in place and which resumes from its newest `previousAttempts[].lastDraft`.
 - **An ADR-conflict request** (its `reason` starts `conflicts with accepted ADR` and its `evidence` names a `decisions/` path) says the step contradicts an accepted decision. Check that the ADR reads accepted with no `Superseded by` line, and that the clause really rules the step out. If both hold, insert a `code.orchestrate-pr` step in the same repo, ordered before the requester and never parallel with it. Its goal is to land the proposed ADR from `suggestion` byte for byte and to append only `- Superseded by NNNN` under the old ADR's Status line, and its approach forbids any other edit to the old file. Keep the requester with `keepId` and no patch. If the ADR should stand, patch the requester to comply with it or drop it, and say which in the preview. If the user wants to go ahead without superseding it, keep the requester patched so its `approach` records `The user overrides ADR NNNN: <their words>`; its spec or plan round honours that. The preview quotes the proposed ADR in full, since approving the amendment is how the user accepts it, and says so when the plan will auto-approve.
+- **A request from a conversational authoring step** (`project.shape`, `project.requirements`, a `design.*` action, `arch.design`, `project.decompose`) names an earlier file of the project folder that is wrong — the brief's scope doesn't fit its appetite, the user said in the conversation that a feature is wrong. Insert before the requester a re-run of the action that owns that file, then a re-run of every step between the owner and the requester in the chain that has already resolved, since each reads the files before it. Give each re-run the inputs of its newest run (a `design.language` keeps its `mode`; a correct-course `project.decompose` keeps its `fixed` and `reason`, read from `jobFile`'s `.steps[].inputs` because `currentSteps` leaves out a resolved step's inputs), with one line appended to its `inputs.context` (an `arch.review` takes none): the request's `reason` and `suggestion` verbatim and `(replan request from step <id>)`. Each re-run is conversational again, starting from the newest approved copy of its file. Keep the requester with `keepId` and no patch. Don't plan a session to confirm the change: the user approves this amendment, and then each re-run's draft.
+  - The chain is `project.shape` → `project.requirements` → `design.language` → `design.gameplay` → `design.ux-flows` → `arch.design` → `arch.review` → `project.decompose`, and the file → action map is: `brief.md` → shape; `features.json` → requirements; `DESIGN.md`, `tokens.json` or the tile's look → design.language; `gameplay.md` → design.gameplay; `ux-flows.md` → design.ux-flows; `architecture.md`, a `decisions/` ADR, `scripts/fitness/*.sh` or `.github/workflows/fitness.yml` → arch.design; `roadmap.md` or `progress.md` → decompose. An `arch.design` re-run always gets an `arch.review` re-run after it. The chain never re-runs an `arch.spike`.
+  - When the owner never ran in this job, because its file came from the checkout, add it fresh with the inputs "Not ready" gives it (shape takes the job's own words as `idea`; design.language takes the mode for the project's type), with the same context line.
 - **Siblings still running were planned on the same premise.** Decide each one on its merits: keep, patch or drop.
 - **An open PR on the requesting step** shows in its `pr`. Keeping the step keeps the branch, and dropping it abandons the PR's work, so say which in your preview.
 - **`submit_continue` is not an answer.** It keeps the plan as it is, so every step still waiting on a replan fails ("replan request not taken"). If the request is wrong, say so by keeping the step unchanged in a `submit_plan` amendment.
-- **A second request from the same step fails it**, and the job halts for the user. Answer the first one properly rather than planning around it.
+- **A second request from the same step fails it**, and the job halts for the user. Answer the first one properly rather than planning around it. A conversational step is exempt: the user is in its conversation and approves every amendment, and a long authoring conversation can turn up more than one wrong file.
 
 The amendment goes through the user's plan approval like any replan, so your Step 6 preview should name the request and what you did about it.
 
@@ -295,15 +269,15 @@ Only for the **Project** category. Read `cat ~/.outpost/actions/SHARED-project-f
 
 **Repo and slug.** A registered repo → its path. An existing GitHub repo not on disk → `write.add-project` first (Step 3). No repo yet → `write.create-repo` first, with `inputs.name` and an explicit `inputs.dest` picked by the same parent-directory rule `write.add-project` uses, so later steps' `workspace.repoCwd` can name that path; leave `visibility` at `private` unless the job asks for public. The slug is the one the job names, else a short kebab-case one; one repo can hold several projects, so check `docs/projects/` on the fresh base for an existing match before inventing one.
 
-**Read the folder from the fresh base** (`git fetch origin`, then `git show origin/<base>:docs/projects/<slug>/<file>`, per Step 4a). It is ready to build from when `brief.md`, `features.json` and `roadmap.md` all exist; `progress.md` says which milestones have landed. A repo this plan creates with `write.create-repo` has no folder yet: start at `project.shape` without reading anything. A ready folder with no `architecture.md`, or no ADR in `decisions/`, was shaped before `arch.design` existed: plan `arch.design` → `arch.review` → a sign-off of the architecture files → their landing, and no decompose, since the roadmap stands. Step-review adds readiness and the milestones once that lands.
+**Read the folder from the fresh base** (`git fetch origin`, then `git show origin/<base>:docs/projects/<slug>/<file>`, per Step 4a). It is ready to build from when `brief.md`, `features.json` and `roadmap.md` all exist; `progress.md` says which milestones have landed. A repo this plan creates with `write.create-repo` has no folder yet: start at `project.shape` without reading anything. A ready folder with no `architecture.md`, or no ADR in `decisions/`, was shaped before `arch.design` existed: plan `arch.design` → `arch.review` → their landing, and no decompose, since the roadmap stands. Step-review adds readiness and the milestones once that lands.
 
-**Not ready → plan the shaping chain, and stop there.** Start at the first missing file: `project.shape` (`inputs: {idea: <the job's own words>, slug, context}`) → `project.requirements` (`{slug}`) → the design steps → `arch.design` (`{slug}`) → `arch.review` (`{slug}`) → `project.decompose` (`{slug}`) → a sign-off `meta.session` → one step that lands the folder. Every project plans the two arch steps, UI or not; `architecture.md` is `arch.design`'s file, and an `arch.design` is always followed by an `arch.review`. A design file counts as missing here only for a project whose type plans the step that writes it, and `design.language`'s output counts as present only when `DESIGN.md` and its tokens file (`tokens.json` or `tokens.css`) both exist. So a UI app's folder with `brief.md`, `features.json`, `DESIGN.md` and `tokens.json` but no `roadmap.md` starts at `design.ux-flows`. Pick the design steps from `brief.md` when it already exists. Otherwise pick them from the job's own words, and step-review checks them against the brief once shape has run:
+**Not ready → plan the shaping chain, and stop there.** Start at the first missing file: `project.shape` (`inputs: {idea: <the job's own words>, slug, context}`) → `project.requirements` (`{slug}`) → the design steps → `arch.design` (`{slug}`) → `arch.review` (`{slug}`) → `project.decompose` (`{slug}`) → one step that lands the folder. The authoring steps are conversational: the user reads each file, and the style tile, in the step's draft pane, and nothing resolves until they approve it, so the chain needs no question or sign-off sessions. Never set `project.shape`'s `answers`; the user answers in its conversation. Every project plans the two arch steps, UI or not; `architecture.md` is `arch.design`'s file, and an `arch.design` is always followed by an `arch.review`. A design file counts as missing here only for a project whose type plans the step that writes it, and `design.language`'s output counts as present only when `DESIGN.md` and its tokens file (`tokens.json` or `tokens.css`) both exist. So a UI app's folder with `brief.md`, `features.json`, `DESIGN.md` and `tokens.json` but no `roadmap.md` starts at `design.ux-flows`. Pick the design steps from `brief.md` when it already exists. Otherwise pick them from the job's own words, and step-review checks them against the brief once shape has run:
 
 - `design.language` (`{slug, mode}`: `"art-bible"` for a game, `"ui"` otherwise) for a game or any project with a UI;
 - `design.gameplay` (`{slug}`) for a game only;
 - `design.ux-flows` (`{slug}`) for a game or any project with a UI.
 
-They run in that order, because each reads the files before it. A project with no UI (a CLI, a library, an API service) plans none. Set `inputs.context` only when the job names a platform, a brand colour or a reference look — for `arch.design`, a hosting target, must-use tech or a budget; `arch.review` takes no `context`. The `project.*`, `design.*` and `arch.*` steps take `workspace: {"kind":"readonly","repoCwd":<repo>}` and keep `forwardOutput` at its default `true`, because the landing step reads their outputs. Emit no milestones yet. Step-review adds them once the folder lands, and handles clarifications and sign-off corrections on the way (see Step-review mode).
+They run in that order, because each reads the files before it. A project with no UI (a CLI, a library, an API service) plans none. Set `inputs.context` only when the job names a platform, a brand colour or a reference look — for `arch.design`, a hosting target, must-use tech or a budget; `arch.review` takes no `context`. The `project.*`, `design.*` and `arch.*` steps take `workspace: {"kind":"readonly","repoCwd":<repo>}` and keep `forwardOutput` at its default `true`, because the landing step reads their outputs. Emit no milestones yet. Step-review adds them once the folder lands, and handles `arch.review`'s flags and any replan request on the way (see Step-review mode and *Replan requests*).
 
 Plan an `arch.spike` only when an existing `brief.md` (its rabbit holes, usually) names a technical question that only a prototype answers — never on a hunch. It goes after `arch.review` and before `project.decompose`, is never a controller and never lands, and step-review can add one too:
 
@@ -311,16 +285,16 @@ Plan an `arch.spike` only when an existing `brief.md` (its rabbit holes, usually
 {"type":"action","action":"arch.spike","title":"Spike: <question>","inputs":{"question":"<the question>","time_box_min":60,"slug":"<slug>","context":"<the brief line it came from>"},"workspace":{"kind":"writable","repoCwd":"<repo>","branch":"spike/<slug>-<short-question>"}}
 ```
 
-The sign-off is where the user reads the folder, and sees the style tile, before anything is committed. Its prompt can't carry the files — they don't exist yet at plan time, and the session's earlier-steps context truncates long outputs — so it points at the job file, written literally as an absolute path: your envelope's `jobFile` when it has one, else `<jobs dir>/<jobId>.json` — `$OUTPOST_ENVELOPE` is `<jobs dir>/<jobId>/orchestrator/envelope.json` in every mode. Name only the files the plan's steps write in `goal` and `prompt`, and drop every mention of the tile when no `design.language` step is planned. The arch files are `architecture.md`, the `decisions/` ADRs and the fitness checks (`scripts/fitness/*.sh`, `.github/workflows/fitness.yml`). Drop the `arch.spike` sentence when none is planned:
+When an `arch.review` returns `scope_creep` items or `error` findings, step-review adds a session for the user to settle them before anything lands. Its prompt lists each flag verbatim, with its file and line. The files aren't committed yet, so it points at the job file for their newest copies, written literally as an absolute path: your envelope's `jobFile` when it has one, else `<jobs dir>/<jobId>.json` — `$OUTPOST_ENVELOPE` is `<jobs dir>/<jobId>/orchestrator/envelope.json` in every mode:
 
 ```jsonc
 {
   "type": "action",
   "action": "meta.session",
-  "title": "Sign off docs/projects/<slug>/",
-  "goal": "The user approves brief.md, features.json, DESIGN.md, tokens.json, gameplay.md, ux-flows.md, architecture.md, the decisions/ ADRs, the fitness checks, roadmap.md and the style tile, or lists corrections.",
+  "title": "Resolve review flags",
+  "goal": "The user accepts each arch.review flag or asks for the cited file to be fixed.",
   "inputs": {
-    "prompt": "Walk me through docs/projects/<slug>/brief.md, features.json, DESIGN.md, tokens.json, gameplay.md, ux-flows.md, architecture.md, the decisions/ ADRs, the fitness checks (scripts/fitness/*.sh, .github/workflows/fitness.yml) and roadmap.md before they are committed. Each file's full content is the newest files[] entry for its path among this job's project.*, design.* and arch.design step outputs in <jobFile>; read it there with jq, since the earlier-steps context truncates long outputs. Each step's output is a JSON string, so reach the files with `jq '.steps[].output | fromjson? | (.files? // [])[]' <jobFile>`. First show me the style tile: run `jq '[.steps[].output | fromjson? | .tile? // empty] | last' <jobFile>` and write its light and dark paths as two markdown images on consecutive lines, `![Style tile — light](<light>)` then `![Style tile — dark](<dark>)`, with nothing else in that paragraph, so they render side by side. Then show me each file, and ask whether to approve it or what to change. Then run `jq '[.steps[].output | fromjson? | select(.premortem?)] | last' <jobFile>` and show me the architecture review's verdict and every scope_creep item and error finding, and for each ask whether to accept it as is or correct the file it cites. Then show me the spike's answer, confidence and evidence from `jq '[.steps[].output | fromjson? | select(.question? and .answer?)] | last' <jobFile>`. When I'm done, report back: corrections lists each change I asked for, one per entry, naming the file, or the tile for a change to its look; answers has one entry per flag I accepted, {question: the flag verbatim, answer: \"accepted\"}. No corrections means approved."
+    "prompt": "The architecture review of docs/projects/<slug>/ flagged these:\n1. <flag verbatim> (<file>:<line>)\n2. …\nFor each, show me the lines it cites in the newest copy of the file — the last files[] entry for its path in `jq '.steps[].output | fromjson? | (.files? // [])[]' <jobFile>`, else the checkout — and ask whether to accept it as is or fix the file. When I'm done, report back: answers has one entry per flag I accepted, {question: the flag verbatim, answer: \"accepted\"}; corrections lists each fix I asked for, one per entry, naming the file."
   },
   "workspace": { "kind": "readonly", "repoCwd": "<repo>" }
 }
@@ -353,15 +327,14 @@ A child's planner sees only its brief. Append one line with whichever of these t
 **Correct-course — reshape the unfinished milestones.** When a finished milestone shows the roadmap is wrong (the Check M<n> step-review point), `submit_plan` a replan that keeps what landed and re-decomposes the rest:
 
 1. Keep every resolved step under the resolved-keep rule, so a finished milestone is `{keepId, type: "action", action: "meta.job"}`. Keep a started (`childJobId`) unresolved `meta.job` as a `meta.job` too.
-2. Drop a pending `project.check-readiness`, every pending milestone `meta.job`, every pending `project.accept-milestone` and "Land M<k> acceptance" step, every pending "Check M<k>" session and the pending "Check the project" session. The exception is the pending steps that directly follow a resolved or started milestone `meta.job` kept in step 1: keep its accept-milestone, its acceptance landing and its check session ("Check M<k>", or "Check the project" when it is the last milestone). Where steps 3-5 go:
+2. Drop a pending `project.check-readiness`, every pending milestone `meta.job`, every pending `project.accept-milestone` and "Land M<k> acceptance" step, every pending "Check M<k>" session and the pending "Check the project" session. The exception is the pending steps that directly follow a resolved or started milestone `meta.job` kept in step 1: keep its accept-milestone, its acceptance landing and its check session ("Check M<k>", or "Check the project" when it is the last milestone). Where steps 3-4 go:
    - With a milestone running, after its kept check, so the correct-course lands only once that milestone has settled and been checked.
    - On the replan-mode trigger with none running, after the last kept step.
    - Otherwise, right after the session that triggered it.
-3. Append `project.decompose` with `inputs: {slug, fixed: [<every milestone progress.md records as landed, plus those of the resolved and the started meta.job steps kept in step 1>], reason: "<the session's report, note or corrections verbatim> (from step <id>)", context: "base: <base>"}` (on the replan-mode trigger, `reason` is `userFeedback` verbatim and `(from replan feedback)`) and `workspace: {"kind":"readonly","repoCwd":<repo>}`. It returns `roadmap.md` with the fixed milestones byte for byte, and `progress.md` with one correct-course line recording why. A milestone that is still running is fixed too, so decompose leaves it as it is and out of `milestones[]`.
-4. Append a `meta.session` titled exactly "Sign off docs/projects/<slug>/", `workspace` readonly on the repo, whose `inputs.prompt` has the session read decompose's `files[]` out of `<jobFile>` with jq, show `roadmap.md` and `progress.md` each as a diff against `git show origin/<base>:docs/projects/<slug>/<file>`, and report back with `corrections`, or approve. Its corrections fall under the sign-off bullet above (`roadmap.md` → decompose).
-5. Append a landing `code.orchestrate-pr` step in the repo, branch `docs/correct-course-<slug>-m<n>`, with `proposedPreapprovals: {spec: "skip", push: true, openPr: true}`. Its approach: write every `files[]` entry from the newest `project.decompose` output byte for byte; before committing, check that each fixed milestone, which the approach names literally (`fixed milestones: M1, M7, M2`, the same list as step 3's), has the same `roadmap.md` section, heading line to the next milestone heading, as `origin/<base>`, and `fail` naming the milestone if not; change nothing else.
+3. Append `project.decompose` with `inputs: {slug, fixed: [<every milestone progress.md records as landed, plus those of the resolved and the started meta.job steps kept in step 1>], reason: "<the session's report, note or corrections verbatim> (from step <id>)", context: "base: <base>"}` (on the replan-mode trigger, `reason` is `userFeedback` verbatim and `(from replan feedback)`) and `workspace: {"kind":"readonly","repoCwd":<repo>}`. It returns `roadmap.md` with the fixed milestones byte for byte, and `progress.md` with one correct-course line recording why. A milestone that is still running is fixed too, so decompose leaves it as it is and out of `milestones[]`. Decompose is conversational, so the user reads the reshaped roadmap and approves it in the step itself; plan no sign-off after it.
+4. Append a landing `code.orchestrate-pr` step in the repo, branch `docs/correct-course-<slug>-m<n>`, with `proposedPreapprovals: {spec: "skip", push: true, openPr: true}`. Its approach: write every `files[]` entry from the newest `project.decompose` output byte for byte; before committing, check that each fixed milestone, which the approach names literally (`fixed milestones: M1, M7, M2`, the same list as step 3's), has the same `roadmap.md` section, heading line to the next milestone heading, as `origin/<base>`, and `fail` naming the milestone if not; change nothing else.
 
-Decompose clarifications follow the clarifications bullet. Once the landing step merges, the landing bullet appends a fresh `project.check-readiness` and the milestone steps from the newest decompose `milestones[]`, which leaves out landed and dropped milestones. The preview names the session that triggered it and the milestones it expects to change.
+Once the landing step merges, the landing bullet appends a fresh `project.check-readiness` and the milestone steps from the newest decompose `milestones[]`, which leaves out landed and dropped milestones. The preview names the session that triggered it and the milestones it expects to change.
 
 **Trace every milestone to feature IDs.** Each milestone step names its IDs; shaping steps are exempt, because the IDs don't exist yet. Put the milestone → feature mapping and the folder files you read in `findings`. A feature not marked dropped that no milestone covers is a `risks` line, not something to patch here.
 

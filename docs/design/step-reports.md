@@ -9,8 +9,8 @@ Every use it had gets a replacement, and none of them is another way to park:
 | meta.wait use | Replacement |
 |---|---|
 | Promote a deploy ring after a health verdict | A `meta.session` "Promote <ring>?" that starts with the verdict and the dashboard links. Done promotes; a report that says "don't promote" asks for a replan (D2). Abandoning the job still halts it. |
-| Content sign-off before the project folder lands | A `meta.session` "Sign off docs/projects/<slug>/" whose prompt lists `brief.md`, `features.json` and `roadmap.md` from the project.* step outputs. An approval reports approval; changes report `corrections`, and the step-review re-runs the affected project.* steps with them, then plans another sign-off. |
-| Answer project.shape/requirements/decompose clarifications | A `meta.session` "Answer clarifications" whose prompt lists the questions verbatim, then a second run of the same action. The answers come back in the report's `answers` field, and the re-run reads them from `previousSteps` (the meta.session output's top-level `answers`), not from a resume note. |
+| Content sign-off before the project folder lands | A `meta.session` "Sign off docs/projects/<slug>/" whose prompt lists `brief.md`, `features.json` and `roadmap.md` from the project.* step outputs. An approval reports approval; changes report `corrections`, and the step-review re-runs the affected project.* steps with them, then plans another sign-off. Superseded: the authoring steps are now conversational and the user approves each draft in the step, so no sign-off is planned; `arch.review`'s flags go to a "Resolve review flags" session instead ([conversational-steps.md](conversational-steps.md)). |
+| Answer project.shape/requirements/decompose clarifications | A `meta.session` "Answer clarifications" whose prompt lists the questions verbatim, then a second run of the same action. The answers come back in the report's `answers` field, and the re-run reads them from `previousSteps` (the meta.session output's top-level `answers`), not from a resume note. Superseded: the questions are asked in the authoring step's own conversation ([conversational-steps.md](conversational-steps.md)). |
 | A leading hold before customer-incident writes | Dropped. Every `write.*` draft already gates on the user. |
 | A timed soak before a health check | A plan-level step field, `delaySec`, on the step that has to wait — usually the `read.investigate` that checks health. The engine stamps `startAt` = (previous group settled) + `delaySec` and won't start the step before it. `waitTimers` / `scheduleWaitWake` / `reconcileWaits` carry over under new names. The PWA shows "Starts in 42m · Start now". |
 
@@ -26,8 +26,8 @@ The rule for the planner: if the user has to *do or decide* something, plan a `m
 { jobId, stepId,
   summary,        // one line
   report,         // markdown: what was checked, what was found, what the user decided
-  answers?,       // clarification sessions
-  corrections?,   // sign-off sessions
+  answers?,       // questions the step asked (accepted review flags)
+  corrections?,   // changes or fixes the user asked for
   wantsReplan? }  // boolean
 ```
 

@@ -102,7 +102,7 @@ only when the user clicks Approve on a draft. Work in this order.
 
 1. **Read your inputs.** Your envelope's `inputs`, the newest copy of every folder file you
    read (earlier approved outputs in `previousSteps`, else the checkout), and your own
-   `previousAttempts[].lastDraft` when there is one.
+   newest `previousAttempts[].lastDraft` when there is one.
 2. **Submit a first draft early.** Write the whole file from what you have, guess every
    unknown and record the guess as an assumption — in `brief.md`'s Assumptions section, or
    in the feature's, milestone's or section's own text — then call
@@ -121,17 +121,20 @@ A `submit_step_draft` call that comes back with an error stored nothing: a path 
 ones below, a `files` entry that isn't `{path, content}`, or a ```` ```d2 ```` block that
 doesn't render. Fix it and submit again.
 
-- **Revise, don't restart.** With a `previousAttempts[].lastDraft`, start from it, not from
-  nothing: it is what the user was reading when the step was reset. Never re-ask something an
-  earlier approved output or that draft already settles.
+- **Revise, don't restart.** With a `previousAttempts[].lastDraft`, start from the newest
+  attempt's `lastDraft`, not from nothing: it is what the user was reading when the step was
+  reset. A re-run the planner inserted for a replan request starts from the newest approved
+  copy of its file and applies the change the request asks for, which its `context` carries.
+  Never re-ask something an earlier approved output or the newest attempt's `lastDraft`
+  already settles.
 - **An earlier document is wrong.** When a file another step owns — `brief.md` from
   `requirements`, `features.json` from `decompose` — turns out wrong, or the user says so in
   the conversation, call `mcp__outpost__submit_replan_request` (see `SHARED-replan-requests.md`)
   naming the file, what is wrong and the change you suggest. Don't edit that file in your
   draft, and don't wait for the user's say-so: the amended plan goes to them for approval
   anyway. The planner re-runs the owning step first; this step then resets and resumes from
-  its `lastDraft`. The "asked for a replan twice" rule doesn't apply to a conversational step:
-  ask again whenever another earlier file turns out wrong.
+  the newest attempt's `lastDraft`. The "asked for a replan twice" rule doesn't apply to a
+  conversational step: ask again whenever another earlier file turns out wrong.
 
 ## When a file is missing
 

@@ -26,6 +26,6 @@ Never because the work is hard, slow, flaky, or failing for this step's own reas
 
 ## What happens next
 
-Your session is closed, along with any pending write draft. The planner runs at once and proposes an amendment, and the user approves it like any plan. The planner either drops this step or keeps it. A kept step re-runs from scratch with your request in `previousAttempts`.
+Your session is closed, along with any pending write draft. The planner runs at once and proposes an amendment, and the user approves it like any plan. The planner either drops this step or keeps it. A kept step re-runs from scratch with your request in `previousAttempts` — except a conversational step (an action with `outpost.conversational`), which is reset in place and resumes from its newest `previousAttempts[].lastDraft` (see `SHARED-project-folder.md`, *Conversational authoring*).
 
-A second request from the same step after an amendment fails the step ("asked for a replan twice"), and the job halts for the user. At that point the step and the planner disagree, and settling it is up to the user.
+A second request from the same step after an amendment fails the step ("asked for a replan twice"), and the job halts for the user. At that point the step and the planner disagree, and settling it is up to the user. A conversational step is exempt: the user is in its conversation and approves every amendment, so it can ask again whenever another earlier file turns out wrong.

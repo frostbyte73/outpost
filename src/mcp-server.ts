@@ -302,14 +302,14 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
         report: { type: 'string', description: 'Markdown: what was checked, what was found, what the user decided.' },
         answers: {
           type: 'array',
-          description: 'The user\'s answers to clarification questions, verbatim.',
+          description: 'The user\'s answers to the step\'s questions (e.g. accepted review flags), verbatim.',
           items: {
             type: 'object',
             required: ['question', 'answer'],
             properties: { question: { type: 'string' }, answer: { type: 'string' } },
           },
         },
-        corrections: { type: 'array', items: { type: 'string' }, description: 'Changes the user asked for at a sign-off.' },
+        corrections: { type: 'array', items: { type: 'string' }, description: 'Changes or fixes the user asked for, one per entry.' },
         wantsReplan: { type: 'boolean', description: 'True when the user decided the plan should change.' },
       },
     },
@@ -320,7 +320,9 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
       'Ask for a replan when the plan as written cannot succeed from this step — a false premise, a '
       + 'missing prerequisite step, inputs that cannot be right. Never because the work is hard: that is '
       + 'submit_step_failed. The job goes back to the planner at once and the user approves the amendment. '
-      + 'A second request from the same step after an amendment fails it. Controllers use '
+      + 'A second request from the same step after an amendment fails it, except on a conversational step, '
+      + 'which is exempt and, when reset, resumes from its newest previousAttempts[].lastDraft '
+      + '(see ~/.outpost/actions/SHARED-project-folder.md). Controllers use '
       + 'submit_step_progress next: {kind:"replan"} instead; dispatched children cannot ask. See '
       + '~/.outpost/actions/SHARED-replan-requests.md.',
     inputSchema: {
