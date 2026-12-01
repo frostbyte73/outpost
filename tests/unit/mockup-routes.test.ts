@@ -14,9 +14,10 @@ vi.mock('../../src/permissions/screenshot/render-tile.js', () => ({
     rendered.push({ html, width, height, scheme });
     const out = join(deps.screenshotsDir, 'cell.png');
     writeFileSync(out, 'PNG');
-    return out;
+    return { path: out };
   }),
 }));
+vi.mock('../../src/permissions/screenshot/fonts.js', () => ({ embedFonts: async (html: string) => ({ html, missing: [] }) }));
 const { registerMockupRoutes } = await import('../../src/routes/mockups.js');
 
 function get(port: number, path: string): Promise<{ status: number; body: string; headers: Record<string, unknown> }> {

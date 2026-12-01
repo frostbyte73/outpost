@@ -1077,10 +1077,9 @@ async function main() {
       render_mockup: async (a) => {
         checkWorkLaunch(credential, a.jobId as string, a.stepId as string);
         const step = jobQueue.get(a.jobId as string)?.steps.find((s) => s.id === a.stepId);
-        const path = await renderStepMockup(step, String(a.screen ?? ''), {
+        return renderStepMockup(step, String(a.screen ?? ''), {
           ...(typeof a.state === 'string' ? { state: a.state } : {}), width: String(a.width ?? '1440'), theme: String(a.theme ?? 'light'),
         }, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) });
-        return { path };
       },
       render_tile: (a) => renderTile(a, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) }),
       submit_action_proposal: async (a) => {

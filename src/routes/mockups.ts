@@ -1,4 +1,5 @@
 import { closeSync, constants, createReadStream, fstatSync, openSync } from 'node:fs';
+import { join } from 'node:path';
 import { pipeline } from 'node:stream';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Server } from '../server.js';
@@ -6,7 +7,8 @@ import type { JobQueue } from '../work/work-queue.js';
 import type { Step } from '../work/work-types.js';
 import { folderPrefix, parseProjectOutput } from '../projects/project-draft.js';
 import { TOKENS_CSS, inlineTokens, stateHtml } from '../projects/mockups.js';
-import { renderMockupCell, type RenderTileDeps } from '../permissions/screenshot/render-tile.js';
+import { renderMockupCell, type RenderedCell, type RenderTileDeps } from '../permissions/screenshot/render-tile.js';
+import { embedFonts } from '../permissions/screenshot/fonts.js';
 
 export interface MockupRoutesDeps extends RenderTileDeps {
   jobQueue: JobQueue;
@@ -38,7 +40,7 @@ export function mockupForStep(step: Step | undefined, screen: string, dir: 'mock
 /** Renders one cell of a step's mockup matrix; the route and the render_mockup tool share it. */
 export async function renderStepMockup(
   step: Step | undefined, screen: string, opts: { state?: string; width: string; theme: string }, deps: RenderTileDeps,
-): Promise<string> {
+): Promise<RenderedCell> {
   const files = mockupForStep(step, screen);
   if (!files) throw new Error(`no mockups/${screen}.html in this step's draft`);
   const height = VIEWPORTS[opts.width];
@@ -66,7 +68,7 @@ export function registerMockupRoutes(server: Server, deps: MockupRoutesDeps): vo
       res.setHeader('content-security-policy', PROTOTYPE_CSP);
       res.setHeader('x-content-type-options', 'nosniff');
       res.setHeader('cache-control', 'no-store');
-      res.end(inlineTokens(files.html, files.css));
+      res.end((await embedFonts(inlineTokens(files.html, files.css), join(deps.screenshotsDir, '..', 'fonts'))).html);
       return;
     }
 
@@ -76,7 +78,7 @@ export function registerMockupRoutes(server: Server, deps: MockupRoutesDeps): vo
     const state = url.searchParams.get('state') ?? undefined;
     let path: string;
     try {
-      path = await renderStepMockup(step, screen, { ...(state ? { state } : {}), width, theme }, deps);
+      ({ path } = await renderStepMockup(step, screen, { ...(state ? { state } : {}), width, theme }, deps));
     } catch (e) {
       res.statusCode = 422;
       res.end(`render failed: ${(e as Error).message}`);

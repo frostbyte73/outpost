@@ -582,7 +582,8 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
     description: 'Render one state of a mockup from this step\'s newest draft (docs/projects/<slug>/mockups/<screen>.html, with '
       + 'its generated _tokens.css inlined) exactly as the user\'s draft pane shows it, and get back the PNG\'s absolute path to '
       + 'Read and look at. screen is the file name without .html (an S- id, or _kit); width 375, 768 or 1440; theme light or dark. '
-      + 'JavaScript is off and nothing loads from the network.',
+      + 'JavaScript is off and nothing loads from the network. The daemon embeds every Google Fonts family the tokens name; '
+      + 'missingFonts in the result lists any it couldn\'t, which render in a fallback face.',
     inputSchema: {
       type: 'object',
       required: ['jobId', 'stepId', 'screen'],
@@ -598,7 +599,7 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
   },
   {
     name: 'render_tile',
-    description: 'Render one self-contained HTML document (e.g. a style tile) to two PNG screenshots, light and dark (prefers-color-scheme), and get back their /api/screenshots/<name>.png paths to cite in markdown. Self-contained only: inline <style>, data: images and fonts, inline SVG. JavaScript is off, and ANY network request (an external image, font, stylesheet, CSS url(), iframe) fails the render. Limits: html at most 256 KiB; width 320-1920 (default 1200) and height 200-2400 (default 900) set the viewport, and the capture is that viewport, not the full page.',
+    description: 'Render one self-contained HTML document (e.g. a style tile) to two PNG screenshots, light and dark (prefers-color-scheme), and get back their /api/screenshots/<name>.png paths to cite in markdown. Self-contained only: inline <style>, data: images, inline SVG. Name typefaces by family in font-family or a --font-* property, with no @font-face or font link: the daemon embeds any Google Fonts family it names, and missingFonts in the result lists any it could not (those render in a fallback face — pick another). JavaScript is off, and ANY network request (an external image, font, stylesheet, CSS url(), iframe) fails the render. Limits: html at most 256 KiB; width 320-1920 (default 1200) and height 200-2400 (default 900) set the viewport, and the capture is that viewport, not the full page.',
     inputSchema: {
       type: 'object',
       required: ['html'],

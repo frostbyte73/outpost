@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { BrowserType } from '@playwright/test';
 import { renderHtml, resolveOutputPath } from './capture.mjs';
+import { embedFonts } from './fonts.js';
 
 const MAX_HTML_BYTES = 256 * 1024;
 const RENDER_TIMEOUT_MS = 15_000;
@@ -17,7 +18,16 @@ export interface RenderTileDeps {
 export interface RenderedTile {
   light: string;
   dark: string;
+  /** Families the HTML names that couldn't be embedded: the PNGs show a fallback face. */
+  missingFonts?: string[];
 }
+
+export interface RenderedCell {
+  path: string;
+  missingFonts?: string[];
+}
+
+const fontsDir = (screenshotsDir: string) => join(screenshotsDir, '..', 'fonts');
 
 let chromium: Promise<BrowserType> | undefined;
 // One render at a time: every concurrent call would otherwise launch its own Chromium.
@@ -26,7 +36,10 @@ let queue: Promise<unknown> = Promise.resolve();
 /** Renders a self-contained HTML tile in light and dark, returning the PNGs' /api/screenshots paths. */
 export function renderTile(args: Record<string, unknown>, deps: RenderTileDeps): Promise<RenderedTile> {
   const { html, width, height } = parseArgs(args);
-  const run = queue.then(() => renderBoth(html, width, height, deps));
+  const run = embedFonts(html, fontsDir(deps.screenshotsDir)).then((fonts) => queue.then(async () => {
+    const tile = await renderBoth(fonts.html, width, height, deps);
+    return fonts.missing.length ? { ...tile, missingFonts: fonts.missing } : tile;
+  }));
   queue = run.catch(() => {});
   return run;
 }
@@ -72,23 +85,26 @@ const MAX_MOCKUP_BYTES = 1024 * 1024;
  * One cell of a mockup matrix: a single viewport and colour scheme, cached by content hash so a
  * repaint of the same draft costs nothing. Returns the PNG's path on disk.
  */
-export function renderMockupCell(
+export async function renderMockupCell(
   html: string, width: number, height: number, colorScheme: 'light' | 'dark', { screenshotsDir, repoDir }: RenderTileDeps,
-): Promise<string> {
-  if (Buffer.byteLength(html, 'utf8') > MAX_MOCKUP_BYTES) return Promise.reject(new Error('mockup exceeds 1 MiB'));
+): Promise<RenderedCell> {
+  if (Buffer.byteLength(html, 'utf8') > MAX_MOCKUP_BYTES) throw new Error('mockup exceeds 1 MiB');
+  const fonts = await embedFonts(html, fontsDir(screenshotsDir));
+  const cell = (path: string): RenderedCell => (fonts.missing.length ? { path, missingFonts: fonts.missing } : { path });
   const dir = join(screenshotsDir, 'mockups');
-  const key = createHash('sha256').update(`${width}x${height}:${colorScheme}:`).update(html).digest('hex').slice(0, 40);
+  // Keyed on the HTML with its fonts, so a render that fell back is redone once the face is fetchable.
+  const key = createHash('sha256').update(`${width}x${height}:${colorScheme}:`).update(fonts.html).digest('hex').slice(0, 40);
   const out = join(dir, `${key}.png`);
-  if (existsSync(out)) return Promise.resolve(out);
+  if (existsSync(out)) return cell(out);
   const run = queue.then(async () => {
     if (existsSync(out)) return out;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const browser = await loadChromium(repoDir);
-    await renderHtml({ html, out, width, height, colorScheme, chromium: browser, timeoutMs: RENDER_TIMEOUT_MS });
+    await renderHtml({ html: fonts.html, out, width, height, colorScheme, chromium: browser, timeoutMs: RENDER_TIMEOUT_MS });
     return out;
   });
   queue = run.catch(() => {});
-  return run;
+  return cell(await run);
 }
 
 function loadChromium(repoDir: string): Promise<BrowserType> {

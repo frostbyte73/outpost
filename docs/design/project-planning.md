@@ -360,7 +360,7 @@ A style tile and ASCII wireframes let the user approve a palette and a layout, b
 - **Real content.** Real copy in the brief's tone and realistic data, including the long name, the 0-item list and the 10,000-item list. Placeholder text (`lorem ipsum`, `TODO`, `TBD`, `placeholder`) blocks Approve (D3).
 - **Every state of the screen in one file.** Each state the screen lists in the map is one `<section data-state="<name>">`: empty, loading, error, populated, long text, plus screen-specific ones such as offline or permission denied. The renderer shows one section at a time. Renders run with JavaScript off, so an interaction state (an open menu, a hover) is its own section, not a script.
 - **Linked.** Links between screens use `href="<screen-id>.html#<state>"`, so the set clicks through as a prototype of the navigation breadboard.
-- **Self-contained.** Inline CSS, and images and fonts as `data:` URIs. Renders and the prototype allow no network at all, so an external font or image fails the render rather than silently falling back.
+- **Self-contained.** Inline CSS, and images as `data:` URIs. Renders and the prototype allow no network at all, so an external image fails the render. Fonts are named by family only: before a render or a click-through, the daemon embeds every Google Fonts family the HTML names (`src/permissions/screenshot/fonts.ts`, latin subset, cached under `~/.outpost/fonts/`) and reports any it couldn't as `missingFonts`. Without that, a chosen typeface silently fell back to a system face and the user approved a look they never saw.
 
 **The kit**, `mockups/_kit.html`, comes from `design.language`. It shows every L2 component in every state, laid out like a storybook page. Screens are composed from it. A component a screen needs and the kit lacks gets added to the kit first, as an upstream change in `design.mockups`, so the user sees a new component once, in the kit, rather than as a one-off on some screen.
 
@@ -391,7 +391,7 @@ A style tile and ASCII wireframes let the user approve a palette and a layout, b
 - **Running the measure checks.** The plan review judges whether a goal's measure is checkable. Nothing collects the measure after launch.
 - **Cross-project dependencies.** One project can't depend on another project's milestone.
 - **The previous approved render beside a changed one.** The pane shows the current draft's renders only. Showing the approved version alongside needs the base's mockups served too.
-- **Binary assets.** Mockups take images and fonts as `data:` URIs only. A `mockups/assets/` directory would need the base read as bytes, not text.
+- **Binary assets.** Mockups take images as `data:` URIs only, and fonts only from Google Fonts. A `mockups/assets/` directory would need the base read as bytes, not text.
 
 ## As built
 
