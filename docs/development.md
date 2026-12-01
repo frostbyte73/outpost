@@ -46,6 +46,7 @@ Backend is clustered by concern under `src/`; nothing new goes at the root.
 | `src/session/` | session lifecycle — spawn via the runtime, WS fanout, replay, session sidecar meta |
 | `src/work/` | job orchestration — the engine, envelopes, write drafts, the controller runtime |
 | `src/steps/` | per-step-kind handlers, incl. the orchestrated policy that bounds a controller |
+| `src/projects/` | the project map — `map.json`'s model, the ops planning steps edit it with, the per-level gates, the concern catalog ([project-planning.md](design/project-planning.md)) |
 | `src/permissions/` | the `PreToolUse` gate — scopes, rules, the bash lexer, the write-shape lint |
 | `src/actions/` | action registry, scorecards, improvement packs |
 | `src/schedules/` | cron / event / token-opportunistic routines |

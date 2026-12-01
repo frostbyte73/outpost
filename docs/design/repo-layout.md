@@ -95,6 +95,11 @@ src/
     ux-lens.ts             # whether the planner asked for the ux lens
     readiness.ts           # turns a project.check-readiness FAIL into a step failure that stops the job
     conversational.ts      # conversational steps: drafts, approve, the running/waiting flips (WorkEngine delegates)
+  projects/              # the project map (project-planning.md)
+    map-model.ts           # map.json: kinds and field specs, parse + migrate, canonical render
+    map-ops.ts             # upsert/drop/concern ops: id allocation, level ownership, the per-op refusals
+    map-check.ts           # the L1/L2/L3/mockups completeness gates that block an Approve
+    concerns.ts            # loads config/project-concerns.json, the checklist each level settles
   jobs/                  # lifecycle.ts
 
   pwa/                   # static client (plain ES modules, no bundler); DESIGN.md lives here
