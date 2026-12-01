@@ -89,7 +89,8 @@ export function normalizeLayout(raw, boardWidthPx) {
 }
 
 function needYouOf(rows, kind) {
-  return rows.filter((r) => (kind === 'other' ? r.tone === 'you' : r.actions.length > 0)).length;
+  // A conversation Claude is still replying in is an action row but not an ask, as on the board tally.
+  return rows.filter((r) => (kind === 'other' ? r.tone === 'you' : r.actions.some((a) => !a.working))).length;
 }
 
 // Turns the board VM into columns → sections → rows; dead pin keys are skipped, never pruned here.

@@ -168,6 +168,42 @@ seededTest.describe('desktop', () => {
     await expect(session.locator('.sv-composer')).toBeVisible();
   });
 
+  // The conversation is mounted inline among other cards: its archive/promote hotkeys must only
+  // fire while focus is inside it, or ⌘⇧E anywhere on the page archives the conversation.
+  seededTest('the inline conversation keeps its hotkeys to itself', async ({ outpostPage }) => {
+    const hits: string[] = [];
+    await outpostPage.route(`**/api/sessions/${SESSION}/archive`, async (route) => {
+      hits.push('archive');
+      await route.continue();
+    });
+    await outpostPage.route(`**/api/work/jobs/from-session/${SESSION}`, async (route) => {
+      hits.push('promote');
+      await route.continue();
+    });
+    await outpostPage.locator('.o-sidebar-item[data-surface="tracked"]').click();
+    await outpostPage.locator(`.lr-row[data-job-id="${JOB_ID}"]`).click();
+    const step = outpostPage.locator(`.tl-step[data-step-id="${STEP_ID}"]`);
+    await expect(step.locator('.ad-convo .sv-composer')).toBeVisible();
+    await outpostPage.locator('.tk-title').click();
+    await outpostPage.keyboard.press('ControlOrMeta+Shift+E');
+    await outpostPage.keyboard.press('ControlOrMeta+Shift+P');
+    await outpostPage.waitForTimeout(300);
+    expect(hits).toEqual([]);
+    await expect(step.locator('.ad-convo .sv-composer')).toBeVisible();
+  });
+
+  seededTest('a live conversation offers the plan editor Cancel, and cancelling it ends the step', async ({ outpostPage }) => {
+    await outpostPage.locator('.o-sidebar-item[data-surface="tracked"]').click();
+    await outpostPage.locator(`.lr-row[data-job-id="${JOB_ID}"]`).click();
+    await outpostPage.locator('[data-job-action="toggle-edit-plan"]').click();
+    const tools = outpostPage.locator(`.step-edit-tools[data-step-id="${STEP_ID}"]`);
+    await expect(tools.locator('[data-step-action="edit-step"]')).toBeDisabled();
+    const cancel = tools.locator('[data-step-action="cancel-step"]');
+    await expect(cancel).toBeEnabled();
+    await cancel.click();
+    await expect(outpostPage.locator(`.tl-step[data-step-id="${STEP_ID}"]`)).toHaveCount(0);
+  });
+
   seededTest('a failed step shows its last draft, not an approved one', async ({ outpostPage }) => {
     await outpostPage.locator('.o-sidebar-item[data-surface="tracked"]').click();
     await outpostPage.locator(`.lr-row[data-job-id="${FAILED_JOB_ID}"]`).click();

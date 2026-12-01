@@ -142,7 +142,9 @@ export function createInlineMounts() {
         }
         if (prior) prior.handle.unmount();
         const handle = driven
-          ? mountSessionView(el, sessionId, { jobId: job.id, cwd: waitCwds.get(sessionId) })
+          // Scoped: this view sits among other cards, so its archive/promote hotkeys must not
+          // fire from anywhere else on the page.
+          ? mountSessionView(el, sessionId, { jobId: job.id, cwd: waitCwds.get(sessionId), scopedHotkeys: true })
           : mountInlineSession(el, sessionId, { step, live });
         existing.set(sessionId, { el, handle, driven });
       });

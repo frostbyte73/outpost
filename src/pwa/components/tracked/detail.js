@@ -10,7 +10,7 @@ import { nav } from '../../state/nav.js';
 import { prPatches } from '../../state/pr-patches.js';
 import { worktreeChanges } from '../../state/worktree-changes.js';
 import { renderPlanSection, wirePlanPreapprovals, PLAN_ACTIONS, wirePlanActions } from '../work/plan-section.js';
-import { planIsLive } from '../../vm/work-predicates.js';
+import { planIsLive, isTerminalStep } from '../../vm/work-predicates.js';
 import { renderTimelineStep, wireTimelineStep, computeGroupPositions } from '../work/step-card.js';
 import { openAddStepDialog } from '../work/add-step-dialog.js';
 import { openActionPickerDialog } from '../work/action-picker-dialog.js';
@@ -38,6 +38,12 @@ export function stepIsEditable(s) {
   if (s.state === 'resolved') return false;
   if (s.sessionId && !s.failure) return false;
   return true;
+}
+
+// Mirrors engine.ts's cancelStepManually: a live conversational step only ever ends on the
+// user's word, so it can be cancelled mid-conversation even though it can't be edited.
+export function stepIsCancellable(s) {
+  return stepIsEditable(s) || (s.type === 'action' && !!s.conversational && !isTerminalStep(s));
 }
 
 // Reordering keeps the STRICTER rule: engine.ts's reorderSteps still locks any step that ever
@@ -133,13 +139,14 @@ function renderLaunchRow(job) {
 
 function editTools(s, editable, canMoveUp, canMoveDown) {
   const blockedReason = editBlockedReason(s);
+  const cancellable = stepIsCancellable(s);
   const moveReason = escapeHtml(moveBlockedReason(s));
   return `
     <div class="step-edit-tools" data-step-id="${escapeHtml(s.id)}">
       <button class="step-edit-tool" type="button" data-step-action="move-up"   aria-label="Move up"   ${canMoveUp ? '' : 'disabled'} title="${canMoveUp ? 'Move up' : moveReason}">▲</button>
       <button class="step-edit-tool" type="button" data-step-action="move-down" aria-label="Move down" ${canMoveDown ? '' : 'disabled'} title="${canMoveDown ? 'Move down' : moveReason}">▼</button>
       <button class="step-edit-tool" type="button" data-step-action="edit-step" aria-label="Edit" ${editable ? '' : 'disabled'} title="${editable ? 'Edit step' : escapeHtml(blockedReason)}">✎</button>
-      <button class="step-edit-tool danger" type="button" data-step-action="cancel-step" aria-label="Cancel" ${editable ? '' : 'disabled'} title="${editable ? 'Cancel step' : escapeHtml(blockedReason)}">×</button>
+      <button class="step-edit-tool danger" type="button" data-step-action="cancel-step" aria-label="Cancel" ${cancellable ? '' : 'disabled'} title="${cancellable ? 'Cancel step' : escapeHtml(blockedReason)}">×</button>
     </div>
   `;
 }

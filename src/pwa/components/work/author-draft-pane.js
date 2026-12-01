@@ -86,7 +86,11 @@ export function authorDraftPaneHtml(view, ids) {
         aria-selected="${tabKey(t) === sel}" data-ad-tab="${escapeHtml(tabKey(t))}" title="${escapeHtml(tabKey(t))}"><span>${escapeHtml(t.name)}</span></button>`).join('')}</div>`
     : '';
   const panels = tabs.map((t) => `<div class="ad-panel" role="tabpanel" data-ad-panel="${escapeHtml(tabKey(t))}"${tabKey(t) === sel ? '' : ' hidden'}>${panelHtml(t, ids)}</div>`).join('');
-  const refusal = ids.settled ? null : refusals.get(k);
+  // A refusal is about the version the user clicked; once a different draft renders (usually
+  // the newer one the refusal pointed at) it no longer describes what's on screen.
+  const stored = refusals.get(k);
+  if (stored && stored.version !== view.version) refusals.delete(k);
+  const refusal = ids.settled || stored?.version !== view.version ? null : stored.reason;
   const title = view.version == null ? view.label : `${draftWord(ids)} v${view.version}`;
   return `
     <div class="ad-head">
@@ -125,7 +129,7 @@ async function approve(root, btn, jobId, stepId) {
     await work.approveAuthorDraft(jobId, stepId, version);
   } catch (err) {
     const reason = err?.reason || err?.message || 'Approve failed';
-    refusals.set(k, reason);
+    refusals.set(k, { reason, version });
     btn.disabled = false;
     btn.textContent = label;
     const note = document.createElement('span');

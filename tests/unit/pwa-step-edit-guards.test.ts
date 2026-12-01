@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
-import { stepIsEditable, stepIsMovable, editBlockedReason } from '../../src/pwa/components/tracked/detail.js';
+import { stepIsEditable, stepIsMovable, stepIsCancellable, editBlockedReason } from '../../src/pwa/components/tracked/detail.js';
 
 // These have to stay identical to engine.ts's stepAcceptsEdits: anything the rail enables that
 // the engine refuses is a 409 the user can't act on, and anything it disables that the engine
@@ -34,5 +34,19 @@ describe('tracked plan-editor guards', () => {
     const failed = step({ sessionId: 'sess-1', state: 'failed', failure: { reason: 'boom', at: 1 } });
     expect(stepIsMovable(failed)).toBe(false);
     expect(stepIsMovable(step({}))).toBe(true);
+  });
+
+  // Mirrors cancelStepManually: a live conversation can't be edited, but it can be cancelled.
+  it('lets a live conversational step be cancelled but not edited', () => {
+    for (const state of ['running', 'waiting']) {
+      const convo = step({ type: 'action', conversational: true, sessionId: 'sess-1', state });
+      expect(stepIsEditable(convo)).toBe(false);
+      expect(stepIsCancellable(convo)).toBe(true);
+    }
+    expect(stepIsCancellable(step({ type: 'action', conversational: true, sessionId: 'sess-1', state: 'resolved' }))).toBe(false);
+    expect(stepIsCancellable(step({ type: 'action', conversational: true, sessionId: 'sess-1', cancelled: true }))).toBe(false);
+    expect(stepIsCancellable(step({ type: 'action', sessionId: 'sess-1' }))).toBe(false);
+    expect(stepIsCancellable(step({ sessionId: 'sess-1' }))).toBe(false);
+    expect(stepIsCancellable(step({}))).toBe(true);
   });
 });

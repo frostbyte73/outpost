@@ -145,6 +145,12 @@ describe('resolveBoard', () => {
     expect(sec(r, 'pin:p1').needYou).toBe(1);
     expect(sec(r, 'other').needYou).toBe(1);
   });
+  it('needYou skips a row whose only action is a conversation Claude is replying in', () => {
+    const replying = row('job:r', { actions: [{ kind: 'conversation', working: true }] });
+    const waiting = row('job:w', { actions: [{ kind: 'conversation', working: false }] });
+    const r = L.resolveBoard(board({ started: [replying, waiting], notStarted: [], sessions: [] }), two());
+    expect(sec(r, 'jobs').needYou).toBe(1);
+  });
   it('liveKeys covers jobs and sessions only', () => {
     expect([...L.liveKeys(board())].sort()).toEqual(['job:a', 'job:b', 'job:c', 'session:s1', 'session:s2']);
   });

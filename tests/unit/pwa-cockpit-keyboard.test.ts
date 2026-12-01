@@ -56,6 +56,18 @@ describe('cockpit board keys', () => {
     expect(board.archive).not.toHaveBeenCalled();
   });
 
+  it('next-needs-you skips a row whose only action is a conversation Claude is replying in', () => {
+    const actions: Record<string, unknown[]> = {
+      'job:a': [],
+      'job:r': [{ kind: 'conversation', working: true }],
+      'job:w': [{ kind: 'conversation', working: false }],
+    };
+    board.rowKeys = () => Object.keys(actions);
+    board.row = ((key: string) => ({ model: { actions: actions[key] }, el: document.createElement('div') })) as never;
+    press(document.body, 'n');
+    expect(board.select).toHaveBeenCalledWith('job:w');
+  });
+
   it('ignores keys aimed at something outside the board', () => {
     const outside = document.createElement('button');
     document.body.appendChild(outside);

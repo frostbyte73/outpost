@@ -30,7 +30,8 @@ export function installBoardKeys(root, board) {
     const start = keys.indexOf(board.selected());
     for (let n = 1; n <= keys.length; n++) {
       const key = keys[(start + n + keys.length) % keys.length];
-      if (board.row(key)?.model.actions.length) { board.select(key); return; }
+      // A conversation Claude is still replying in is not waiting on the user.
+      if (board.row(key)?.model.actions.some((a) => !a.working)) { board.select(key); return; }
     }
   };
 
