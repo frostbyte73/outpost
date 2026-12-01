@@ -3774,7 +3774,11 @@ export class WorkEngine {
         // never admit (no session to resume), and onStepProgress refuses every submit while it
         // stands. This spawn is that round — its envelope already carries lastDelivered.
         this.mutateStep(jobId, stepId, (st) => this.appendStepEvent(
-          { ...st, sessionId, ...(st.type === 'orchestrated' ? { pendingRound: undefined } : {}) } as Step,
+          {
+            ...st, sessionId,
+            ...(st.type === 'orchestrated' ? { pendingRound: undefined } : {}),
+            ...(this.isConversationalStep(jobId, stepId) ? { conversational: true } : {}),
+          } as Step,
           'spawned', 'orchestrator'));
         this.mutate(jobId, (j) => this.appendEvent(j, {
           kind: 'step_started', who: 'orchestrator', stepId, body: this.stepLabel(jobId, stepId),

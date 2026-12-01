@@ -179,6 +179,8 @@ export interface ActionStep extends StepBase {
   inputs?: Record<string, unknown>;
   output?: string;
   forwardOutput?: boolean;
+  // Stamped at spawn from the action's `outpost.conversational`, so the PWA need not read the catalog.
+  conversational?: boolean;
   // 'waiting' is a builtin hold: a meta.session parked behind the user's session until they mark
   // it done (or it reports back), or a meta.wait parked until its timer passes or they resume it.
   // 'gate_pending_approval' is the write-draft hold: the session has already spawned and run

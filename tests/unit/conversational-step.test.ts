@@ -222,6 +222,16 @@ describe('conversational lifecycle', () => {
     expect(spawned).toEqual([]);
   });
 
+  it('stamps conversational on the spawned step, and only on conversational ones', async () => {
+    for (const [action, expected] of [['project.shape', true], ['read.investigate', undefined]] as const) {
+      const { engine, queue, jobId } = bound(shapeStep({ sessionId: undefined, action }));
+      await engine.tick(jobId);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(stepOf(queue, jobId).sessionId).toBeTruthy();
+      expect(stepOf(queue, jobId).conversational).toBe(expected);
+    }
+  });
+
   it('runs on Claude whatever the job runtime', async () => {
     const { engine, queue, spawned, jobId } = bound(shapeStep({ sessionId: undefined }));
     queue.mutate(jobId, (j): JobRecord => ({ ...j, runtime: 'codex' }));
