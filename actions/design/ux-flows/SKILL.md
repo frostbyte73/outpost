@@ -41,7 +41,6 @@ Then read, newest copy first per the shared doc:
 - `brief.md`. Without one in `previousSteps` or the checkout, call `submit_step_failed`
   naming `docs/projects/<slug>/brief.md`.
 - `features.json`, when there is one: it decides which screens and flows the file covers.
-- `DESIGN.md`, when there is one: wireframes and the state list use its component names.
 - `gameplay.md`, when there is one: a game's screens are its title, play (with the HUD),
   pause and end screens.
 - An earlier `design.ux-flows` output in `previousSteps`, or your own
@@ -49,6 +48,9 @@ Then read, newest copy first per the shared doc:
   `ux-flows.md` and keep what it settled (*Conversational authoring* in the shared doc).
 
 In an existing repo with a UI, skim its current screens so the flows don't contradict them.
+
+The flows come before the visual language: you name the components, and `design.language`,
+which runs after this step, styles them under those names.
 
 ## Step 2 — Write `ux-flows.md`
 

@@ -42,8 +42,6 @@ Then read, newest copy first per the shared doc:
   levels, score or win condition — call `submit_step_failed` with `not a game project —
   design.gameplay is for games; use design.ux-flows`.
 - `features.json`, when there is one: the mechanics the vertical slice must cover.
-- `DESIGN.md`, when there is one: the art bible's tile and sprite scale, which distances and
-  speeds are stated in.
 - An earlier `design.gameplay` output in `previousSteps`, or your own
   `previousAttempts[].lastDraft`. Either makes this run a **revision**: start from the newest
   `gameplay.md` and keep what it settled (*Conversational authoring* in the shared doc).
@@ -81,7 +79,8 @@ Before submitting, check each of these and fix what fails:
 - Every table cell is a number, with its unit in the cell or its column header, or a row
   label.
 - Every Vertical slice bullet starts "A player can".
-- Distances and sizes agree with `DESIGN.md`'s tile and sprite scale, when there is one.
+- Distances and speeds are in tiles (tiles, tiles/s), never px: `design.language` runs after
+  this step and picks the px size of a tile to fit them.
 - `files` has exactly one entry, `gameplay.md`.
 
 `output` is a JSON string per `output.schema.json`:

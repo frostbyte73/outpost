@@ -75,7 +75,7 @@ differ from the newest copy.
 
 `arch.spike` is the exception. It edits its own throwaway worktree, returns an answer and no
 `files[]`, and none of its code is ever committed. Its answer survives only as its step output
-in `previousSteps`, until a later step records it in the folder.
+in `previousSteps`, until `arch.design`, which runs after it, cites it in the ADR it bears on.
 
 `arch.review` and `project.check-readiness` write nothing either. They judge the folder, and
 their findings or verdict are the whole step output, with no `files[]`. `project.retro` judges

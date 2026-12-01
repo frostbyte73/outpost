@@ -1,6 +1,6 @@
 ---
 name: arch.design
-description: Decide a project's architecture for docs/projects/<slug>/ — architecture.md (C4 context and container views in d2, key interfaces and where each lives, ≤ ~150 lines), ADRs in decisions/ numbered on from the highest existing one (always one for the stack choice, naming at least two alternatives and why each lost), and fitness functions as plain-sh checks under scripts/fitness/ run by a .github/workflows/fitness.yml it creates, so violating one fails CI. Reads brief.md (required) plus features.json, DESIGN.md, ux-flows.md and gameplay.md. Conversational — the user talks to it in the step and approves the architecture, so it asks what only the user can settle in the conversation. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
+description: Decide a project's architecture for docs/projects/<slug>/ — architecture.md (C4 context and container views in d2, key interfaces and where each lives, ≤ ~150 lines), ADRs in decisions/ numbered on from the highest existing one (always one for the stack choice, naming at least two alternatives and why each lost), and fitness functions as plain-sh checks under scripts/fitness/ run by a .github/workflows/fitness.yml it creates, so violating one fails CI. Reads brief.md (required) plus features.json, DESIGN.md, ux-flows.md, gameplay.md and any arch.spike answers, citing each spike in the ADR it bears on. Conversational — the user talks to it in the step and approves the architecture, so it asks what only the user can settle in the conversation. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
 outpost:
   kind: action
   category: arch
@@ -43,6 +43,9 @@ Take each file's newest copy (a `previousSteps` `files[]` entry, else the checko
 - `architecture.md` and every `decisions/*.md` — the checkout's `docs/projects/<slug>/decisions/`
   plus any `previousSteps` `files[]` entries under it. The highest number among them is where
   numbering continues.
+- Every `arch.spike` output in `previousSteps`: its `question`, `status`, `answer` and
+  `evidence`. The spikes run before this step so the decisions they bear on are made with
+  evidence, not instead of it.
 - The repo itself: the manifest, the source layout, `.github/workflows/` and `scripts/fitness/`
   (`git ls-files`, `ls`). Code that already exists is a constraint, not a suggestion.
 
@@ -94,6 +97,10 @@ only the ones that changed, possibly none.
 ```
 
 - At most ~40 lines each.
+- A decision a spike bears on cites it under Context: the question, its `status`, and the
+  evidence's `source` and `summary`. The spike's code is deleted with the job, so this is where
+  its answer survives. A `partial` or `unanswered` spike is a risk the ADR names, and the
+  decision it bore on is the one a failure would cost least to reverse.
 - Numbering continues from the highest existing number (`0001` when there are none), four
   digits, and never renumbers. The file name is `NNNN-<kebab-title>.md`.
 - A decision that changes an accepted ADR gets a new ADR. The old one goes into `files[]`

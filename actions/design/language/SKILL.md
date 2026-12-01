@@ -42,8 +42,11 @@ Then read, newest copy first per the shared doc:
 
 - `brief.md`. Without one in `previousSteps` or the checkout, call `submit_step_failed`
   naming `docs/projects/<slug>/brief.md`.
-- `features.json`, when there is one: it decides which screens, components or sprites the
-  rules and the tile cover.
+- `features.json`, when there is one: what the product does, so the rules cover what it needs.
+- `ux-flows.md`, when there is one: its Screens and Component states decide which components
+  the rules and the tile cover, under the names it gives them.
+- `gameplay.md`, when there is one: its mechanics decide which sprites the tile shows, and its
+  distances, stated in tiles, are what the sprite and tile scale has to fit.
 - An earlier `design.language` output in `previousSteps`, or your own
   `previousAttempts[].lastDraft`. Either makes this run a **revision**: start from the newest
   `DESIGN.md` and `tokens.json`, keep what they settled (*Conversational authoring* in the
@@ -129,7 +132,8 @@ its C (chroma) until the command stops erroring, and put that value in `tokens.j
 - **Motion** — durations from `duration.*`, the easing, and what `prefers-reduced-motion`
   turns off.
 - **Components** — the states every interactive component has (default, hover, focus-visible,
-  disabled, plus empty/loading/error where it shows data) and the focus-ring spec.
+  disabled, plus empty/loading/error where it shows data) and the focus-ring spec. With a
+  `ux-flows.md`, name its components as it does.
 - **Banned defaults** — below.
 
 **art-bible mode:**
@@ -173,6 +177,10 @@ external requests, system font stacks only — a web font named in the tokens fa
   scale on a tile-grid background (the player, an enemy, a terrain tile, a pickup, a hazard);
   a HUD mock over a strip of sample playfield; a frame strip for one animation.
 
+With a `ux-flows.md`, the ui component set is its components, most-used first, under its
+names, and the HUD mock is its play screen's HUD. With a `gameplay.md`, the sample sprites are
+the ones its Mechanics and Vertical slice name.
+
 ```
 ToolSearch({ query: "select:mcp__outpost__render_tile", max_results: 1 })
 mcp__outpost__render_tile({ html: "<!doctype html>…", width: 1200, height: 900 })
@@ -194,6 +202,8 @@ Before submitting, check each of these and fix what fails:
 - `color.light` and `color.dark` have the same keys.
 - Every ratio `DESIGN.md` states is one the Step 4 command printed for the current token
   values, in both sets, and meets its floor. Re-run it for any token you changed since.
+- With a `ux-flows.md`, every component name `DESIGN.md` or the tile uses is one it uses.
+- With a `gameplay.md`, the sprite sizes fit its distances (a 3-tile dash is visibly 3 tiles).
 - `files` has exactly two entries, `DESIGN.md` and `tokens.json`.
 
 `output` is a JSON string per `output.schema.json`:

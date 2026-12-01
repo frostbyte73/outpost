@@ -17,7 +17,8 @@ Answer one risky question with evidence before anything is built for real. The p
 throwaway: it never leaves this machine. Never commit, push, open a PR, merge or call
 `submit_write_draft`, and never ask for any of them. The worktree and its branch are deleted
 when the job completes. Code worth keeping is rebuilt properly by a later `code.orchestrate-pr`
-step that reads your answer.
+step that reads your answer, and in a project's shaping chain `arch.design` cites it in the ADR
+it bears on.
 
 ## Step 1 — Read
 
@@ -42,10 +43,12 @@ ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__submi
 `workspace.kind` must be `writable`. Otherwise fail the step with `submit_step_failed`:
 "arch.spike needs a writable throwaway workspace".
 
-With a `slug`, read `brief.md`, `architecture.md` and `decisions/*.md` under
-`docs/projects/<slug>/` when present, taking each file's newest copy from a `previousSteps`
-`files[]` entry before the checkout. An accepted ADR constrains the prototype unless the
-question is about that ADR.
+With a `slug`, read `brief.md` under `docs/projects/<slug>/`, plus `features.json`,
+`architecture.md` and `decisions/*.md` when present, taking each file's newest copy from a
+`previousSteps` `files[]` entry before the checkout. In a project's shaping chain a spike runs
+before `arch.design`, so there is usually no architecture yet: the question is what the
+architecture will be decided on, and you pick whatever prototype answers it fastest. When an
+accepted ADR does exist, it constrains the prototype unless the question is about that ADR.
 
 ## Step 2 — Frame
 
