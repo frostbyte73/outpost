@@ -25,7 +25,7 @@ project's own screens — not on a style tile. Read-only: never edit, never post
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-banned-defaults.md ~/.outpost/actions/SHARED-screenshots.md
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-ui.md ~/.outpost/actions/SHARED-banned-defaults.md ~/.outpost/actions/SHARED-screenshots.md
 ```
 
 ```
@@ -62,28 +62,29 @@ Then end your turn and wait. Contrast, the spacing scale and every token name ar
 
 From the answers — a recommendation the user didn't contest is their answer.
 
-W3C DTCG format. The shape, shortened — real values come from the brief:
+W3C DTCG format. The shape, shortened. Every `<…>` is yours to fill from `spikes/look.md`'s verdict and the answers. There is deliberately no default to copy: a value you'd pick for any brief is a value from `SHARED-banned-defaults.md`.
 
 ```json
 {
   "color": {
     "$type": "color",
     "light": {
-      "bg":     { "$value": { "colorSpace": "oklch", "components": [0.985, 0.005, 250] } },
-      "text":   { "$value": { "colorSpace": "oklch", "components": [0.22, 0.02, 250] } },
-      "accent": { "$value": { "colorSpace": "oklch", "components": [0.55, 0.17, 265] } }
+      "bg":     { "$value": { "colorSpace": "oklch", "components": ["<L>", "<C>", "<H>"] } },
+      "text":   { "$value": { "colorSpace": "oklch", "components": ["<L>", "<C>", "<H>"] } },
+      "accent": { "$value": { "colorSpace": "oklch", "components": ["<L>", "<C>", "<the direction's hue>"] } }
     },
-    "dark": { "bg": { "$value": { "colorSpace": "oklch", "components": [0.18, 0.01, 250] } } }
+    "dark": { "bg": { "$value": { "colorSpace": "oklch", "components": ["<L>", "<C>", "<H>"] } } }
   },
   "font": {
-    "family":     { "$type": "fontFamily", "body": { "$value": ["Inter", "system-ui", "sans-serif"] } },
-    "weight":     { "$type": "fontWeight", "regular": { "$value": 400 } },
-    "size":       { "$type": "dimension", "body": { "$value": { "value": 16, "unit": "px" } } },
-    "lineHeight": { "$type": "number", "body": { "$value": 1.5 } }
+    "family":     { "$type": "fontFamily", "display": { "$value": ["<face from the verdict>", "<generic>"] },
+                                           "body":    { "$value": ["<face from the verdict>", "<generic>"] } },
+    "weight":     { "$type": "fontWeight", "<step>": { "$value": "<weight>" } },
+    "size":       { "$type": "dimension", "<step>": { "$value": { "value": "<n>", "unit": "px" } } },
+    "lineHeight": { "$type": "number", "<step>": { "$value": "<ratio>" } }
   },
-  "space":    { "$type": "dimension", "1": { "$value": { "value": 4, "unit": "px" } } },
-  "radius":   { "$type": "dimension", "sm": { "$value": { "value": 4, "unit": "px" } } },
-  "duration": { "$type": "duration", "fast": { "$value": { "value": 120, "unit": "ms" } } }
+  "space":    { "$type": "dimension", "<step>": { "$value": { "value": "<n>", "unit": "px" } } },
+  "radius":   { "$type": "dimension", "<step>": { "$value": { "value": "<n>", "unit": "px" } } },
+  "duration": { "$type": "duration", "<step>": { "$value": { "value": "<n>", "unit": "ms" } } }
 }
 ```
 
@@ -95,13 +96,16 @@ W3C DTCG format. The shape, shortened — real values come from the brief:
   Aliases are `"{space.2}"`.
 - The type scale has at least 4 named steps; the spacing scale is a fixed list on a 4 px base;
   `radius` and `duration` are always present.
+- Font families are named by family only: the daemon embeds any Google Fonts family into
+  renders. `render_mockup` lists any it couldn't as `missingFonts`, and a face that's missing is
+  replaced, never left to fall back.
 - **Art-bible mode keeps this shape.** `color` is the game palette by role (`dark` is the
   HUD/menu dark theme or a night palette), `space` holds the tile grid and HUD margins, and
   `font` the HUD type.
 
 ## Step 4 — Write `DESIGN.md`
 
-At most 150 lines: a one-line title, then each section's rules within 20 lines, at most 7
+At most 150 lines: a one-line title, then each section's rules within 20 lines, at most 8
 sections — count each section's lines as you write it. Each section is a list of rules, and
 every rule names a value, a ratio, a count or a ban. "Clean", "modern", "consistent" on their
 own are not rules — rewrite them as the number they stand for. Name every colour by its token.
@@ -110,10 +114,10 @@ own are not rules — rewrite them as the number they stand for. Name every colo
 `components`:
 
 ```bash
-jq -n --argjson a '[0.22,0.02,250]' --argjson b '[0.985,0.005,250]' 'def y: (.[2]*(3.141592653589793/180)) as $h | (.[1]*($h|cos)) as $A | (.[1]*($h|sin)) as $B | .[0] as $L | [($L+0.3963377774*$A+0.2158037573*$B),($L-0.1055613458*$A-0.0638541728*$B),($L-0.0894841775*$A-1.291485548*$B)] | map(.*.*.) as [$l,$m,$s] | [4.0767416621*$l-3.3077115913*$m+0.2309699292*$s, -1.2684380046*$l+2.6097574011*$m-0.3413193965*$s, -0.0041960863*$l-0.7034186147*$m+1.707614701*$s] | if any(.[]; . < -0.0001 or . > 1.0001) then error("out of sRGB gamut") else map(if . < 0 then 0 elif . > 1 then 1 else . end) end | 0.2126*.[0]+0.7152*.[1]+0.0722*.[2]; [($a|y),($b|y)] | (max+0.05)/(min+0.05)*100 | floor/100'
+jq -n --argjson a '[<L>,<C>,<H>]' --argjson b '[<L>,<C>,<H>]' 'def y: (.[2]*(3.141592653589793/180)) as $h | (.[1]*($h|cos)) as $A | (.[1]*($h|sin)) as $B | .[0] as $L | [($L+0.3963377774*$A+0.2158037573*$B),($L-0.1055613458*$A-0.0638541728*$B),($L-0.0894841775*$A-1.291485548*$B)] | map(.*.*.) as [$l,$m,$s] | [4.0767416621*$l-3.3077115913*$m+0.2309699292*$s, -1.2684380046*$l+2.6097574011*$m-0.3413193965*$s, -0.0041960863*$l-0.7034186147*$m+1.707614701*$s] | if any(.[]; . < -0.0001 or . > 1.0001) then error("out of sRGB gamut") else map(if . < 0 then 0 elif . > 1 then 1 else . end) end | 0.2126*.[0]+0.7152*.[1]+0.0722*.[2]; [($a|y),($b|y)] | (max+0.05)/(min+0.05)*100 | floor/100'
 ```
 
-It prints the WCAG ratio (that pair: `16.57`). Run it for every pair you state, in each set, and
+It prints the WCAG ratio. Run it for every pair you state, in each set, and
 write the printed number. A pair under its floor gets a new token value, not a softer rule.
 
 An `out of sRGB gamut` error means one of the two colours can't be displayed as written: lower
@@ -121,10 +125,15 @@ its C (chroma) until the command stops erroring, and put that value in `tokens.j
 
 **ui mode:**
 
+- **Direction** — the anchor adjective and the direction's name from `spikes/look.md`; each
+  signature element as a rule ("status is shown only by the hazard-orange `accent`, on a 4 px
+  left bar"); the 3-5 principles from `experience.md`, each naming what yields. Every family and
+  every hue in `tokens.json` has one line here saying what it does for the direction.
 - **Colour** — role → token. Contrast floors from WCAG 2.2 AA: body text ≥ 4.5:1, large text
   and UI boundaries ≥ 3:1, in both sets; state each text/background pair's ratio from the
   command above. One accent.
-- **Type** — at most 2 families, by name; scale step → token; the minimum body size;
+- **Type** — at most 2 families by name (a third only with a named role, such as data or
+  display), each with its reason; scale step → token; the minimum body size;
   line-height per step; where mono is allowed.
 - **Spacing and layout** — only `space.*` values; breakpoints; content max-width; what 375 px
   and 1440 px each do.
@@ -153,13 +162,11 @@ its C (chroma) until the command stops erroring, and put that value in `tokens.j
   elements on screen at once. Menus follow these and the Palette rules.
 - **Banned defaults** — below.
 
-**Banned defaults.** Seed it from the generic entries of `SHARED-banned-defaults.md`, restated
-against this project's tokens: multi-hue gradients, soft drop shadows, backdrop blur, emoji as
-icons, literal colours instead of tokens, off-scale spacing or radius, a centred marketing hero
-on a working surface, a three-up card grid with nothing to act on, decorative icons that carry
-no state, a second accent, placeholder copy, a layout that works at one width. That file is
-written for Outpost's own PWA: translate its Outpost-only entries (`ui:check`, `.o-*`,
-`--font-*`) to this project's equivalents or drop them. Add the project's own bans. In
+**Banned defaults.** Seed it from `SHARED-banned-defaults.md`, restated against this project's
+tokens: each entry the direction could drift toward, plus literal colours instead of tokens and
+off-scale spacing or radius. Add the project's own bans: the must-nots in `experience.md`, and
+when the build uses a component library, each of its visible defaults (colour, radius, shadow,
+font, focus ring) marked overridden or deliberately kept. In
 art-bible mode add the game tells: mixed pixel densities, non-integer scaling, a glow-gradient
 UI, silhouettes that don't read, placeholder art labels, HUD text under the minimum.
 
@@ -185,7 +192,10 @@ mcp__outpost__render_mockup({ jobId, stepId, screen: "_kit", width: "1440", them
 mcp__outpost__render_mockup({ jobId, stepId, screen: "S-library", state: "populated", width: "375", theme: "light" })
 ```
 
-Read the PNG each returns and fix clipped text, overlap, sideways scroll and banned defaults.
+Read the PNG each returns and fix clipped text, overlap, sideways scroll, banned defaults, a
+signature element that didn't make it, and any `missingFonts`. Then put the chosen direction's
+explore render beside your key screen at the same width: if a stranger couldn't tell they're the
+same direction, the direction was lost on the way — find where and fix it.
 
 ## Step 6 — Check, submit, then revise
 
@@ -195,6 +205,9 @@ Read the PNG each returns and fix clipped text, overlap, sideways scroll and ban
 - Every ratio `DESIGN.md` states is one the Step 4 command printed for the current values, in
   both sets, and meets its floor.
 - Every component in the map is in the kit; no kit or screen sets a literal colour or font.
+- Every signature element is a `DESIGN.md` rule, has the tokens that carry it, and shows in the
+  kit and on each key screen. Every family and hue has its reason line.
+- No render reported `missingFonts`.
 
 ```
 mcp__outpost__submit_step_draft({ jobId, stepId,

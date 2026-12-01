@@ -27,7 +27,7 @@ locks anything in. Read-only: never edit, never post.
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-screenshots.md ~/.outpost/actions/SHARED-banned-defaults.md
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-screenshots.md ~/.outpost/actions/SHARED-banned-defaults.md ~/.outpost/actions/SHARED-ui.md
 ```
 
 ```
@@ -48,18 +48,35 @@ in the map (`query_project_map {query: "map"}` filtered to `screens`, or `entity
 
 ## Look mode
 
-1. Pick 2-3 directions that differ in ways the user can see at a glance — type, colour, density,
-   shape — each grounded in the experience goals and a reference product. Name each (`A — Quiet
-   paper`, `B — Night console`). Never three variations of one idea.
-2. For each, write one self-contained HTML page showing the 2-3 key L1 screens with real copy
-   and realistic data, and render it with `render_tile` (light and dark).
-3. Write `spikes/look.md`: the question, each direction with its renders side by side
-   (`![A — Quiet paper](/api/screenshots/…)` on consecutive lines), and a `## Verdict` you fill
-   in once the user decides — which direction, what to take from the others, what to avoid.
-   Submit it as a draft and ask the user to pick, mix or reject — saying which you'd pick and
-   why, in a line.
-4. When they settle it: `{op: "concern", id: "look-direction", state: "decided", ref: "spikes/look.md"}`.
-   A rejection of all three gets new directions, not a verdict.
+`SHARED-ui.md`, *Getting to a direction*, is the bar for this mode.
+
+1. **Name the default.** In `spikes/look.md`, write one line on the direction you'd produce for
+   any brief like this one: the face, the palette, the layout. None of the directions may be it,
+   and none may be a default in `SHARED-banned-defaults.md`.
+2. **Pick 2-3 directions**, each built from a different mood word in `experience.md`. Every pair
+   must differ on at least three of type class, hue family, contrast, density, radius, motion
+   and voice, one of them by a whole category (serif vs sans, light vs dark, sharp vs round).
+   For each, write the anchor adjective, its signature (1-3 elements that make it itself), the
+   reference it borrows from and the principle it borrows, and the faces by name (any Google
+   Fonts family renders). Name each for its adjective and signature (`A — Dispatch: oversized
+   numerals, one hazard-orange status colour`), not a stock pole.
+3. **Draw them all before judging any.** For each, write one self-contained HTML page showing
+   the 2-3 key L1 screens with real copy and realistic data, and render it with `render_tile`
+   at 1200 wide and again at 375 (light and dark each). A `missingFonts` in the result means
+   that face isn't available: pick another and render again. Look at every render.
+4. **Then judge.** Score each direction 1-5 against each mood word and each must-not, in a small
+   table in `spikes/look.md`, and mark the boldest and the safest. Only then recommend one, in
+   a line, and say what you'd take from the others. A direction you can't tell from the named
+   default goes back to step 2.
+5. Write `spikes/look.md`: the question, the named default, the score table, and each direction
+   with its adjective, signature and references, and its renders side by side
+   (`![A — Dispatch](/api/screenshots/…)` on consecutive lines). Leave `## Verdict` for when the
+   user decides. Submit it as a draft and ask the user to pick, mix or reject.
+6. **The verdict** records the chosen direction, its anchor adjective, its signature elements,
+   and at most two elements imported from the others, each credited ("the numerals from B").
+   A mix of more than that is a new direction: draw it and show it before it's settled. Then
+   `{op: "concern", id: "look-direction", state: "decided", ref: "spikes/look.md"}`. A rejection
+   of all of them gets new directions, not a verdict.
 
 ## Feel mode
 

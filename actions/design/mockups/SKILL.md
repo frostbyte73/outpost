@@ -25,7 +25,7 @@ screens rather than discovering them after they're built. Read-only: never edit,
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-banned-defaults.md
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-ui.md ~/.outpost/actions/SHARED-ux.md ~/.outpost/actions/SHARED-banned-defaults.md
 ```
 
 ```
@@ -88,6 +88,11 @@ One file per screen the slice touches, `mockups/<S-id>.html`:
   breakpoints.
 - **Linked**: links to other screens as `href="<S-id>.html#<state>"`, so the set clicks through.
 - **Self-contained**: images and icons as inline SVG or `data:` URIs. Nothing loads from the network.
+  Type comes only through the font tokens; the daemon embeds the faces they name.
+- **In the direction**: every signature element `DESIGN.md` names shows on the screen where it
+  applies, and the accent appears only where `DESIGN.md` spends it.
+- **States that say something**: each state meets `SHARED-ux.md`'s *Screen states*. An empty
+  state shows the action that fills it, an error the recovery with the input kept.
 
 A state the screen file didn't list but the mockup shows it needs: add it to the screen's
 `states` and its `screens/<S-id>.md`, and say so.
@@ -108,7 +113,8 @@ mcp__outpost__render_mockup({ jobId, stepId, screen: "S-library", state: "empty"
 ```
 
 — looking for clipped or overlapping text, a control off-screen, sideways scroll, content
-touching an edge, and anything from the banned defaults. Fix those before the user sees it.
+touching an edge, anything from the banned defaults, a signature element missing, and any
+`missingFonts` in the result. Fix those before the user sees it.
 
 Then let the user look and click through. Submit a delta after every change they ask for; ask
 more only when a change opens a question, still with a recommendation. Never call `submit_step_output`; the user's Approve ends the step once `warnings`
