@@ -1,38 +1,35 @@
 # Banned defaults
 
-The defaults that make a screen read as generic or off-system. `code.implement-ui` walks this list against its layout plan before it builds, one entry at a time, and records `pass` or `violation → change` for each. `code.review-visual` scores `notGeneric` against it.
+These are the choices a model or a template makes when nobody decided: the look of every unguided AI-built screen. A ban alone just moves the model to the next default. So every entry here is paired with the same instruction: **replace it with the project's own choice from its `DESIGN.md` and `experience.md`**, as `SHARED-ui.md` describes. Where the user asks for one of these by name, it's their choice, not a default, and it stands.
 
-Every value comes from `src/pwa/DESIGN.md` and the tokens in `src/pwa/css/base.css`. If what you want isn't there, the plan says so and uses the nearest token. It doesn't invent a value.
+Read this list with the repo's own `DESIGN.md`, which adds the project's bans and any lint that enforces them. `design.language` seeds a project's `DESIGN.md` banned-defaults section from this list.
 
-## Enforced by ui:check
+## First-generation defaults
 
-`npm run ui:check` fails on these, with the file and selector.
+- Inter, Roboto, or the system font stack as the face that carries the brand.
+- An indigo, violet or blue accent picked because it was there (`indigo-500`, a component library's default primary).
+- A purple-to-blue gradient, especially as a hero background or on a button.
+- A centred hero with a headline, a sub-line and two buttons, on a screen that is a working tool rather than a landing page.
+- A three-up grid of feature cards or stat tiles with nothing to act on.
+- A soft drop shadow on every surface; frosted-glass blur to separate layers.
+- Colour emoji as icons or bullets.
+- Placeholder copy: lorem ipsum, "Welcome back!", "Get started today", exclamation marks.
+- Decorative icons, illustrations or badges that carry no state or meaning.
+- A second accent colour "for variety".
+- A layout that only works at one width.
 
-- `ui:check gradient` — a gradient over two or more non-neutral colours is decoration, not information.
-- `ui:check shadow` — the only shadows are `var(--shadow-pop)` and the inset or ring hairlines DESIGN.md names; a soft drop shadow is a stock-template tell.
-- `ui:check backdrop-filter` — frosted glass blurs what's behind it instead of separating it with a surface token.
-- `ui:check emoji-icon` — colour emoji as icons or bullets; Outpost uses typographic glyphs.
-- `ui:check hex-color` — a literal hex colour instead of a palette token.
-- `ui:check rgb-color` — a literal `rgb()`/`rgba()` colour instead of a palette token.
-- `ui:check hsl-color` — a literal `hsl()`/`hsla()` colour instead of a palette token.
-- `ui:check named-color` — a CSS colour keyword (`white`, `gray`, …) instead of a palette token.
-- `ui:check raw-spacing-px` — a px value that a spacing token already names; use the token.
-- `ui:check off-grid-px` — a spacing value off the 4/8/12/16/24/32/48 scale.
-- `ui:check raw-radius-px` — a px radius that a radius token already names; use the token.
-- `ui:check off-scale-radius` — a radius off the 4/8/999 scale.
+## Second-generation defaults
 
-## Plan-only
+These are what a model drifts to once the first list is banned.
 
-The lint can't see these. Check them in the plan, and look for them in the screenshots.
+- A warm cream or off-white ground (near `#F4F1EA`) with a high-contrast serif display and a terracotta or rust accent.
+- Near-black with a single acid-green, lime or vermilion accent and a monospace everything.
+- Broadsheet layout: hairline rules everywhere, zero radius, newspaper columns on a product UI.
+- The SaaS card kit: one radius, one soft shadow, and one entrance animation applied to everything regardless of content.
+- Template chrome: tracked-out ALL-CAPS eyebrow labels over every heading, "A · B · C" meta strings, monospace labels on data that isn't code, and "→" on every link and button.
+- Cards nested inside cards.
+- Monospace type for anything that isn't machine truth (ids, paths, commands, code).
 
-- A font family or weight outside DESIGN.md's `--font-body`, `--font-mono` and `--font-display`. Mixing families on one screen is a hard don't-ship in `code.review-visual`.
-- Mono type for anything that isn't machine truth (ids, paths, commands, code).
-- A centred hero or marketing-style header on a working surface. Outpost surfaces open on the content.
-- A three-up grid of feature tiles or stat cards with nothing to act on.
-- Decorative icons, illustrations or badges that carry no state.
-- A pill shape outside the uses DESIGN.md gives the `999` radius.
-- A new colour, tint or accent that isn't in the palette, including a second accent "for variety".
-- A modal for something DESIGN.md puts on a pushed screen or in the detail pane.
-- Placeholder copy: lorem ipsum, "Welcome back!", exclamation marks, emoji in text.
-- A new class that re-implements an existing `.o-*` primitive (row, frame, button, chip, empty state) under another name.
-- A layout that only works at one width: every plan says what 375 and 1440 do.
+## The pattern behind them
+
+Every entry above is **one treatment applied regardless of content**: the same radius, shadow, label style or animation everywhere because it was the default, not because the content called for it. When a draft has something uniform, ask which decision in `DESIGN.md` put it there. If none did, it's a default.

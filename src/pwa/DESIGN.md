@@ -473,7 +473,43 @@ they read as instrument output.
 
 ---
 
-## 11. Migration
+## 11. Banned defaults
+
+What makes an Outpost screen read as generic or off-system. `code.implement-ui` walks this section
+and `~/.outpost/actions/SHARED-banned-defaults.md` against its layout plan, one entry at a time,
+and `code.review-visual` scores `notGeneric` against both. Every value comes from this document and
+the tokens in `css/base.css`; if what you want isn't there, the plan says so and uses the nearest
+token.
+
+### Enforced by ui:check
+
+`npm run ui:check` fails on these, with the file and selector.
+
+- `ui:check gradient` — a gradient over two or more non-neutral colours is decoration, not information.
+- `ui:check shadow` — the only shadows are `var(--shadow-pop)` and the inset or ring hairlines this document names; a soft drop shadow is a stock-template tell.
+- `ui:check backdrop-filter` — frosted glass blurs what's behind it instead of separating it with a surface token.
+- `ui:check emoji-icon` — colour emoji as icons or bullets; Outpost uses typographic glyphs.
+- `ui:check hex-color` — a literal hex colour instead of a palette token.
+- `ui:check rgb-color` — a literal `rgb()`/`rgba()` colour instead of a palette token.
+- `ui:check hsl-color` — a literal `hsl()`/`hsla()` colour instead of a palette token.
+- `ui:check named-color` — a CSS colour keyword (`white`, `gray`, …) instead of a palette token.
+- `ui:check raw-spacing-px` — a px value that a spacing token already names; use the token.
+- `ui:check off-grid-px` — a spacing value off the 4/8/12/16/24/32/48 scale.
+- `ui:check raw-radius-px` — a px radius that a radius token already names; use the token.
+- `ui:check off-scale-radius` — a radius off the 4/8/999 scale.
+
+### Plan-only
+
+- A font family or weight outside `--font-body`, `--font-mono` and `--font-display`. Mixing families on one screen is a hard don't-ship in `code.review-visual`.
+- A centred hero or marketing-style header on a working surface. Outpost surfaces open on the content.
+- A pill shape outside the uses §5 gives the `999` radius.
+- A modal for something this document puts on a pushed screen or in the detail pane.
+- A new class that re-implements an existing `.o-*` primitive (row, frame, button, chip, empty state) under another name.
+- A layout that only works at one width: every plan says what 375 and 1440 do.
+
+---
+
+## 12. Migration
 
 **Done (2026-07-18).** The pre-redesign `legacy-components.css` sheet has been
 fully dissolved — every section relocated into its owning per-surface sheet (or
