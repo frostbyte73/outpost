@@ -17,15 +17,17 @@ function makeEngine() {
   const dir = mkdtempSync(join(tmpdir(), 'conversational-step-'));
   const queue = new JobQueue(dir);
   const closed: string[] = [];
+  const spawned: { sessionId: string; runtime: unknown }[] = [];
   let working = false;
   const sessionManager = {
-    spawnDetached() {}, sendTurn() {}, sendOrResume() {},
+    spawnDetached(sessionId: string, _cwd: string, _env: unknown, _mode: unknown, runtime: unknown) { spawned.push({ sessionId, runtime }); },
+    sendTurn() {}, sendOrResume() {},
     isWorking() { return working; },
     async close(id: string) { closed.push(id); },
   } as never;
   const engine = new WorkEngine({
     queue, sessionManager,
-    worktreeManager: { get: () => undefined } as never,
+    worktreeManager: { get: () => undefined, provision: async () => ({ path: null }) } as never,
     linearWriter: { setState: async () => undefined } as never,
     actionsStore: {} as never,
     actionRegistry,
@@ -34,7 +36,7 @@ function makeEngine() {
     now: () => 1000,
     writeSystemPrompt: () => {},
   });
-  return { engine, queue, closed, setWorking: (v: boolean) => { working = v; } };
+  return { engine, queue, closed, spawned, setWorking: (v: boolean) => { working = v; } };
 }
 
 function shapeStep(extra: Partial<ActionStep> = {}): ActionStep {
@@ -150,5 +152,79 @@ describe('conversational drafts', () => {
       'This step is conversational: submit drafts with submit_step_draft and wait for the user to approve one. Do not call submit_step_output.',
     );
     expect(engine.conversationalOutputRefusal(other, 's')).toBeUndefined();
+  });
+});
+
+describe('conversational lifecycle', () => {
+  function bound(step: ActionStep = shapeStep()) {
+    const h = makeEngine();
+    const jobId = seed(h.queue, h.engine, step);
+    h.engine.rehydrateSessionBindings();
+    return { ...h, jobId };
+  }
+
+  it('turn end parks the step', () => {
+    const { engine, queue, jobId } = bound();
+    expect(engine.onConversationalTurnEnded('sess-1')).toBe(true);
+    expect(stepOf(queue, jobId).state).toBe('waiting');
+    expect(engine.armUnresolvedCheck('sess-1', 'x')).toBe(false);
+  });
+
+  it('turn end on an ordinary step is not ours', () => {
+    const { engine, queue, jobId } = bound(shapeStep({ action: 'read.investigate' }));
+    expect(engine.onConversationalTurnEnded('sess-1')).toBe(false);
+    expect(stepOf(queue, jobId).state).toBe('running');
+  });
+
+  it('user message resumes it', () => {
+    const { engine, queue, jobId } = bound(shapeStep({ state: 'waiting' }));
+    engine.onConversationalUserMessage('sess-1');
+    expect(stepOf(queue, jobId).state).toBe('running');
+  });
+
+  it('user message on a settled step is ignored', () => {
+    for (const extra of [{ state: 'resolved' }, { state: 'replan_requested' }, { state: 'waiting', cancelled: true }] as Partial<ActionStep>[]) {
+      const { engine, queue, jobId } = bound(shapeStep(extra));
+      const before = stepOf(queue, jobId);
+      engine.onConversationalUserMessage('sess-1');
+      expect(stepOf(queue, jobId)).toEqual(before);
+    }
+  });
+
+  it('restart keeps the conversation', () => {
+    const authorDraft = { version: 2, output: draft('two'), at: 900 };
+    const { engine, queue, spawned, jobId } = bound(shapeStep({ authorDraft }));
+    engine.reconcileInterruptedSteps();
+    const step = stepOf(queue, jobId);
+    expect(step.state).toBe('waiting');
+    expect(step.sessionId).toBe('sess-1');
+    expect(step.authorDraft).toEqual(authorDraft);
+    expect(spawned).toEqual([]);
+  });
+
+  it('wheel refused', () => {
+    const { engine } = bound();
+    expect(engine.wheelRefusal('sess-1')).toBe('This step is already a conversation with you — reply in it instead of taking the wheel.');
+    const other = bound(shapeStep({ action: 'read.investigate' }));
+    expect(other.engine.wheelRefusal('sess-1')).toBeUndefined();
+  });
+
+  it('runtime switch refused', () => {
+    const { engine } = bound();
+    expect(engine.sessionSwitchRefusal('sess-1', 'codex')).toBe('A conversational step runs on Claude only');
+  });
+
+  it('waiting conversational step needs no spawn', async () => {
+    const { engine, spawned, jobId } = bound(shapeStep({ state: 'waiting' }));
+    await engine.tick(jobId);
+    expect(spawned).toEqual([]);
+  });
+
+  it('runs on Claude whatever the job runtime', async () => {
+    const { engine, queue, spawned, jobId } = bound(shapeStep({ sessionId: undefined }));
+    queue.mutate(jobId, (j): JobRecord => ({ ...j, runtime: 'codex' }));
+    await engine.tick(jobId);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(spawned).toEqual([{ sessionId: expect.any(String), runtime: 'claude' }]);
   });
 });

@@ -340,6 +340,7 @@ export class WorkEngine {
     if (role.role !== 'step') return 'This session cannot switch runtimes';
     const step = this.opts.queue.get(role.jobId)?.steps.find((s) => s.id === role.stepId);
     if (!step || isTerminalStep(step) || step.sessionId !== sessionId) return 'This step session cannot switch runtimes';
+    if (this.isConversationalStep(role.jobId, role.stepId)) return 'A conversational step runs on Claude only';
     if (this.acceptingDrafts.has(sessionId)) return 'Wait for the draft decision to finish';
     const launchRefusal = this.sessionRuntimeRefusal(sessionId, target);
     if (launchRefusal) return launchRefusal;
@@ -640,6 +641,8 @@ export class WorkEngine {
     // can be retried (fresh session, state reset to speccing) while a check armed by the
     // old session is still pending. That check is owed by a round that no longer exists.
     if (step.sessionId !== sessionId) return undefined;
+    // A Stop on a conversational step is the user's turn, not a hang.
+    if (this.isConversationalStep(role.jobId, step.id)) return undefined;
     // A pending (unapproved) draft is always a legitimate turn end, whichever raiser and
     // whichever top-level state it leaves the step in — the raiser is waiting on the user,
     // not hung.
@@ -709,6 +712,12 @@ export class WorkEngine {
           if (compacted.length !== s.inbox.length) {
             this.mutateStep(j.id, s.id, (st) => st.type === 'orchestrated' ? { ...st, inbox: compacted } : st);
           }
+        }
+        // Same spirit as a driven step below: the conversation is the state, and the user's next
+        // message resumes it through sendOrResume.
+        if (s.sessionId && s.state === 'running' && this.isConversationalStep(j.id, s.id)) {
+          this.mutateStep(j.id, s.id, (st) => ({ ...st, state: 'waiting', updatedAt: this.ctx.now() }));
+          continue;
         }
         // Clear the dead session BEFORE settling any dispatch below: a settle that delivers to
         // a still-`running` parent would resume the session we are about to drop, leaving two
@@ -1691,6 +1700,38 @@ export class WorkEngine {
 
   conversationalOutputRefusal(jobId: string, stepId: string): string | undefined {
     return this.isConversationalStep(jobId, stepId) ? CONVERSATIONAL_OUTPUT_REFUSAL : undefined;
+  }
+
+  // The live conversational step behind a session, or undefined.
+  private conversationalStepFor(sessionId: string): { jobId: string; step: ActionStep } | undefined {
+    const role = this.roleBySession.get(sessionId);
+    if (role?.role !== 'step') return undefined;
+    const step = this.opts.queue.get(role.jobId)?.steps.find((x) => x.id === role.stepId);
+    if (step?.type !== 'action' || step.sessionId !== sessionId || isTerminalStep(step)) return undefined;
+    return this.isConversationalStep(role.jobId, step.id) ? { jobId: role.jobId, step } : undefined;
+  }
+
+  private setConversationalState(sessionId: string, from: ActionStep['state'], to: ActionStep['state']): boolean {
+    const hit = this.conversationalStepFor(sessionId);
+    if (hit?.step.state !== from) return false;
+    this.mutateStep(hit.jobId, hit.step.id, (s) => s.state === from ? { ...s, state: to, updatedAt: this.ctx.now() } as Step : s);
+    return true;
+  }
+
+  onConversationalTurnEnded(sessionId: string): boolean {
+    return this.setConversationalState(sessionId, 'running', 'waiting');
+  }
+
+  onConversationalUserMessage(sessionId: string): void {
+    this.setConversationalState(sessionId, 'waiting', 'running');
+  }
+
+  // Taking the wheel drops the action binding and refuses every submit_*, so the step could
+  // never post a draft or be approved.
+  wheelRefusal(sessionId: string): string | undefined {
+    return this.conversationalStepFor(sessionId)
+      ? 'This step is already a conversation with you — reply in it instead of taking the wheel.'
+      : undefined;
   }
 
   async onAuthorDraft(jobId: string, stepId: string, output: unknown): Promise<number> {
@@ -3594,7 +3635,7 @@ export class WorkEngine {
   // A planner never sees an action the job's runtime would refuse to run.
   private buildActionCatalog(scope: CatalogScope, job?: JobRecord): ActionCatalogEntry[] | undefined {
     const refused = scope.kind === 'plannable' && job
-      ? (a: ActionDef) => !!this.runtimeRefusal(a.name, resolveRuntime(a, job))
+      ? (a: ActionDef) => !!this.runtimeRefusal(a.name, this.runtimeFor(a.name, job))
       : undefined;
     return buildActionCatalog(this.opts.actionRegistry, scope, refused);
   }
@@ -3605,8 +3646,10 @@ export class WorkEngine {
     return groups && this.opts.runtimes.refusal(runtime, action, groups);
   }
 
+  // A conversational action ignores the job's runtime: the draft and approve flow exists on Claude only.
   private runtimeFor(action: string, job: JobRecord | undefined): RuntimeId {
-    return resolveRuntime(this.opts.actionRegistry?.getAction(action), job);
+    const def = this.opts.actionRegistry?.getAction(action);
+    return def?.frontmatter.outpost.conversational ? 'claude' : resolveRuntime(def, job);
   }
 
   // Cwd for orchestrator sessions: the daemon's cwd (Outpost repo) is fine — the
