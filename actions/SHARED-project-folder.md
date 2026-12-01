@@ -83,13 +83,25 @@ The tool returns the issued ids, the changed paths and `warnings`: what still bl
 
 ## Conversational steps
 
-1. Read: the envelope, `query_project_map summary`, and the prose files you own.
-2. **Submit a first draft early**, with every unknown guessed and recorded as an assumption in
-   the file it belongs to. A draft with guesses beats a question with no draft.
-3. Ask only what the user alone can settle, a few questions at a time, the most consequential
-   first. Then end your turn and wait.
-4. After every answer or change, submit a delta. Never call `submit_step_output`, never say the
-   work is finished: the user's Approve ends the step, and it is refused while `warnings` has any.
+1. **Read**: the envelope, `query_project_map summary`, and the prose files you own.
+2. **Ask first — 3 to 5 questions, each with your recommendation.** Before any draft, send one
+   message with the questions only the user can settle that most change what the draft will
+   say, most consequential first. Each one carries what you'd pick and why, in a line, so a
+   "yes" settles it:
+
+   > **1. Appetite.** How many weeks is this worth? *I'd say 6: the slices you described fit, and
+   > it leaves M4 as a buffer.*
+
+   Then end your turn. No draft yet: a draft built on guesses is a draft the user has to undo.
+   Skip straight to step 3 only when the inputs and approved files already settle every such
+   question — and say that's why.
+3. **First draft, from the answers.** A recommendation the user didn't contest is their answer.
+   Everything else you decide, recording it as an assumption in the file it belongs to, or as a
+   deferred concern; don't open a second round of questions before the first draft exists.
+4. **Revise.** After every answer or change, submit a delta. Ask more only when an answer opens a
+   question the draft can't settle — still a few at a time, still each with a recommendation.
+   Never call `submit_step_output`, never say the work is finished: the user's Approve ends the
+   step, and it is refused while `warnings` has any.
 5. A revision (a `previousAttempts[].lastDraft`, or a re-run with a `context` line saying why)
    continues from the newest draft. Never re-ask what an approved output already settles.
 

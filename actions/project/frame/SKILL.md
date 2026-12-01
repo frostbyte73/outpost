@@ -50,9 +50,25 @@ mcp__outpost__query_project_map({ jobId, stepId, query: "summary" })
 Pick the profiles — `ui`, `game`, `service`, or a combination — and read
 `~/.outpost/actions/SHARED-profile-<profile>.md` for each.
 
-## Step 2 — Draft the whole shape
+## Step 2 — Ask first
 
-In one first delta, guessing wherever you must:
+Before drafting, send one message with 3-5 questions, most consequential first, each with what
+you'd pick and why in a line (`SHARED-project-folder.md`, *Conversational steps*). Choose them
+from these, skipping any the idea already settles:
+
+1. **Goals** — what outcome, and how they'd check it was met. Recommend 2-4 with measures.
+2. **Audience and appetite** — who it's for, and how many weeks it's worth. Recommend a budget
+   the idea plausibly fits.
+3. **The backbone** — the 3-10 things people do with it, in order. Recommend your list.
+4. **The arc** — what M1 must prove end to end, and the riskiest unknown to tackle next.
+5. **Kill criteria**, and for `ui`/`game` the experience goals and 2-3 reference products.
+
+Then end your turn and wait. Platform, stack candidate and naming are yours to decide — don't ask.
+
+## Step 3 — Draft the whole shape
+
+In one first delta, from the answers — a recommendation the user didn't contest is their
+answer, and anything still unknown you decide and record:
 
 - `{op: "upsert", kind: "project", fields: {profiles, appetite: {weeks, start}}}`.
 - **Goals** (2-4): an outcome and a `measure` someone could check.
@@ -85,19 +101,12 @@ Prose, alongside:
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })
 ```
 
-## Step 3 — Ask, revise, repeat
+## Step 4 — Revise
 
-Ask, a few at a time, what only the user can settle, most consequential first:
-
-1. Are these the right goals, and is the measure the one they'd check?
-2. Who is it for, and the appetite: how many weeks is it worth?
-3. Is the backbone right — a missing activity, one that doesn't belong?
-4. Is the arc right — what M1 must prove, what's riskiest?
-5. Kill criteria, and for `ui`/`game` the experience goals and reference products.
-
-Everything else — platform, stack candidate, naming — you decide and record. After every answer,
-submit a delta. Keep it at L0-L1: when the user starts listing features, note them in the
-conversation and say they land in structure, where they'll be placed under the backbone.
+After every answer or change the user asks for, submit a delta. Ask more only when an answer
+opens a question the draft can't settle, still with a recommendation. Keep it at L0-L1: when the
+user starts listing features, note them in the conversation and say they land in structure,
+where they'll be placed under the backbone.
 
 Never call `submit_step_output` and never say the frame is finished: the user's Approve ends the
 step, and it waits for `warnings` to be empty.

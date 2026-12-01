@@ -45,7 +45,7 @@ A map below `approvedLevel: L2`, or a milestone that is missing, dropped or done
 `submit_step_failed`. Read `SHARED-profile-<profile>.md` for each profile, `brief.md`,
 `progress.md`, and the prose and entity files the slice touches.
 
-## Step 2 — Open with what happened
+## Step 2 — Open with what happened, and ask
 
 Your first message, before any drafting, shows the user:
 
@@ -58,12 +58,24 @@ Your first message, before any drafting, shows the user:
 - **Review flags**: a `project.review` output in `previousSteps`, each flag with its file and line.
 - **What the build changed**: entity files (`screens/`, `interfaces/`, `mockups/`) that differ
   from what the previous `elaborate` or `design.mockups` approved.
-- **Kill criteria**: the brief's, against the evidence. After M1, ask outright: continue,
-  reshape, or stop?
+- **Kill criteria**: the brief's, against the evidence.
+
+Then 3-5 questions, most consequential first, each with what you'd pick and why in a line
+(`SHARED-project-folder.md`, *Conversational steps*):
+
+1. After M1, always: **continue, reshape, or stop?** Recommend one from the evidence.
+2. **The horizon** — what to move, split, drop or add in the remaining slices, given what this
+   milestone showed and the time left. Recommend the change, or none.
+3. **The next slice's scope** — anything to pull in or push out of `<milestone>`.
+4. Anything the specification hinges on that only the user knows: a behaviour two readings of a
+   feature disagree on, a number for tuning, a contract choice.
+
+Then end your turn and wait. Always pause here, even when nothing changed: this is where the
+user steers.
 
 ## Step 3 — Re-plan the horizon, then specify the next milestone
 
-First the horizon, as ops marked `upstream` with the reason: move features between later slices,
+From the answers — a recommendation the user didn't contest is their answer. First the horizon, as ops marked `upstream` with the reason: move features between later slices,
 split a milestone (the new part takes a new `M` id), drop one with a reason, add one. When the
 remaining sizes don't fit the time left, cut — don't stretch. Finished milestones are frozen.
 
@@ -92,11 +104,11 @@ Then L3 for `<milestone>` only:
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })
 ```
 
-## Step 4 — Ask, revise, repeat
+## Step 4 — Revise
 
-Always pause, even when nothing changed: this is where the user steers. Ask the few questions
-that most change what gets built next. Submit a delta after every answer. Never call
-`submit_step_output`; the user's Approve ends the step once `warnings` is empty.
+After every answer or change, submit a delta; ask more only when an answer opens a question the
+draft can't settle, still with a recommendation. Never call `submit_step_output`; the user's
+Approve ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

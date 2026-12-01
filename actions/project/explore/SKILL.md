@@ -55,7 +55,8 @@ in the map (`query_project_map {query: "map"}` filtered to `screens`, or `entity
 3. Write `spikes/look.md`: the question, each direction with its renders side by side
    (`![A — Quiet paper](/api/screenshots/…)` on consecutive lines), and a `## Verdict` you fill
    in once the user decides — which direction, what to take from the others, what to avoid.
-   Submit it as a draft and ask the user to pick, mix or reject.
+   Submit it as a draft and ask the user to pick, mix or reject — saying which you'd pick and
+   why, in a line.
 4. When they settle it: `{op: "concern", id: "look-direction", state: "decided", ref: "spikes/look.md"}`.
    A rejection of all three gets new directions, not a verdict.
 

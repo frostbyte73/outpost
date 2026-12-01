@@ -38,7 +38,24 @@ Read `DESIGN.md`, `tokens.json`, `mockups/_kit.html`, `experience.md`, the touch
 `screens/<S-id>.md`, and `SHARED-profile-<profile>.md`. No kit or no tokens means
 `design.language` hasn't run: fail with `submit_step_failed` naming the missing file.
 
-## Step 2 — Draw each touched screen
+## Step 2 — Ask first
+
+Before drawing, send one message with 3-5 questions about the slice's screens, most consequential
+first, each with what you'd pick and why in a line (`SHARED-project-folder.md`, *Conversational
+steps*). Choose them from:
+
+1. **Layout of the main screen** — what leads, and how the rest is arranged (list or grid, one
+   pane or two, what collapses at 375 px). Recommend one, in a sentence.
+2. **Content priority** — what a person must see first, and what can hide behind a tap.
+3. **A state that could go two ways** — an empty state that teaches or one that invites, an error
+   that blocks or one that degrades. Recommend one.
+4. **A component the kit lacks** — what it should be. Recommend its shape and states.
+
+Then end your turn and wait. Spacing, exact copy and markup are yours to decide.
+
+## Step 3 — Draw each touched screen
+
+From the answers — a recommendation the user didn't contest is their answer.
 
 One file per screen the slice touches, `mockups/<S-id>.html`:
 
@@ -79,7 +96,7 @@ A state the screen file didn't list but the mockup shows it needs: add it to the
 mcp__outpost__submit_step_draft({ jobId, stepId, files: [ … ], ops: [ … ], summary: "…" })
 ```
 
-## Step 3 — Look at it, then ask
+## Step 4 — Look at it, then revise
 
 The pane renders every state at 375, 768 and 1440 px, light and dark, and lets the user click
 through. Check your own work the same way before asking: after a draft lands, render each state
@@ -91,11 +108,10 @@ mcp__outpost__render_mockup({ jobId, stepId, screen: "S-library", state: "empty"
 ```
 
 — looking for clipped or overlapping text, a control off-screen, sideways scroll, content
-touching an edge, and anything from the banned defaults. Fix those before you ask.
+touching an edge, and anything from the banned defaults. Fix those before the user sees it.
 
-Then ask, a few at a time: does each screen look and read the way they expect; is anything
-missing from a state; does the navigation feel right when clicked through. Submit a delta after
-every change. Never call `submit_step_output`; the user's Approve ends the step once `warnings`
+Then let the user look and click through. Submit a delta after every change they ask for; ask
+more only when a change opens a question, still with a recommendation. Never call `submit_step_output`; the user's Approve ends the step once `warnings`
 is empty.
 
 ## Before you exit — journal a blocker

@@ -44,7 +44,23 @@ game, and the profile docs. The map's screens and components are what the kit an
 screens cover, under their ids and names. The mode is `art-bible` when the profiles include
 `game`, else `ui`. A revision starts from the newest `DESIGN.md`, `tokens.json` and kit.
 
-## Step 2 — Write `tokens.json`
+## Step 2 — Ask first
+
+Before writing tokens, send one message with 3-5 questions the chosen direction leaves open,
+most consequential first, each with what you'd pick and why in a line (`SHARED-project-folder.md`,
+*Conversational steps*). Choose them from:
+
+1. **Brand colour** — one to match, or yours to choose. Recommend an accent from the direction.
+2. **Type** — the families, by name. Recommend at most two that fit the direction.
+3. **Density** — compact or roomy. Recommend one from the devices and the main activities.
+4. **Tone of the surfaces** — flat or layered, sharp or soft corners. Recommend one.
+5. For a game: **sprite and tile scale**, and pixel or vector. Recommend from `gameplay.md`.
+
+Then end your turn and wait. Contrast, the spacing scale and every token name are yours.
+
+## Step 3 — Write `tokens.json`
+
+From the answers — a recommendation the user didn't contest is their answer.
 
 W3C DTCG format. The shape, shortened — real values come from the brief:
 
@@ -83,7 +99,7 @@ W3C DTCG format. The shape, shortened — real values come from the brief:
   HUD/menu dark theme or a night palette), `space` holds the tile grid and HUD margins, and
   `font` the HUD type.
 
-## Step 3 — Write `DESIGN.md`
+## Step 4 — Write `DESIGN.md`
 
 At most 150 lines: a one-line title, then each section's rules within 20 lines, at most 7
 sections — count each section's lines as you write it. Each section is a list of rules, and
@@ -147,7 +163,7 @@ written for Outpost's own PWA: translate its Outpost-only entries (`ui:check`, `
 art-bible mode add the game tells: mixed pixel densities, non-integer scaling, a glow-gradient
 UI, silhouettes that don't read, placeholder art labels, HUD text under the minimum.
 
-## Step 4 — Build the kit and the key screens
+## Step 5 — Build the kit and the key screens
 
 **`mockups/_kit.html`** — one page, every component in the map in every state it has (default,
 hover, focus-visible, disabled, and empty/loading/error where it shows data), each wrapped in an
@@ -171,12 +187,12 @@ mcp__outpost__render_mockup({ jobId, stepId, screen: "S-library", state: "popula
 
 Read the PNG each returns and fix clipped text, overlap, sideways scroll and banned defaults.
 
-## Step 5 — Check, submit, then wait
+## Step 6 — Check, submit, then revise
 
 - Every section of `DESIGN.md` is within its 20 lines, so the file is within 150.
 - No rule is only an adjective; every colour it mentions is a `tokens.json` token.
 - `color.light` and `color.dark` have the same keys.
-- Every ratio `DESIGN.md` states is one the Step 3 command printed for the current values, in
+- Every ratio `DESIGN.md` states is one the Step 4 command printed for the current values, in
   both sets, and meets its floor.
 - Every component in the map is in the kit; no kit or screen sets a literal colour or font.
 
@@ -187,9 +203,8 @@ mcp__outpost__submit_step_draft({ jobId, stepId,
   summary: "…" })
 ```
 
-Then ask only what the user alone can settle: does it look like the direction they chose, a
-brand colour or reference to match, a tone the brief supports two ways. After every answer,
-revise, re-check and submit a delta. Never call `submit_step_output`; the user's Approve ends
+Then let the user look. After every change they ask for, revise, re-check and submit a delta;
+ask more only when a change opens a question, still with a recommendation. Never call `submit_step_output`; the user's Approve ends
 the step.
 
 ## Before you exit — journal a blocker

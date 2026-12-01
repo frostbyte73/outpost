@@ -40,13 +40,28 @@ Inputs: `slug` (required), `context` (optional). Then read `brief.md`, `architec
 `SHARED-profile-<profile>.md` for each profile in the summary. A map below `approvedLevel: L1`
 means frame hasn't been approved: fail with `submit_step_failed`.
 
-A `project.review` output in `previousSteps` is the review of the frame: **open with its flags**.
-Each one you resolve — by a change, or by the user accepting it with a reason you record (a
-risk `resolvedBy: {kind: "accepted", ref: "<reason>"}`, or a concern) — say so.
+## Step 2 — Ask first
 
-## Step 2 — Draft the structure
+Before drafting, send one message that opens with the frame review's flags (a `project.review`
+output in `previousSteps`), each with its file and line and what you'd do about it, then asks
+3-5 questions, most consequential first, each with what you'd pick and why in a line
+(`SHARED-project-folder.md`, *Conversational steps*). Choose them from these:
 
-One first delta covering all of it, guessing wherever you must:
+1. **What M1 holds** — the thinnest slice that crosses every layer. Recommend its features.
+2. **The cut** — what moves later or goes when the slices don't fit the appetite. Recommend one.
+3. **Choices with real trade-offs** — the stack, an interface style, a store. Recommend one,
+   naming the alternative and why it loses.
+4. For `ui`/`game`: **how people move around** — the entry screen and the main paths. Recommend
+   the breadboard in a few lines.
+
+Then end your turn and wait. Feature wording, ids, ADR numbering and file layout are yours.
+
+## Step 3 — Draft the structure
+
+One first delta covering all of it, from the answers — a recommendation the user didn't contest
+is their answer, and anything still unknown you decide and record. Each review flag you resolve —
+by a change, or by the user accepting it with a reason you record (a risk
+`resolvedBy: {kind: "accepted", ref: "<reason>"}`, or a concern) — say so.
 
 - **Features**: one line each (`summary`), under an `activity`, in a `slice`. No test steps —
   those are L3, written when the slice is next. Under `ui`/`game`, each names its `screens`; a
@@ -80,23 +95,16 @@ One first delta covering all of it, guessing wherever you must:
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })
 ```
 
-## Step 3 — Ask, revise, repeat
+## Step 4 — Revise
 
-Ask what only the user can settle, a few at a time:
+After every answer or change, submit a delta; ask more only when an answer opens a question the
+draft can't settle, still with a recommendation. An answer that changes the frame — a new
+activity, a goal, the appetite, a milestone's intent — is an op marked `upstream: {reason}`, and
+you say in the conversation that it changes an earlier level. When the plan needs evidence you
+can't get by talking — a question only a prototype answers — call `submit_replan_request` asking
+for a `project.spike` or `project.explore` before this step.
 
-1. Is anything missing from a slice, or in the wrong one? Is M1 thin enough to build first?
-2. The cut: what gives when the slices don't fit the appetite?
-3. Choices with real trade-offs: the stack, an interface style, a store.
-4. For `ui`/`game`: does the breadboard match how they expect to move around?
-
-An answer that changes the frame — a new activity, a goal, the appetite, a milestone's intent —
-is an op marked `upstream: {reason}`, and you say in the conversation that it changes an
-earlier level. When the plan needs evidence you can't get by talking — a question only a
-prototype answers — call `submit_replan_request` asking for a `project.spike` or
-`project.explore` before this step.
-
-After every answer, submit a delta. Never call `submit_step_output`; the user's Approve ends the
-step once `warnings` is empty.
+Never call `submit_step_output`; the user's Approve ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

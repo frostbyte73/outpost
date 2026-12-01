@@ -226,6 +226,8 @@ M1's brief also requires **final visual and interaction quality on its thin slic
 
 Because each level is written breadth-first, there is little below a change to go stale: when `structure` changes a goal, no L3 exists yet. So:
 
+- **Ask first, then draft.** Each planning conversation opens with 3-5 questions only the user can settle, most consequential first, each carrying the step's recommendation and why, so "yes" settles it; the first draft is written from the answers. The old chain drafted first on guesses, and the user spent each step undoing them. A step whose inputs already settle every such question drafts straight away and says so (`SHARED-project-folder.md`, *Conversational steps*).
+
 - **A planning conversation may edit any level at or above its own**, by marking the op `upstream: {reason}`. The draft pane lists upstream changes in their own section ahead of everything else ("This changes goal G2: …"). Approving the draft approves them.
 - **Nothing is ever re-run to apply a change.** The conversation applies the change itself, with the user present.
 - `elaborate` may edit L0–L2 the same way, and that is the normal way the plan adapts mid-project. Landed milestones are frozen (D3's refusal).
