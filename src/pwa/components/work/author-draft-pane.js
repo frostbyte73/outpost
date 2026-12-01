@@ -4,8 +4,7 @@
 
 import { work } from '../../state/work.js';
 import { renderMarkdown } from '../../markdown.js';
-import { D2_FENCE } from '../../vm/author-draft.js';
-import { diagramSrc } from './finding.js';
+import { diagram } from './finding.js';
 import { escapeHtml } from '../../util.js';
 
 // UI mode, not job state: which tab is open and the last refusal both outlive the repaint a
@@ -15,24 +14,16 @@ const refusals = new Map();
 const key = (jobId, stepId) => `${jobId}:${stepId}`;
 const tabKey = (t) => t.path || t.name;
 
-// Letters and digits only, so no inline markdown rule touches it on the way through.
-const marker = (n) => `OUTPOSTDRAFTDIAGRAM${n}X`;
-
-function diagramHtml(url, n) {
-  const src = diagramSrc(url);
-  return `<a class="plan-diagram" href="${escapeHtml(src)}" target="_blank" rel="noopener"><img src="${escapeHtml(src)}" data-diagram-url="${escapeHtml(url)}" alt="Diagram ${n + 1}" loading="lazy"></a>`;
-}
-
-function markdownHtml(tab, { jobId, stepId }) {
-  const indexes = tab.diagramIndexes ?? [];
-  let i = 0;
-  const src = tab.content.replace(D2_FENCE, () => `\n\n${marker(indexes[i++] ?? 0)}\n\n`);
-  let html = renderMarkdown(src);
-  for (const n of indexes) {
+// `counter` runs across the draft's markdown tabs in file order, which is how
+// draftDiagramSources (src/work/author-draft.ts) numbers the d2 blocks the route serves.
+function markdownHtml(tab, { jobId, stepId }, counter) {
+  const fence = (lang) => {
+    if (lang !== 'd2') return undefined;
+    const n = counter.n++;
     const url = `/api/work/jobs/${encodeURIComponent(jobId)}/steps/${encodeURIComponent(stepId)}/draft-diagram/${n}.svg`;
-    html = html.replace(new RegExp(`<p>\\s*${marker(n)}\\s*</p>|${marker(n)}`), diagramHtml(url, n));
-  }
-  return `<div class="md-body">${html}</div>`;
+    return diagram(url, `Diagram ${n + 1}`);
+  };
+  return `<div class="md-body">${renderMarkdown(tab.content, { fence })}</div>`;
 }
 
 function featuresHtml(rows) {
@@ -41,9 +32,9 @@ function featuresHtml(rows) {
       <td class="type-mono">${escapeHtml(r.id)}</td>
       <td>${escapeHtml(r.category)}</td>
       <td>${escapeHtml(r.description)}</td>
-      <td>${r.steps.length ? `<ol>${r.steps.map((s) => `<li>${escapeHtml(String(s))}</li>`).join('')}</ol>` : ''}</td>
+      <td>${r.steps.length ? `<ol class="md-list">${r.steps.map((s) => `<li>${escapeHtml(String(s))}</li>`).join('')}</ol>` : ''}</td>
     </tr>`).join('');
-  return `<div class="ad-table-wrap"><table class="ad-table">
+  return `<div class="md-table-wrap"><table class="md-table">
     <thead><tr><th>ID</th><th>Category</th><th>Description</th><th>Steps</th></tr></thead>
     <tbody>${body}</tbody></table></div>`;
 }
@@ -53,17 +44,17 @@ function imagesHtml(images) {
     `<a href="${escapeHtml(src)}" target="_blank" rel="noopener"><img src="${escapeHtml(src)}" alt="${escapeHtml(src.split('/').pop())}" loading="lazy"></a>`).join('')}</div>`;
 }
 
-function panelHtml(tab, ids) {
-  if (tab.kind === 'markdown') return markdownHtml(tab, ids);
+function panelHtml(tab, ids, counter) {
+  if (tab.kind === 'markdown') return markdownHtml(tab, ids, counter);
   if (tab.kind === 'features') return featuresHtml(tab.rows);
   if (tab.kind === 'image') return imagesHtml(tab.images ?? []);
-  return `<pre class="ad-pre">${escapeHtml(tab.content)}</pre>`;
+  return `<pre class="md-pre"><code>${escapeHtml(tab.content)}</code></pre>`;
 }
 
 function approveHtml(view, { settled }) {
   if (settled || view.version == null) return '';
   const label = `Approve draft v${view.version}`;
-  const hint = view.approvable ? '' : '<span class="ad-hint">Claude is replying — approve once it finishes.</span>';
+  const hint = view.approvable ? '' : '<span class="field-hint">Claude is replying — approve once it finishes.</span>';
   return `${hint}<button type="button" class="o-btn o-btn--primary" data-author-draft="approve"
     data-version="${view.version}"${view.approvable ? '' : ' disabled'}>${escapeHtml(label)}</button>`;
 }
@@ -77,7 +68,6 @@ function draftWord({ settled, approved }) {
 // `ids` is `{ jobId, stepId, settled, approved }`; a settled step shows its last draft read-only,
 // and calls it approved only when `approved` says the user's click is what settled it.
 export function authorDraftPaneHtml(view, ids) {
-  if (!view) return '';
   const k = key(ids.jobId, ids.stepId);
   const tabs = view.tabs;
   const sel = tabs.some((t) => tabKey(t) === openTab.get(k)) ? openTab.get(k) : (tabs[0] && tabKey(tabs[0]));
@@ -85,14 +75,17 @@ export function authorDraftPaneHtml(view, ids) {
     ? `<div class="ad-tabs" role="tablist">${tabs.map((t) => `<button type="button" role="tab" class="o-chip${tabKey(t) === sel ? ' is-selected' : ''}"
         aria-selected="${tabKey(t) === sel}" data-ad-tab="${escapeHtml(tabKey(t))}" title="${escapeHtml(tabKey(t))}"><span>${escapeHtml(t.name)}</span></button>`).join('')}</div>`
     : '';
-  const panels = tabs.map((t) => `<div class="ad-panel" role="tabpanel" data-ad-panel="${escapeHtml(tabKey(t))}"${tabKey(t) === sel ? '' : ' hidden'}>${panelHtml(t, ids)}</div>`).join('');
+  const counter = { n: 0 };
+  const panels = tabs.map((t) => `<div class="ad-panel" role="tabpanel" data-ad-panel="${escapeHtml(tabKey(t))}"${tabKey(t) === sel ? '' : ' hidden'}>${panelHtml(t, ids, counter)}</div>`).join('');
   // A refusal is about the version the user clicked; once a different draft renders (usually
   // the newer one the refusal pointed at) it no longer describes what's on screen.
   const stored = refusals.get(k);
   if (stored && stored.version !== view.version) refusals.delete(k);
   const refusal = ids.settled || stored?.version !== view.version ? null : stored.reason;
-  const title = view.version == null ? view.label : `${draftWord(ids)} v${view.version}`;
-  return `
+  const title = view.version == null ? 'No draft yet' : `${draftWord(ids)} v${view.version}`;
+  // The warn rail marks the user's move (DESIGN.md §6): a draft they can approve right now.
+  const yourMove = view.approvable && !ids.settled;
+  return `<div class="ad-pane${yourMove ? ' is-approvable' : ''}">
     <div class="ad-head">
       <span class="o-microhead">${escapeHtml(title)}</span>
       ${view.summary ? `<span class="ad-summary">${escapeHtml(view.summary)}</span>` : ''}
@@ -101,9 +94,10 @@ export function authorDraftPaneHtml(view, ids) {
     ${strip}
     ${panels}
     <div class="ad-foot">
-      ${refusal ? `<span class="ad-error" role="alert">${escapeHtml(refusal)}</span>` : ''}
+      ${refusal ? `<span class="work-error" role="alert">${escapeHtml(refusal)}</span>` : ''}
       ${approveHtml(view, ids)}
-    </div>`;
+    </div>
+  </div>`;
 }
 
 function selectTab(root, k, name) {
@@ -121,7 +115,7 @@ async function approve(root, btn, jobId, stepId) {
   const version = Number(btn.getAttribute('data-version'));
   const label = btn.textContent;
   refusals.delete(k);
-  root.querySelector('.ad-error')?.remove();
+  root.querySelector('.ad-foot > .work-error')?.remove();
   btn.disabled = true;
   btn.textContent = 'Approving…';
   try {
@@ -133,7 +127,7 @@ async function approve(root, btn, jobId, stepId) {
     btn.disabled = false;
     btn.textContent = label;
     const note = document.createElement('span');
-    note.className = 'ad-error';
+    note.className = 'work-error';
     note.setAttribute('role', 'alert');
     note.textContent = reason;
     btn.parentElement?.prepend(note);

@@ -1,7 +1,5 @@
 // View-model for a conversational step's latest draft. Pure: callers pass the step in.
 
-// Same scan as draftDiagramSources in src/work/author-draft.ts — keep the two in step.
-export const D2_FENCE = /^```d2[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
 const SHOT = /\/api\/screenshots\/[\w.-]+\.png/g;
 
 function kindOf(path) {
@@ -38,25 +36,26 @@ function parseOutput(output) {
   return null;
 }
 
-export function authorDraftView(step, { working, conversational }) {
-  if (!conversational) return null;
+// Claude is mid-turn: the step says so once the daemon has seen the user's message, the session
+// slice (when the caller has one) as soon as the turn starts streaming.
+export function conversationWorking(step, sessionSlice) {
+  return step?.state === 'running' || !!sessionSlice?.thinking;
+}
+
+export function authorDraftView(step, { working }) {
   const draft = step?.authorDraft;
-  if (!draft) return { version: null, summary: '', label: 'No draft yet', approvable: false, tabs: [] };
-  const base = { version: draft.version, label: `Draft v${draft.version}` };
+  if (!draft) return { version: null, summary: '', approvable: false, tabs: [] };
+  const base = { version: draft.version };
   const parsed = parseOutput(draft.output);
   if (!parsed) {
     return { ...base, summary: '', approvable: false, tabs: [{ path: '', name: 'output', kind: 'text', content: String(draft.output ?? '') }] };
   }
-  let diagram = 0;
   const shots = [];
   const cite = (text) => { for (const m of text.matchAll(SHOT)) if (!shots.includes(m[0])) shots.push(m[0]); };
   const tabs = parsed.files.map((f) => {
     const kind = kindOf(f.path);
     const tab = { path: f.path, name: f.path.split('/').pop(), kind, content: f.content };
-    if (kind === 'markdown') {
-      const n = [...f.content.matchAll(D2_FENCE)].length;
-      tab.diagramIndexes = Array.from({ length: n }, () => diagram++);
-    } else if (kind === 'features') {
+    if (kind === 'features') {
       const rows = featureRows(f.content);
       if (rows) tab.rows = rows; else tab.kind = 'json';
     } else if (kind === 'json') {
@@ -77,7 +76,7 @@ export function authorDraftView(step, { working, conversational }) {
 
 export function conversationalLabel(step) {
   const v = step?.authorDraft?.version;
-  return v != null ? `Draft v${v} ready` : 'Waiting on you';
+  return v != null ? `Draft v${v} ready` : 'Your turn';
 }
 
 // The session a live conversational step talks through; it mounts as a full session view.

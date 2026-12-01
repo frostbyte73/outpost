@@ -87,6 +87,11 @@ function sanitizeAttrs(tag, raw) {
   return out.length ? ' ' + out.join(' ') : '';
 }
 
+// Unanchored, and the info string is one word or none: draftDiagramSources
+// (src/work/author-draft.ts) numbers d2 blocks by this same rule, so the two must not drift
+// (tests/unit/draft-diagram-fence-parity.test.ts pins them together).
+const FENCE_RE = /```([\w-]*)\n([\s\S]*?)```/g;
+
 // `allowHtml` opts into GitHub-style raw-HTML rendering (an allowlist of tags —
 // <details>, <img>, <sub>, <br>, …). It defaults OFF and should ONLY be enabled
 // for trusted, HTML-bearing content — bot PR comments (CodeRabbit/Devin) in
@@ -95,15 +100,20 @@ function sanitizeAttrs(tag, raw) {
 // <details> that lands in running text renders as a live disclosure that swallows
 // the rest of the message. With HTML off, every `<tag>` is escaped to text — safe
 // regardless of how the surrounding backticks pair up.
-export function renderMarkdown(src, { allowHtml = false } = {}) {
+//
+// `fence(lang, code)` may claim a fenced block by returning its HTML (trusted, inserted as is);
+// undefined keeps the default <pre>. It is called once per block, in source order.
+export function renderMarkdown(src, { allowHtml = false, fence } = {}) {
   // strip ANSI escapes from tool stdout (claude includes them verbatim)
   // NUL delimits the renderer's own placeholders, so input must never carry one.
   const stripped = String(src).replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').replace(/\x00/g, '');
 
   // extract fenced blocks first so inline rules never touch their contents
   const codeBlocks = [];
-  const withFences = stripped.replace(/```([\w-]*)\n([\s\S]*?)```/g, (_, lang, code) => {
-    codeBlocks.push({ lang: String(lang || ''), code: String(code) });
+  const withFences = stripped.replace(FENCE_RE, (_, lang, code) => {
+    const block = { lang: String(lang || ''), code: String(code) };
+    if (fence) block.html = fence(block.lang, block.code.replace(/\n$/, ''));
+    codeBlocks.push(block);
     return `\x00FENCE${codeBlocks.length - 1}\x00`;
   });
 
@@ -175,6 +185,7 @@ export function renderMarkdown(src, { allowHtml = false } = {}) {
   html = html.replace(/\x00FENCE(\d+)\x00/g, (_, i) => {
     const cb = codeBlocks[Number(i)];
     if (!cb) return '';
+    if (cb.html !== undefined) return cb.html;
     const langClass = cb.lang ? ` class="lang-${escapeHtml(cb.lang)}"` : '';
     return `<pre class="md-pre"><code${langClass}>${escapeHtml(cb.code.replace(/\n$/, ''))}</code></pre>`;
   });

@@ -34,7 +34,7 @@ function topic(key, title, html) {
 // The daemon paints the diagram in these tokens (D2_SLOTS in src/work/plan-diagram.ts), read off
 // <html> at paint time, so it matches whichever theme + mode is showing.
 export const DIAGRAM_TOKENS = ['bg', 'bg-elev', 'bg-elev-2', 'line', 'line-soft', 'text', 'text-mute', 'text-dim', 'accent', 'accent-2'];
-export const diagramSrc = (url) => {
+const diagramSrc = (url) => {
   const root = document.documentElement;
   const css = getComputedStyle(root);
   const params = new URLSearchParams({ theme: root.dataset.theme ?? '' });
@@ -53,9 +53,9 @@ if (typeof MutationObserver === 'function') {
 }
 
 // A tap opens it full size.
-function diagram(url) {
+export function diagram(url, alt = 'Plan diagram') {
   const src = diagramSrc(url);
-  return `<a class="plan-diagram" href="${escapeHtml(src)}" target="_blank" rel="noopener"><img src="${escapeHtml(src)}" data-diagram-url="${escapeHtml(url)}" alt="Plan diagram" loading="lazy"></a>`;
+  return `<a class="plan-diagram" href="${escapeHtml(src)}" target="_blank" rel="noopener"><img src="${escapeHtml(src)}" data-diagram-url="${escapeHtml(url)}" alt="${escapeHtml(alt)}" loading="lazy"></a>`;
 }
 
 // Only the exec summary, the verdict line and the diagram are visible by default. Every markdown

@@ -13,7 +13,9 @@ export function approveVersionRefusal(current: AuthorDraft | undefined, version:
   return version < current.version ? `draft v${current.version} is newer — review it first` : `no draft v${version}`;
 }
 
-const D2_FENCE = /^```d2[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
+// The PWA's markdown renderer's fence rule (FENCE_RE in src/pwa/markdown.js): a diagram's index
+// is its place among the d2 blocks that renderer finds, so the two must find the same blocks.
+const FENCE = /```([\w-]*)\n([\s\S]*?)```/g;
 
 function pathAllowed(action: string, slug: string, path: string): boolean {
   const segs = path.split('/');
@@ -41,7 +43,11 @@ function diagramBlocks(files: DraftFile[]): Array<{ path: string; src: string }>
   const out: Array<{ path: string; src: string }> = [];
   for (const f of files) {
     if (!f.path.endsWith('.md')) continue;
-    for (const m of f.content.matchAll(D2_FENCE)) out.push({ path: f.path, src: (m[1] ?? '').replace(/\r?\n$/, '') });
+    // The renderer strips these before it looks for fences, so they can't split or join one.
+    const text = f.content.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').replace(/\x00/g, '');
+    for (const m of text.matchAll(FENCE)) {
+      if (m[1] === 'd2') out.push({ path: f.path, src: (m[2] ?? '').replace(/\n$/, '') });
+    }
   }
   return out;
 }
