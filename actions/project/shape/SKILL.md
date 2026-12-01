@@ -29,7 +29,6 @@ cat ~/.outpost/actions/SHARED-project-folder.md
 | `idea` | yes | The user's description of the project, in their words. |
 | `slug` | no | Folder name under `docs/projects/`. Derive a short kebab-case one from the idea when absent. |
 | `context` | no | Anything else the planner knows: constraints, the target repo, who it's for. |
-| `answers` | no | Answers the planner already has to scope, audience or appetite questions. |
 
 Also read, newest first per the shared doc:
 

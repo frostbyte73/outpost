@@ -53,7 +53,7 @@ The two-strikes rule (`onReplanRequested`: a second request from the same step f
 
 ## D7. The planner drops its question and sign-off sessions
 
-The shaping chain is shape → requirements → design steps → `arch.design` → `arch.review` → decompose → landing, with no "Answer clarifications" sessions and no folder sign-off: the user has read and approved every file by the time the landing runs. The skills lost their `clarifications[]` output and `[NEEDS CLARIFICATION]` markers; `project.shape` still accepts an `answers` input for compatibility, but the planner no longer sets it.
+The shaping chain is shape → requirements → design steps → `arch.design` → `arch.review` → decompose → landing, with no "Answer clarifications" sessions and no folder sign-off: the user has read and approved every file by the time the landing runs. The skills lost their `clarifications[]` output and `[NEEDS CLARIFICATION]` markers; `project.shape` no longer takes an `answers` input.
 
 `arch.review`'s scope-creep and error flags used to be settled at the sign-off. Now step-review answers flags with a "Resolve review flags" `meta.session` that lists them: an accepted flag comes back as an `answers` entry (`answer: "accepted"`), which `project.check-readiness` reads as resolving it exactly as it read sign-off answers, and a fix comes back as `corrections`, which re-run the owning step and what follows it through a fresh review. No flags, and the chain goes straight on. A correct-course decompose needs no sign-off either, since its own conversation shows the reshaped roadmap.
 
