@@ -4,10 +4,11 @@
 import { isTerminalStep, draftAwaitsUser, planIsLive } from './work-predicates.js';
 import { implementAwaitingPush, orchestratedRows, phaseLabelOf } from './tracked.js';
 import { cockpitInbox } from './cockpit.js';
+import { conversationalLabel } from './author-draft.js';
 import { shortName } from '../utils/formatting.js';
 import { sessionState, sessionSignals } from './session-state.js';
 
-export const OPENABLE = new Set(['plan-review', 'gate', 'draft', 'failed', 'wait', 'stall', 'driven']);
+export const OPENABLE = new Set(['plan-review', 'gate', 'draft', 'failed', 'wait', 'stall', 'driven', 'conversation']);
 
 // A child job's summary opens on its root's row when anything it carries would open on its own.
 export function isOpenable(a) {
@@ -72,6 +73,11 @@ function jobActions(j, pendingApprovals, openingWaits) {
     if (s.sessionId && driven.has(s.sessionId)) { out.push({ kind: 'driven', stepId: s.id, sessionId: s.sessionId }); continue; }
     if (s.type === 'orchestrated' && s.gate) out.push({ kind: 'gate', stepId: s.id, phase: s.phase ?? null, question: s.gate.question ?? '' });
     for (const d of s.drafts ?? []) if (draftAwaitsUser(s, d)) out.push({ kind: 'draft', stepId: s.id, draftId: d.id });
+    // Not a `wait`: its Done would end a conversation only an approved draft may end.
+    if (s.type === 'action' && s.conversational && s.state === 'waiting') {
+      out.push({ kind: 'conversation', stepId: s.id, sessionId: s.sessionId ?? null, label: conversationalLabel(s), version: s.authorDraft?.version ?? null });
+      continue;
+    }
     if (s.type === 'action' && s.state === 'waiting' && s.resumeAt == null) {
       out.push({
         kind: 'wait', stepId: s.id, hold: s.action === 'meta.wait', reason: s.inputs?.reason ? String(s.inputs.reason) : '',
@@ -106,6 +112,7 @@ const ACTION_TEXT = {
   push: () => 'Review diff & push',
   approval: (a) => `Approve ${a.toolName}`,
   driven: () => 'You have the wheel',
+  conversation: (a) => a.label,
   child: (a) => `${a.title}: ${a.text}`,
 };
 

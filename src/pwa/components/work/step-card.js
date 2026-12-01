@@ -12,6 +12,8 @@ import { stepFeedHtml } from './wheel-toggle.js';
 import { sessionsApi } from '../../net/sessions.js';
 import { waitSessionLabel, openWaitStepSession, isSessionStep, isWaitStep, sessionDoneComposerHtml, markSessionDone } from './wait-session.js';
 import { nav } from '../../state/nav.js';
+import { authorDraftView } from '../../vm/author-draft.js';
+import { authorDraftPaneHtml, bindAuthorDraftPane } from './author-draft-pane.js';
 
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
 
@@ -137,6 +139,8 @@ function actionFor(job, s) {
   // An orchestrated step's affordances (gate, message, mark-resolved) all live in its
   // own card, which owns the wiring too.
   if (s.type === 'orchestrated') return '';
+  // Only the draft pane's Approve resolves a conversational step.
+  if (s.conversational) return '';
   if ((isSessionStep(s) || isWaitStep(s)) && s.state === 'waiting') {
     return sessionDoneComposerHtml(s, 'data-step-action="resume"') + waitSessionButton(job, s);
   }
@@ -157,6 +161,17 @@ function actionFor(job, s) {
     return `<button class="o-btn o-btn--primary" data-step-action="resolve">Resolve</button>`;
   }
   return '';
+}
+
+// A conversational step: its conversation beside the newest draft (stacked under it on a
+// phone). Settled, the approved draft stands in for the Findings its output would otherwise be.
+function conversationHtml(job, s) {
+  const settled = isTerminalStep(s);
+  const working = s.state === 'running' || !!(s.sessionId && sessions.getSlice(s.sessionId)?.thinking);
+  const view = authorDraftView(s, { working, conversational: true });
+  const pane = `<div class="ad-pane">${authorDraftPaneHtml(view, { jobId: job.id, stepId: s.id, settled })}</div>`;
+  if (settled) return stepFeedHtml(job, s) + (s.authorDraft ? pane : '');
+  return `<div class="ad-split"><div class="ad-convo">${stepFeedHtml(job, s)}</div>${pane}</div>`;
 }
 
 // ── Timeline rendering (Tracked drill-in) ───────────────────────────────
@@ -328,7 +343,8 @@ export function renderTimelineStep(job, s, index, groupPos, opts = {}) {
   const tone = dotTone(s);
   const title = s.title || s.type;
   const desc = descriptionFor(s);
-  const output = (s.type === 'action' && s.output) ? renderMarkdown(s.output) : '';
+  const convo = s.type === 'action' && !!s.conversational;
+  const output = (s.type === 'action' && s.output && !convo) ? renderMarkdown(s.output) : '';
   // Findings are the long tail of a step — collapse them once the step is done so
   // the timeline reads as a compact list of names/descriptions, expandable on demand.
   // Live/failed steps stay open (you're actively reading the result). Native
@@ -356,7 +372,7 @@ export function renderTimelineStep(job, s, index, groupPos, opts = {}) {
           ${waitBlockHtml(s)}
           ${childJobHtml(s)}
           ${draftsHtml(s)}
-          ${orchestrated ? '' : stepFeedHtml(job, s)}
+          ${orchestrated ? '' : convo ? conversationHtml(job, s) : stepFeedHtml(job, s)}
           ${orchestrated ? renderOrchestratedCard(s, { job, launch }) : ''}
           ${output ? `<details class="plan-findings tl-findings"${findingsOpen ? ' open' : ''}><summary class="tl-findings-sum"><span class="plan-findings-label o-microhead">Findings</span><span class="tl-findings-caret" aria-hidden="true">▾</span></summary><div class="step-findings md-body">${output}</div></details>` : ''}
           ${action ? `<div class="step-actions">${action}</div>` : ''}
@@ -399,6 +415,7 @@ export function wireTimelineStep(el, job, s) {
   });
   pendingDrafts(s).forEach((d) => wireWriteDraft(el, { jobId: job.id, stepId: s.id, draft: d }));
   if (s.type === 'orchestrated') wireOrchestratedCard(el, s, { job });
+  if (s.type === 'action' && s.conversational) bindAuthorDraftPane(el, job.id, s.id);
 }
 
 export function computeGroupPositions(steps) {

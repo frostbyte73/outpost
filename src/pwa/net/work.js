@@ -7,7 +7,8 @@ async function request(path, init = {}) {
   });
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`work api ${res.status}: ${text.slice(0, 200)}`);
+    // `reason` is the daemon's own plain-text refusal, for a caller that shows it as-is.
+    throw Object.assign(new Error(`work api ${res.status}: ${text.slice(0, 200)}`), { status: res.status, reason: text.slice(0, 200) });
   }
   if (res.status === 204) return null;
   return res.json();
@@ -44,6 +45,7 @@ export const workApi = {
   cancelStep(id, stepId)           { return request(`${stepPath(id, stepId)}/cancel`, { method: 'POST', body: '{}' }); },
   reorderSteps(id, ids)            { return request(`${jobPath(id)}/steps/reorder`, { method: 'POST', body: JSON.stringify({ ids }) }); },
   resolveStep(id, stepId, payload) { return request(`${stepPath(id, stepId)}/resolve`, { method: 'POST', body: JSON.stringify(payload ?? {}) }); },
+  approveAuthorDraft(id, stepId, version) { return request(`${stepPath(id, stepId)}/approve-draft`, { method: 'POST', body: JSON.stringify({ version }) }); },
   retryStep(id, stepId, note)      { return request(`${stepPath(id, stepId)}/retry`, { method: 'POST', body: JSON.stringify(note ? { note } : {}) }); },
   tickNow(id)                      { return request(`${jobPath(id)}/tick`, { method: 'POST', body: '{}' }); },
   rerunLatest(id)                  { return request(`${jobPath(id)}/rerun-latest`, { method: 'POST', body: '{}' }); },

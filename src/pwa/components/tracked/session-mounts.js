@@ -10,6 +10,7 @@
 import { mountInlineSession } from '../work/inline-session.js';
 import { mountSessionView } from '../session-view/index.js';
 import { inlineWaitSession } from '../work/wait-session.js';
+import { conversationSessionId } from '../../vm/author-draft.js';
 
 const mountsByJob = new Map();
 
@@ -118,6 +119,9 @@ export function createInlineMounts() {
       for (const s of job.steps ?? []) {
         const wait = inlineWaitSession(s);
         if (wait) waitCwds.set(wait.id, wait.cwd);
+        // A live conversational step's session is the user's to talk to, the same full view.
+        const convo = conversationSessionId(s);
+        if (convo) drivenIds.add(convo);
       }
 
       const scope = root.closest('[data-tl-job]');

@@ -1,7 +1,7 @@
 // View-model for a conversational step's latest draft. Pure: callers pass the step in.
 
 // Same scan as draftDiagramSources in src/work/author-draft.ts — keep the two in step.
-const D2_FENCE = /^```d2[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
+export const D2_FENCE = /^```d2[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm;
 const SHOT = /\/api\/screenshots\/[\w.-]+\.png/g;
 
 function kindOf(path) {
@@ -78,4 +78,11 @@ export function authorDraftView(step, { working, conversational }) {
 export function conversationalLabel(step) {
   const v = step?.authorDraft?.version;
   return v != null ? `Draft v${v} ready` : 'Waiting on you';
+}
+
+// The session a live conversational step talks through; it mounts as a full session view.
+export function conversationSessionId(s) {
+  if (s?.type !== 'action' || !s.conversational || s.cancelled || s.failure) return null;
+  if (s.state !== 'waiting' && s.state !== 'running') return null;
+  return s.sessionId ?? null;
 }

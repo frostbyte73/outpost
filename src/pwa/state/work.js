@@ -138,6 +138,12 @@ export const work = {
   async cancelStep(id, stepId)   { return call(() => workApi.cancelStep(id, stepId)); },
   async reorderSteps(id, ids)    { return call(() => workApi.reorderSteps(id, ids)); },
   async resolveStep(id, stepId, payload) { return call(() => workApi.resolveStep(id, stepId, payload)); },
+  // Not through call(): a refusal is the pane's to show, not the store's error banner.
+  async approveAuthorDraft(id, stepId, version) {
+    const res = await workApi.approveAuthorDraft(id, stepId, version);
+    if (res?.job) store.set((s) => mergeOne(s, res.job));
+    return res;
+  },
   async retryStep(id, stepId, note) { return call(() => workApi.retryStep(id, stepId, note)); },
   async rerunLatest(id)          { return call(() => workApi.rerunLatest(id)); },
   async resumeStalled(id)        { return call(() => workApi.resumeStalled(id)); },

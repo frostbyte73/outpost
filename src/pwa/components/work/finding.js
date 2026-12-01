@@ -34,7 +34,7 @@ function topic(key, title, html) {
 // The daemon paints the diagram in these tokens (D2_SLOTS in src/work/plan-diagram.ts), read off
 // <html> at paint time, so it matches whichever theme + mode is showing.
 export const DIAGRAM_TOKENS = ['bg', 'bg-elev', 'bg-elev-2', 'line', 'line-soft', 'text', 'text-mute', 'text-dim', 'accent', 'accent-2'];
-const diagramSrc = (url) => {
+export const diagramSrc = (url) => {
   const root = document.documentElement;
   const css = getComputedStyle(root);
   const params = new URLSearchParams({ theme: root.dataset.theme ?? '' });

@@ -21,6 +21,8 @@ import { actionCategory, actionDisplayName } from '../work/action-icon.js';
 import { openAddStepDialog } from '../work/add-step-dialog.js';
 import { waitSessionLabel, openWaitStepSession, sessionDoneComposerHtml, markSessionDone } from '../work/wait-session.js';
 import { mountSessionView } from '../session-view/index.js';
+import { authorDraftView } from '../../vm/author-draft.js';
+import { authorDraftPaneHtml, bindAuthorDraftPane } from '../work/author-draft-pane.js';
 import { sessionsApi } from '../../net/sessions.js';
 import { openSession } from '../../app-bridge.js';
 import { wireAutogrow } from '../../utils/autogrow.js';
@@ -65,6 +67,13 @@ const ACTION_HTML = {
   },
   stall(job, a) {
     return `<div class="ckb-body-actions"><button type="button" class="o-btn o-btn--primary" data-ckb-body="${a.auth ? 'sign-in' : 'resume-stalled'}">${a.auth ? 'Sign in' : 'Resume'}</button></div>`;
+  },
+  conversation(job, a) {
+    const view = authorDraftView(stepOf(job, a.stepId), { working: false, conversational: true });
+    return `<div class="ad-split">
+        ${a.sessionId ? `<div class="ad-convo"><div class="ckb-session" data-ckb-session="${escapeHtml(a.sessionId)}"></div></div>` : ''}
+        <div class="ad-pane">${authorDraftPaneHtml(view, { jobId: job.id, stepId: a.stepId })}</div>
+      </div>`;
   },
   driven(job, a) {
     return `<div class="ckb-body-actions"><button type="button" class="o-btn o-btn--default sm" data-ckb-body="hand-back" data-session-id="${escapeHtml(a.sessionId)}">Hand back</button></div>
@@ -216,6 +225,7 @@ function wireAction(wrap, job, a, sessionMounts) {
     wirePlanActions(wrap, job);
     wirePlanPreapprovals(wrap, `plan:${job.id}`);
   }
+  if (a.kind === 'conversation') bindAuthorDraftPane(wrap, job.id, a.stepId);
   if (a.kind === 'draft') {
     const draft = (stepOf(job, a.stepId)?.drafts ?? []).find((d) => d.id === a.draftId);
     if (draft) wireWriteDraft(wrap, { jobId: job.id, stepId: a.stepId, draft });

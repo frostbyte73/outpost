@@ -1,5 +1,6 @@
 import { escapeHtml } from '../session-view/html.js';
 import { inlineWaitSession, waitSessionOpening } from './wait-session.js';
+import { conversationSessionId } from '../../vm/author-draft.js';
 
 // Is the user driving this session right now? Server-derived (job.live.interactiveSessionIds,
 // see src/work/job-liveness.ts) rather than client state, so every surface showing the job
@@ -48,8 +49,18 @@ export function stepFeedHtml(job, s, foot = '') {
     </div>${foot}`;
   }
   if (!s.sessionId) return foot;
-  const driven = isDriven(job, s.sessionId);
   const attrs = ` data-session-id="${escapeHtml(s.sessionId)}" data-step-id="${escapeHtml(s.id)}"`;
+  // A conversational step is already the user's to talk to, so it never offers the wheel (the
+  // daemon refuses it with a 409): live, it's a full session view; settled, a tail with no toggle.
+  if (s.conversational) {
+    if (!conversationSessionId(s)) return `<div class="step-inline-session-mount"${attrs}>${foot}</div>`;
+    return `
+    <div class="step-drive">
+      <div class="step-drive-bar"><span class="step-drive-label">Conversation</span></div>
+      <div class="step-inline-session-mount step-inline-session-mount--driven"${attrs}></div>
+    </div>${foot}`;
+  }
+  const driven = isDriven(job, s.sessionId);
   if (!driven) {
     return `<div class="step-inline-session-mount"${attrs} data-wheel-session="${escapeHtml(s.sessionId)}">${foot}</div>`;
   }

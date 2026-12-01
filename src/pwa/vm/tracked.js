@@ -2,6 +2,7 @@
 // single "what should the user do next" focus action for a job's right rail.
 
 import { needsYou, stepNeedsYou, hasUnapprovedDraft, isTerminalStep, isTerminalJob, draftAwaitsUser } from './work-predicates.js';
+import { conversationalLabel } from './author-draft.js';
 
 const NO_LIVE = { orchestrator: false, stepIds: [] };
 
@@ -151,6 +152,15 @@ export function focusAction(job) {
           ? (step.gate?.question || `${step.title} is holding a move that needs your OK.`)
           : `${step.title} is an external write that needs your OK before it runs.`,
         cta: { label: 'Review', action: 'review-gate', stepId: step.id },
+      };
+    }
+    if (step.conversational) {
+      return {
+        title: conversationalLabel(step),
+        description: step.authorDraft
+          ? `${step.title} — read the draft and approve it, or reply to change it.`
+          : `${step.title} — Claude is waiting on your reply.`,
+        cta: { label: step.authorDraft ? 'Review draft' : 'Reply', action: 'review-draft', stepId: step.id },
       };
     }
     if (step.action === 'meta.session') {

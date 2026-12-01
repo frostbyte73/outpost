@@ -9,6 +9,7 @@
 
 import { stepNeedsYou, hasUnapprovedDraft, isTerminalJob } from './work-predicates.js';
 import { implementAwaitingPush, stallText } from './tracked.js';
+import { conversationalLabel } from './author-draft.js';
 
 // stepNeedsYou flags three shapes: a step parked on an explicit voluntary gate, a step (or
 // one of its dispatches) holding an unapproved write draft, and a meta.session the user is
@@ -20,6 +21,7 @@ export function stepWaitPill(s) {
     return { label: s.type === 'orchestrated' ? 'Approve move' : 'Approve write', variant: 'gate' };
   }
   if (s.type === 'action' && s.action === 'meta.wait') return { label: 'On hold', variant: 'gate' };
+  if (s.type === 'action' && s.conversational) return { label: conversationalLabel(s), variant: 'gate' };
   return { label: 'Your turn', variant: 'gate' };
 }
 
