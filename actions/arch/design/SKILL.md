@@ -1,6 +1,6 @@
 ---
 name: arch.design
-description: Decide a project's architecture for docs/projects/<slug>/ — architecture.md (C4 context and container views in d2, key interfaces and where each lives, ≤ ~150 lines), ADRs in decisions/ numbered on from the highest existing one (always one for the stack choice, naming at least two alternatives and why each lost), and fitness functions as plain-sh checks under scripts/fitness/ run by a .github/workflows/fitness.yml it creates, so violating one fails CI. Reads brief.md (required) plus features.json, DESIGN.md, ux-flows.md, gameplay.md and any arch.spike answers, citing each spike in the ADR it bears on. Conversational — the user talks to it in the step and approves the architecture, so it asks what only the user can settle in the conversation. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
+description: Legacy — kept only for jobs planned before the project map; new planning uses project.structure, project.review and project.elaborate. Decide a project's architecture for docs/projects/<slug>/ — architecture.md (C4 context and container views in d2, key interfaces and where each lives, ≤ ~150 lines), ADRs in decisions/ numbered on from the highest existing one (always one for the stack choice, naming at least two alternatives and why each lost), and fitness functions as plain-sh checks under scripts/fitness/ run by a .github/workflows/fitness.yml it creates, so violating one fails CI. Reads brief.md (required) plus features.json, DESIGN.md, ux-flows.md, gameplay.md and any arch.spike answers, citing each spike in the ADR it bears on. Conversational — the user talks to it in the step and approves the architecture, so it asks what only the user can settle in the conversation. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
 outpost:
   kind: action
   category: arch
@@ -9,6 +9,7 @@ outpost:
   permissions: [read, pull]
   timeout_sec: 1800
   retries: 0
+  plannable: false
   conversational: true
 ---
 
@@ -21,7 +22,7 @@ the decisions as ADRs, the rules they imply as checks CI runs. Read-only: never 
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md
+cat ~/.outpost/actions/SHARED-project-folder-legacy.md
 cat ~/.outpost/actions/SHARED-d2-diagrams.md
 ```
 

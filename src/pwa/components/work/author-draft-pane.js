@@ -6,6 +6,7 @@ import { work } from '../../state/work.js';
 import { renderMarkdown } from '../../markdown.js';
 import { diagram } from './finding.js';
 import { escapeHtml } from '../../util.js';
+import { bindMockups, changesHtml, checklistHtml, mockupsHtml, storyMapHtml } from './project-draft-panels.js';
 
 // UI mode, not job state: which tab is open and the last refusal both outlive the repaint a
 // draft or a refetch triggers.
@@ -48,13 +49,19 @@ function panelHtml(tab, ids, counter) {
   if (tab.kind === 'markdown') return markdownHtml(tab, ids, counter);
   if (tab.kind === 'features') return featuresHtml(tab.rows);
   if (tab.kind === 'image') return imagesHtml(tab.images ?? []);
+  if (tab.kind === 'storymap') return storyMapHtml(tab.map);
+  if (tab.kind === 'changes') return changesHtml(tab.changes);
+  if (tab.kind === 'checklist') return checklistHtml(tab.checklist);
+  if (tab.kind === 'mockups') return mockupsHtml(tab.mockups, ids);
   return `<pre class="md-pre"><code>${escapeHtml(tab.content)}</code></pre>`;
 }
 
 function approveHtml(view, { settled }) {
   if (settled || view.version == null) return '';
   const label = `Approve draft v${view.version}`;
-  const hint = view.approvable ? '' : '<span class="field-hint">Claude is replying — approve once it finishes.</span>';
+  const hint = view.approvable ? ''
+    : view.blockers ? `<span class="field-hint">${view.blockers} item${view.blockers === 1 ? '' : 's'} on the checklist block approve.</span>`
+      : '<span class="field-hint">Claude is replying — approve once it finishes.</span>';
   return `${hint}<button type="button" class="o-btn o-btn--primary" data-author-draft="approve"
     data-version="${view.version}"${view.approvable ? '' : ' disabled'}>${escapeHtml(label)}</button>`;
 }
@@ -73,7 +80,7 @@ export function authorDraftPaneHtml(view, ids) {
   const sel = tabs.some((t) => tabKey(t) === openTab.get(k)) ? openTab.get(k) : (tabs[0] && tabKey(tabs[0]));
   const strip = tabs.length > 1
     ? `<div class="ad-tabs" role="tablist">${tabs.map((t) => `<button type="button" role="tab" class="o-chip${tabKey(t) === sel ? ' is-selected' : ''}"
-        aria-selected="${tabKey(t) === sel}" data-ad-tab="${escapeHtml(tabKey(t))}" title="${escapeHtml(tabKey(t))}"><span>${escapeHtml(t.name)}</span></button>`).join('')}</div>`
+        aria-selected="${tabKey(t) === sel}" data-ad-tab="${escapeHtml(tabKey(t))}" title="${escapeHtml(t.path && !t.path.startsWith('#') ? t.path : t.name)}"><span>${escapeHtml(t.name)}</span></button>`).join('')}</div>`
     : '';
   const counter = { n: 0 };
   const panels = tabs.map((t) => `<div class="ad-panel" role="tabpanel" data-ad-panel="${escapeHtml(tabKey(t))}"${tabKey(t) === sel ? '' : ' hidden'}>${panelHtml(t, ids, counter)}</div>`).join('');
@@ -143,6 +150,7 @@ export function bindAuthorDraftPane(root, jobId, stepId) {
   pane.querySelectorAll('[data-ad-tab]').forEach((b) => {
     b.addEventListener('click', (e) => { e.stopPropagation(); selectTab(pane, k, b.getAttribute('data-ad-tab')); });
   });
+  bindMockups(pane);
   pane.querySelector('[data-author-draft="approve"]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     void approve(pane, e.currentTarget, jobId, stepId);

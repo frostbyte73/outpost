@@ -85,13 +85,25 @@ Read `cat ~/.outpost/actions/SHARED-lean-code.md` and `cat ~/.outpost/actions/SH
 
 Don't expand scope. A bug fix fixes the bug; it doesn't refactor the surrounding function. If you spot something else worth changing while you're in there, mention it in your final summary — don't bundle it into the diff.
 
-**Never change a `passes` value in a project's `features.json`**, however sure you are the feature works — unless this round is committing a `project.accept-milestone` output's `files[]` byte for byte. Only that evaluator decides a feature passes (`SHARED-project-folder.md`).
+**Never write a pass into a project's `acceptance/` files (or an older project's `features.json`)**, however sure you are the feature works — unless this round is committing a `project.accept-milestone` output's `files[]` byte for byte. Only that evaluator decides a feature passes (`SHARED-project-folder.md`).
 
 **When the goal is (or needs) a dependency change, make it — that's implementation, not a separate errand.** Update the manifest and lockfile with the ecosystem's own tooling — `go get <module>@<version>` then `go mod tidy`, `cargo add <crate>@<version>` / `cargo update -p <crate>`, `uv add '<pkg>==<version>'` (quote any specifier containing `>`, or the shell reads it as a redirect), `npm install <pkg>@<version>`, `yarn add` — never by hand-editing a lockfile, and build/test against the new version before you report. Run these from the worktree root, plain: a flag that redirects the command at another manifest or output dir (`--manifest-path`, `--project`, `--target-dir`, `-C`, `--directory`) is denied, because it would write outside the worktree you own. A bump you leave for "someone else" is half a step, and the controller has nowhere to put the other half.
 
 **When the dependency is vendored as a git submodule, bumping it is also yours** — that's a gitlink move, and it has a specific sanctioned sequence (`git update-index --cacheinfo`, NOT `git -C <path> checkout`, which is denied). Read `cat ~/.outpost/actions/SHARED-submodules.md` before your first attempt, not after it fails.
 
 Run the project's tests at least once before declaring done. If the repo has linting or type-checking, run that too. The command lives in the repo's `CLAUDE.md` / `README.md` / `package.json` scripts — use what the repo defines, not a guess, and call it through that entrypoint with file arguments (`npm run test:unit -- <files>`), never the underlying runner directly (`npx vitest run`, `npx playwright test` are denied).
+
+### Approved mockups are the target
+
+When the brief or spec points at a project folder with mockups — `docs/projects/<slug>/mockups/<S-id>.html`
+for a screen this round builds — the approved mockup is what the screen must look like, in every
+state it has (`<section data-state="…">`), at every width. Read it, and `DESIGN.md` and
+`tokens.json` beside it; map its `var(--color-…)`/`var(--font-…)` to the app's own tokens, which
+`tokens.json` is the source of. Match layout, hierarchy, content and every state. You may reuse
+its structure; you don't have to copy its markup. When something in it can't be built as drawn,
+or doesn't work once the screen is interactive, build the closest thing that does, update the
+mockup in the same change to match, and say why in your report — the next planning step shows
+the user the old and new side by side.
 
 ## Step 2a — When this round is addressing review findings
 
@@ -219,7 +231,7 @@ It is a commit message, not a report. Different rules from `implementation`:
 - Plain text. No markdown headers, no bullet lists, no code fences.
 - Don't add a `Closes <TICKET>` trailer. This step is usually one of several on the ticket, so the claim would be false — the ticket link lives on the PR, not on each commit.
 - Nothing about the process: no "as requested", no "addresses the review comment", no mention of Outpost, the step, or yourself.
-- **Landing a `project.accept-milestone` output** is the one exception to the no-list rule: the body has one line per feature the output flipped to true, its id then its evidence refs, so `git log` on `features.json` shows why each flag was set.
+- **Landing a `project.accept-milestone` output** is the one exception to the no-list rule: the body has one line per feature the output flipped to true, its id then its evidence refs, so `git log` on `acceptance/` shows why each pass was recorded.
 
 Skip the key entirely on a round that changed no files. A stale message is worse than none — the daemon drops this artifact the moment the user commits, precisely so the next round starts from a blank box rather than the last round's text.
 

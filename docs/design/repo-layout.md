@@ -45,6 +45,7 @@ src/
     {git,jobs,sessions,projects,push,runs,schedules,meta,util,actions,preferences,update}.ts
     action-revisions.ts, schedule-edits.ts
     screenshots.ts         # GET /api/screenshots/:name — outpost-screenshot's default outputs, by exact name only
+    mockups.ts             # GET …/steps/:stepId/mockup/<screen>.{png,html} — a matrix cell, or the sandboxed click-through
   session/               # session lifecycle
     session-{manager,store}.ts, stream-json.ts, event-log.ts, attachments.ts
   work/                  # job orchestration
@@ -93,8 +94,17 @@ src/
   steps/                 # step handlers: action.ts, orchestrated{,-policy,-inbox}.ts
     visual-loop.ts         # the visual lens's score ledger: best pass, when the loop ends, whether the best was kept
     ux-lens.ts             # whether the planner asked for the ux lens
-    readiness.ts           # turns a project.check-readiness FAIL into a step failure that stops the job
     conversational.ts      # conversational steps: drafts, approve, the running/waiting flips (WorkEngine delegates)
+  projects/              # the project map (project-planning.md)
+    map-model.ts           # map.json: kinds and field specs, parse + migrate, canonical render
+    map-ops.ts             # upsert/drop/concern ops: id allocation, level ownership, the per-op refusals
+    map-check.ts           # the L1/L2/L3/mockups completeness gates that block an Approve
+    concerns.ts            # loads config/project-concerns.json, the checklist each level settles
+    project-draft.ts       # operation-based drafts: apply a delta, materialise {slug, files}, finalise on Approve
+    project-base.ts        # the folder's newest approved copy: the base ref overlaid by earlier steps' outputs
+    project-step.ts        # where a step meets the draft model: its slug/milestone, revise, approve, headless output
+    map-query.ts           # query_project_map's views, and diffMaps for the changed-since view
+    mockups.ts             # _tokens.css from tokens.json, one-state render html, the literal-style check
   jobs/                  # lifecycle.ts
 
   pwa/                   # static client (plain ES modules, no bundler); DESIGN.md lives here

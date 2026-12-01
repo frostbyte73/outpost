@@ -1,65 +1,50 @@
 ---
 name: design.language
-description: Write a project's visual language for docs/projects/<slug>/ — a DESIGN.md of at most ~150 lines of checkable rules (a value, a ratio, a count or a ban, never "be clean") and banned defaults, plus tokens.json in W3C DTCG format (OKLCH colours, type and spacing scales, light and dark sets) — and render one style tile in light and dark. In art-bible mode, for a game, DESIGN.md is an art bible (palette, shape language, sprite/tile scale, animation and HUD rules) and the tile shows sample sprites and a HUD. Conversational — the user talks to it in the step, sees the tile beside the draft and approves it, so it asks what only the user can settle in the conversation. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
+description: Write a ui or game project's visual language for docs/projects/<slug>/ in the direction its explore spike chose — DESIGN.md of at most ~150 lines of checkable rules (a value, a ratio, a count or a ban) and banned defaults, tokens.json in W3C DTCG format (OKLCH colours with computed contrast, type and spacing scales, light and dark sets), the component kit (mockups/_kit.html, every L2 component in every state) and high-fidelity mockups of the 2-3 key screens, so the user approves the look on real screens. For a game, DESIGN.md is an art bible and the kit holds HUD parts, menus and sample sprites. Conversational; plan it after project.structure and before the first milestone with UI. Read-only.
 outpost:
   kind: action
   category: design
   side_effects: none
   runner: claude
   permissions: [read]
-  timeout_sec: 1800
+  timeout_sec: 2700
   retries: 0
   conversational: true
+  project_model:
+    levels: [L2, L3]
+    gate: none
+  writes: ["{folder}/DESIGN.md", "{folder}/tokens.json", "{folder}/experience.md", "{folder}/mockups/*.html"]
 ---
 
 # design.language
 
-Write the language every later screen or sprite of the project is checked against, and show it
-as a rendered tile. Read-only: never edit, never post.
+Turn the direction the user chose into rules a build can be checked against, and show it on the
+project's own screens — not on a style tile. Read-only: never edit, never post.
 
 ## Step 1 — Read
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md
-cat ~/.outpost/actions/SHARED-banned-defaults.md
-cat ~/.outpost/actions/SHARED-screenshots.md
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-banned-defaults.md ~/.outpost/actions/SHARED-screenshots.md
 ```
 
-Load the submit tools now — the failure paths in Steps 1 and 5 need `submit_step_failed`:
-
 ```
-ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 4 })
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__query_project_map,mcp__outpost__render_mockup,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 6 })
+mcp__outpost__query_project_map({ jobId, stepId, query: "map" })
 ```
 
 | Input | Required | Meaning |
 |---|---|---|
 | `slug` | yes | Folder name under `docs/projects/`. |
-| `mode` | no | `ui` or `art-bible`. Inferred in Step 2 when absent. |
-| `context` | no | A brand colour, a reference look, the target platform — anything the planner knows. |
+| `context` | no | A brand colour, a reference look, the target platform. |
 
-Then read, newest copy first per the shared doc:
+Read `brief.md`, `experience.md` (the experience goals, principles and banned defaults structure
+set), `spikes/look.md` (the chosen direction — its verdict is your brief), `gameplay.md` for a
+game, and the profile docs. The map's screens and components are what the kit and the key
+screens cover, under their ids and names. The mode is `art-bible` when the profiles include
+`game`, else `ui`. A revision starts from the newest `DESIGN.md`, `tokens.json` and kit.
 
-- `brief.md`. Without one in `previousSteps` or the checkout, call `submit_step_failed`
-  naming `docs/projects/<slug>/brief.md`.
-- `features.json`, when there is one: what the product does, so the rules cover what it needs.
-- `ux-flows.md`, when there is one: its Screens and Component states decide which components
-  the rules and the tile cover, under the names it gives them.
-- `gameplay.md`, when there is one: its mechanics decide which sprites the tile shows, and its
-  distances, stated in tiles, are what the sprite and tile scale has to fit.
-- An earlier `design.language` output in `previousSteps`, or your own
-  `previousAttempts[].lastDraft`. Either makes this run a **revision**: start from the newest
-  `DESIGN.md` and `tokens.json`, keep what they settled (*Conversational authoring* in the
-  shared doc).
-
-In an existing repo with a UI, skim its styles so the language doesn't contradict them.
-
-## Step 2 — Pick the mode
-
-`inputs.mode` when given. Otherwise `art-bible` when the brief describes a game (play, levels,
-a player character, sprites), else `ui`. Say in `summary` which applied and why.
-
-## Step 3 — Write `tokens.json`
+## Step 2 — Write `tokens.json`
 
 W3C DTCG format. The shape, shortened — real values come from the brief:
 
@@ -98,7 +83,7 @@ W3C DTCG format. The shape, shortened — real values come from the brief:
   HUD/menu dark theme or a night palette), `space` holds the tile grid and HUD margins, and
   `font` the HUD type.
 
-## Step 4 — Write `DESIGN.md`
+## Step 3 — Write `DESIGN.md`
 
 At most 150 lines: a one-line title, then each section's rules within 20 lines, at most 7
 sections — count each section's lines as you write it. Each section is a list of rules, and
@@ -132,8 +117,8 @@ its C (chroma) until the command stops erroring, and put that value in `tokens.j
 - **Motion** — durations from `duration.*`, the easing, and what `prefers-reduced-motion`
   turns off.
 - **Components** — the states every interactive component has (default, hover, focus-visible,
-  disabled, plus empty/loading/error where it shows data) and the focus-ring spec. With a
-  `ux-flows.md`, name its components as it does.
+  disabled, plus empty/loading/error where it shows data) and the focus-ring spec, each
+  component named by its map id and name (`K-book-row`, Book row).
 - **Banned defaults** — below.
 
 **art-bible mode:**
@@ -162,89 +147,53 @@ written for Outpost's own PWA: translate its Outpost-only entries (`ui:check`, `
 art-bible mode add the game tells: mixed pixel densities, non-integer scaling, a glow-gradient
 UI, silhouettes that don't read, placeholder art labels, HUD text under the minimum.
 
-## Step 5 — Render the tile
+## Step 4 — Build the kit and the key screens
 
-Build one self-contained HTML document from the tokens: CSS custom properties, the light set
-by default and the dark set under `@media (prefers-color-scheme: dark)`. No JavaScript, no
-external requests, system font stacks only — a web font named in the tokens falls back, and
-`summary` says so.
+**`mockups/_kit.html`** — one page, every component in the map in every state it has (default,
+hover, focus-visible, disabled, and empty/loading/error where it shows data), each wrapped in an
+element with `data-component="<K-id>"` and labelled with its name. In art-bible mode it also
+holds 4-6 sample sprites at their stated scale on the tile grid, the HUD parts and the menus.
 
-- **ui** — palette swatches labelled with token name and OKLCH value; a type specimen per
-  scale step; a bar per `space.*` step; a radius sample; and a small component set built from
-  the tokens: primary and secondary buttons in default, hover-styled and focus states, a text
-  input with an error state, a list row or card, an empty state.
-- **art-bible** — palette swatches by role; 4-6 sample sprites in inline SVG at the stated
-  scale on a tile-grid background (the player, an enemy, a terrain tile, a pickup, a hazard);
-  a HUD mock over a strip of sample playfield; a frame strip for one animation.
+**The key screens** — the 2-3 screens the main activities centre on, as
+`mockups/<S-id>.html`, each a `<section data-state="populated">` (and `empty` where the first
+run lands there), with real copy and realistic data. A game's play screen shows the HUD over a
+representative still of play.
 
-With a `ux-flows.md`, the ui component set is its components, most-used first, under its
-names, and the HUD mock is its play screen's HUD. With a `gameplay.md`, the sample sprites are
-the ones its Mechanics and Vertical slice name.
+Both follow the mockup format in `design.mockups`: `<link rel="stylesheet" href="_tokens.css">`
+(the daemon generates it from `tokens.json` — never write it), colours and type only through
+`var(--color-<role>)`, `var(--font-…)`, images as inline SVG or `data:` URIs, no network. Look at
+your own work before asking:
 
 ```
-ToolSearch({ query: "select:mcp__outpost__render_tile", max_results: 1 })
-mcp__outpost__render_tile({ html: "<!doctype html>…", width: 1200, height: 900 })
+mcp__outpost__render_mockup({ jobId, stepId, screen: "_kit", width: "1440", theme: "dark" })
+mcp__outpost__render_mockup({ jobId, stepId, screen: "S-library", state: "populated", width: "375", theme: "light" })
 ```
 
-Raise `height` (up to 2400) if the content doesn't fit — the capture is exactly the viewport.
-An error naming a request or the 256 KiB cap: inline or trim the HTML and call again. Any other
-error (Chromium or Playwright missing): call `submit_step_failed` with its message — the
-user approves the language by looking at the tile, so there is nothing to approve without one.
+Read the PNG each returns and fix clipped text, overlap, sideways scroll and banned defaults.
 
-Re-render the tile whenever a revision changes a token, so the draft never shows a stale one.
-
-## Step 6 — Check, submit a draft, then wait
-
-Before submitting, check each of these and fix what fails:
+## Step 5 — Check, submit, then wait
 
 - Every section of `DESIGN.md` is within its 20 lines, so the file is within 150.
 - No rule is only an adjective; every colour it mentions is a `tokens.json` token.
 - `color.light` and `color.dark` have the same keys.
-- Every ratio `DESIGN.md` states is one the Step 4 command printed for the current token
-  values, in both sets, and meets its floor. Re-run it for any token you changed since.
-- With a `ux-flows.md`, every component name `DESIGN.md` or the tile uses is one it uses.
-- With a `gameplay.md`, the sprite sizes fit its distances (a 3-tile dash is visibly 3 tiles).
-- `files` has exactly two entries, `DESIGN.md` and `tokens.json`.
-
-`output` is a JSON string per `output.schema.json`:
-
-```json
-{
-  "slug": "space-game",
-  "mode": "art-bible",
-  "files": [
-    { "path": "docs/projects/space-game/DESIGN.md", "content": "# Space game — art bible\n\n## Palette\n…" },
-    { "path": "docs/projects/space-game/tokens.json", "content": "{\n  \"color\": {…}\n}\n" }
-  ],
-  "summary": "Art bible (the brief is a browser shooter); 16 px tiles, 6-colour palette. Tile:\n\n![Style tile — light](/api/screenshots/1795812345678-3fa9c01b.png)\n![Style tile — dark](/api/screenshots/1795812345679-9b0e44d1.png)",
-  "tile": { "light": "/api/screenshots/1795812345678-3fa9c01b.png", "dark": "/api/screenshots/1795812345679-9b0e44d1.png" }
-}
-```
+- Every ratio `DESIGN.md` states is one the Step 3 command printed for the current values, in
+  both sets, and meets its floor.
+- Every component in the map is in the kit; no kit or screen sets a literal colour or font.
 
 ```
-mcp__outpost__submit_step_draft({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
+mcp__outpost__submit_step_draft({ jobId, stepId,
+  files: [ DESIGN.md, tokens.json, mockups/_kit.html, mockups/<S-id>.html … ],
+  ops: [ { op: "concern", id: "tokens", state: "decided", ref: "tokens.json" } ],
+  summary: "…" })
 ```
 
-Then ask, in the conversation, only what the user alone can settle: a brand colour or
-reference look to match, a platform or input constraint that changes the layout or HUD, or a
-choice between two tones the brief supports equally. Decide everything else as a rule.
-
-After every answer or change the user asks for, revise, re-run the checks above (and the tile
-when a token changed) and submit a new draft. When the problem is in `brief.md`, call
-`submit_replan_request` naming the file, what is wrong and the change you suggest, per the
-shared doc. Never call `submit_step_output` and never say the language is finished: the
-user's Approve ends the step.
+Then ask only what the user alone can settle: does it look like the direction they chose, a
+brand colour or reference to match, a tone the brief supports two ways. After every answer,
+revise, re-check and submit a delta. Never call `submit_step_output`; the user's Approve ends
+the step.
 
 ## Before you exit — journal a blocker
 
 ```
-mcp__outpost__submit_journal({
-  action: "design.language", jobId: "<jobId>", stepId: "<stepId>",
-  outcome: "designed" | "blocked",
-  lesson: "<= 300 chars; concrete; what would surprise next-run-me?"
-})
+mcp__outpost__submit_journal({ action: "design.language", jobId, stepId, outcome: "designed" | "blocked", lesson: "<= 300 chars" })
 ```
-
-**Always journal a blocker** — a denied tool call, a render error, a missing or ambiguous
-envelope field, anything you had to work around. Name the exact command or field. Skip it when
-the run was unremarkable.

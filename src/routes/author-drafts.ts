@@ -4,11 +4,20 @@ import type { JobQueue } from '../work/work-queue.js';
 import type { WorkEngine } from '../work/engine.js';
 import { serializeJob } from '../work/job-liveness.js';
 import { draftDiagramSources, parseAuthorDraft } from '../work/author-draft.js';
+import { parseProjectOutput } from '../projects/project-draft.js';
 import { engagedRouter, readJsonObject, sendThemedDiagram } from './util.js';
 
 export interface AuthorDraftRoutesDeps {
   jobQueue: JobQueue;
   engine: WorkEngine;
+}
+
+// A project draft's paths were checked against its action's writes when it was stored.
+function draftFiles(action: string, output: string): Array<{ path: string; content: string }> | undefined {
+  const project = parseProjectOutput(output);
+  if (project) return project.files;
+  const parsed = parseAuthorDraft(action, output);
+  return typeof parsed === 'string' ? undefined : parsed.files;
 }
 
 const notFound = (res: ServerResponse): void => { res.statusCode = 404; res.end('not found'); };
@@ -38,8 +47,8 @@ export function registerAuthorDraftRoutes(server: Server, deps: AuthorDraftRoute
     const m = url.pathname.match(/^\/api\/work\/jobs\/([\w-][\w.-]*)\/steps\/([\w-]+)\/draft-diagram\/(\d+)\.svg$/);
     if (!m) { notFound(res); return; }
     const step = jobQueue.get(m[1]!)?.steps.find((s) => s.id === m[2]!);
-    const parsed = step?.type === 'action' && step.authorDraft ? parseAuthorDraft(step.action, step.authorDraft.output) : undefined;
-    const src = parsed && typeof parsed !== 'string' ? draftDiagramSources(parsed.files)[Number(m[3])] : undefined;
+    const files = step?.type === 'action' && step.authorDraft ? draftFiles(step.action, step.authorDraft.output) : undefined;
+    const src = files ? draftDiagramSources(files)[Number(m[3])] : undefined;
     if (!src) { notFound(res); return; }
     await sendThemedDiagram(res, src, url);
   }

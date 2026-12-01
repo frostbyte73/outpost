@@ -32,11 +32,11 @@ ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__submi
 | Input | Required | Meaning |
 |---|---|---|
 | `slug` | yes | The project folder, `docs/projects/<slug>/`. |
-| `milestone` | no | One roadmap milestone, e.g. `M4`. Without it, the whole project. |
+| `milestone` | no | One milestone, e.g. `M4`. Without it, the whole project. |
 
-Take the newest `roadmap.md` and `progress.md` (a `previousSteps` `files[]` entry, else the
-checkout). A `milestone` that isn't in `roadmap.md` fails the step with `submit_step_failed`,
-naming it.
+Take the newest `map.json` and `progress.md` (a `previousSteps` `files[]` entry, else the
+checkout); the milestones are `map.json`'s `milestones[]`. A `milestone` that isn't there fails
+the step with `submit_step_failed`, naming it.
 
 ## Step 2 — Find the runs
 
@@ -44,9 +44,10 @@ Read jobs with GETs only: `curl -s "$OUTPOST_API_URL/api/work/jobs"`, then
 `/api/work/jobs/<id>`. The files under `~/.outpost/jobs/` are the fallback.
 
 - **The parent job** is the one whose `meta.job` steps have an `inputs.title` starting with the
-  roadmap's milestone IDs. None found fails the step, naming the slug.
+  map's milestone IDs. None found fails the step, naming the slug.
 - **With `milestone`:** that milestone's `meta.job` step, the job its `childJobId` names, any
-  `meta.job` children nested under that one, and the parent's "Check M<n>" session after it.
+  `meta.job` children nested under that one, and the parent's `project.elaborate` step for the
+  milestone after it (where the user reviewed what it proved).
 - **Without it:** every milestone's child job, nested the same way, plus the parent's own steps.
 
 PRs and commits come from each step's `pr`, the links in `progress.md`, and `git log`.
@@ -54,9 +55,11 @@ PRs and commits come from each step's `pr`, the links in `progress.md`, and `git
 ## Step 3 — Collect what went wrong
 
 - **Steps:** `state` `failed`, `declined` or `replan_requested`; `failure` and earlier failed
-  attempts; `replanRequest`; `gateFeedback`; declined write drafts; and the `corrections`,
-  `note` or `report` of "Check M<n>", "Check the project" and "Resolve review flags" sessions
-  (an older job may also hold "Answer clarifications" and "Sign off docs/projects/<slug>/" ones).
+  attempts; `replanRequest`; `gateFeedback`; declined write drafts; the transcripts of the
+  planning conversations (`project.frame`, `project.structure`, `project.elaborate`,
+  `design.*`) for what the user corrected; `project.review` flags; and the `corrections`,
+  `note` or `report` of the "Check the project" session (an older job may also hold "Check
+  M<n>", "Resolve review flags", "Answer clarifications" and sign-off sessions).
 - **PRs:** `gh pr view <url> --json reviews,comments,commits` for review findings and fix-up
   commits.
 - **Journal:** `curl -s "$OUTPOST_API_URL/api/actions/<action>/journal"`, falling back to

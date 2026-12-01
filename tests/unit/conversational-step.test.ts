@@ -69,24 +69,24 @@ describe('conversational drafts', () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
     const output = draft('# Brief');
-    expect(await engine.onAuthorDraft(jobId, 's', output)).toBe(1);
+    expect((await engine.onAuthorDraft(jobId, 's', { output })).version).toBe(1);
     expect(stepOf(queue, jobId).authorDraft).toEqual({ version: 1, output, at: 1000 });
   });
 
   it('a second draft replaces the first as v2', async () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
-    await engine.onAuthorDraft(jobId, 's', draft('one'));
+    await engine.onAuthorDraft(jobId, 's', { output: draft('one') });
     const second = draft('two');
-    expect(await engine.onAuthorDraft(jobId, 's', second)).toBe(2);
+    expect((await engine.onAuthorDraft(jobId, 's', { output: second })).version).toBe(2);
     expect(stepOf(queue, jobId).authorDraft).toEqual({ version: 2, output: second, at: 1000 });
   });
 
   it('bad diagram keeps the previous draft', async () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
-    await engine.onAuthorDraft(jobId, 's', draft('one'));
-    await expect(engine.onAuthorDraft(jobId, 's', draft('```d2\na: @x\n```\n'))).rejects.toThrow('diagram 1 in');
+    await engine.onAuthorDraft(jobId, 's', { output: draft('one') });
+    await expect(engine.onAuthorDraft(jobId, 's', { output: draft('```d2\na: @x\n```\n') })).rejects.toThrow('diagram 1 in');
     expect(stepOf(queue, jobId).authorDraft?.version).toBe(1);
   });
 
@@ -94,22 +94,22 @@ describe('conversational drafts', () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
     const bad = JSON.stringify({ slug: 'x', files: [{ path: 'src/a.ts', content: '' }] });
-    await expect(engine.onAuthorDraft(jobId, 's', bad)).rejects.toThrow('path not allowed');
+    await expect(engine.onAuthorDraft(jobId, 's', { output: bad })).rejects.toThrow('path not allowed');
     expect(stepOf(queue, jobId).authorDraft).toBeUndefined();
   });
 
   it('draft refused on a non-conversational or settled step', async () => {
     const { engine, queue } = makeEngine();
     const other = seed(queue, engine, shapeStep({ action: 'read.investigate' }));
-    await expect(engine.onAuthorDraft(other, 's', draft('x'))).rejects.toThrow('submit_step_draft is only for conversational steps');
+    await expect(engine.onAuthorDraft(other, 's', { output: draft('x') })).rejects.toThrow('submit_step_draft is only for conversational steps');
     const settled = seed(queue, engine, shapeStep({ state: 'resolved' }));
-    await expect(engine.onAuthorDraft(settled, 's', draft('x'))).rejects.toThrow('the step has already settled');
+    await expect(engine.onAuthorDraft(settled, 's', { output: draft('x') })).rejects.toThrow('the step has already settled');
   });
 
   it('a draft from a session the step was retried away from during the render is dropped', async () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
-    const pending = engine.onAuthorDraft(jobId, 's', draft('stale'));
+    const pending = engine.onAuthorDraft(jobId, 's', { output: draft('stale') });
     queue.mutate(jobId, (j): JobRecord => ({ ...j, steps: [{ ...j.steps[0]!, sessionId: 'sess-2' } as ActionStep] }));
     await expect(pending).rejects.toThrow('this session no longer runs the step');
     expect(stepOf(queue, jobId).authorDraft).toBeUndefined();
@@ -118,9 +118,9 @@ describe('conversational drafts', () => {
   it('approve resolves with the draft output', async () => {
     const { engine, queue, closed } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
-    await engine.onAuthorDraft(jobId, 's', draft('one'));
+    await engine.onAuthorDraft(jobId, 's', { output: draft('one') });
     const v2 = draft('two');
-    await engine.onAuthorDraft(jobId, 's', v2);
+    await engine.onAuthorDraft(jobId, 's', { output: v2 });
     expect(engine.approveAuthorDraft(jobId, 's', 2)).toEqual({ ok: true });
     const step = stepOf(queue, jobId);
     expect(step.state).toBe('resolved');
@@ -132,8 +132,8 @@ describe('conversational drafts', () => {
   it('approve refuses a stale version', async () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
-    await engine.onAuthorDraft(jobId, 's', draft('one'));
-    await engine.onAuthorDraft(jobId, 's', draft('two'));
+    await engine.onAuthorDraft(jobId, 's', { output: draft('one') });
+    await engine.onAuthorDraft(jobId, 's', { output: draft('two') });
     const before = stepOf(queue, jobId);
     expect(engine.approveAuthorDraft(jobId, 's', 1)).toEqual({ ok: false, status: 409, reason: 'draft v2 is newer — review it first' });
     expect(stepOf(queue, jobId)).toEqual(before);
@@ -142,7 +142,7 @@ describe('conversational drafts', () => {
   it('approve refuses while a turn runs', async () => {
     const { engine, queue, setWorking } = makeEngine();
     const jobId = seed(queue, engine, shapeStep());
-    await engine.onAuthorDraft(jobId, 's', draft('one'));
+    await engine.onAuthorDraft(jobId, 's', { output: draft('one') });
     setWorking(true);
     expect(engine.approveAuthorDraft(jobId, 's', 1)).toEqual({ ok: false, status: 409, reason: 'wait for Claude to finish this turn' });
     expect(stepOf(queue, jobId).state).toBe('running');
@@ -360,11 +360,12 @@ describe('conversational replans and retries', () => {
 });
 
 describe('submit_step_draft tool', () => {
-  it('takes jobId, stepId and an output string', () => {
+  it('takes jobId, stepId and either an output string or a project delta', () => {
     const tool = OUTPOST_MCP_TOOLS.find((t) => t.name === 'submit_step_draft')!;
     const schema = tool.inputSchema as { properties: Record<string, { type: string }>; required: string[] };
-    expect(schema.required).toEqual(['jobId', 'stepId', 'output']);
+    expect(schema.required).toEqual(['jobId', 'stepId']);
     expect(schema.properties.output!.type).toBe('string');
+    expect(Object.keys(schema.properties)).toEqual(['jobId', 'stepId', 'output', 'ops', 'files', 'removeFiles', 'summary']);
     expect(tool.description).toMatch(/submit_step_output/);
   });
 });

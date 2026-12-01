@@ -1,6 +1,6 @@
 ---
 name: arch.review
-description: Review a project folder (docs/projects/<slug>/) with fresh context — a pre-mortem (how the project fails), scenario walkthroughs traced through architecture.md's containers, and scope-creep flags for anything in the architecture, ADRs, features or roadmap that falls under one of brief.md's no-gos — every item citing file and line. Reads only the folder's files, never earlier steps' reasoning. Needs brief.md and architecture.md, so plan it after arch.design. Read-only, writes no files; project.check-readiness reads its flags.
+description: Legacy — kept only for jobs planned before the project map; new planning uses project.structure, project.review and project.elaborate. Review a project folder (docs/projects/<slug>/) with fresh context — a pre-mortem (how the project fails), scenario walkthroughs traced through architecture.md's containers, and scope-creep flags for anything in the architecture, ADRs, features or roadmap that falls under one of brief.md's no-gos — every item citing file and line. Reads only the folder's files, never earlier steps' reasoning. Needs brief.md and architecture.md, so plan it after arch.design. Read-only, writes no files; project.check-readiness reads its flags.
 outpost:
   kind: action
   category: arch
@@ -9,6 +9,7 @@ outpost:
   permissions: [read, pull]
   timeout_sec: 1800
   retries: 0
+  plannable: false
 ---
 
 # arch.review
@@ -21,7 +22,7 @@ built on it. Read-only: never edit, never post.
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md
+cat ~/.outpost/actions/SHARED-project-folder-legacy.md
 ```
 
 ```

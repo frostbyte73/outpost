@@ -34,6 +34,7 @@ If the envelope is unset or the read fails, load `mcp__outpost__submit_step_fail
 | `matrix` | yes | The manifest `npm run --silent ui:matrix -- --surface <key> --json` printed (`code.implement-ui` keeps it as its `uiMatrix` artifact): `{surface, detail, head, worktree, cells[], markdown}`. Each cell is `{id, state, width, scheme, shot?, error?, probes?}`. |
 | `previousBest` | no | The best earlier pass: `{pass, total, scores, matrix}`. |
 | `context` | no | `{goal, spec, uiPlan}`: what the screen was meant to be. |
+| `mockups` | no | `[{screen, path}]`: approved mockups the screen was built to (`docs/projects/<slug>/mockups/<S-id>.html` under `worktreePath`). Each adds a reference pass (step 6). |
 | `pass` | no | This pass's number. Echo it back. |
 
 You don't capture screenshots. `ui:matrix` boots the worktree's PWA, which a read-only session can't do, so the controller runs it and hands you the result. Judge what's in the matrix.
@@ -108,6 +109,7 @@ If you have more than five, keep the five that matter most. Don't merge unrelate
 
   Use `none` when there's no previous best or it's a different surface, and say which.
 - **Against the calibration set**: which good and which bad example this screen is closest to, and why, citing the calibration file paths.
+- **Against the approved mockups**, when `mockups` is given — the reference pass. Read each mockup file and the section for each state the matrix captured. For every cell, compare the built screen with what the mockup draws in that state: layout, hierarchy, an element missing or added, spacing, colour, type, copy. Judge, don't pixel-diff: fonts and anti-aliasing differ. Each difference a person would notice is a fix with `cells` and the mockup line it departs from, and any such difference on a primary element is a `dont-ship`, unless the change says it updated the mockup to match on purpose. Record the result in `comparison.mockups`: `matches`, `drifts` (with the cells), or `none`.
 
 ## 7. Verdict
 

@@ -1,6 +1,7 @@
 // Outpost's two primitives, on-disk and in-memory. See CLAUDE.md for the
 // conceptual overview; this file is the canonical TS shape.
 
+import type { ProjectModelSpec } from '../projects/project-draft.js';
 import type { RuntimeId } from '../runtime/types.js';
 
 export type ActionCategory = 'read' | 'write' | 'code' | 'meta' | 'design' | 'arch' | 'project';
@@ -29,6 +30,10 @@ export interface ActionFrontmatter {
     plannable?: boolean;
     // Holds the step open as a live conversation with the user; it resolves only on their Approve.
     conversational?: boolean;
+    // A project planning action: edits docs/projects/<slug>/map.json through ops and writes only
+    // the paths `writes` allows (docs/design/project-planning.md D5). Parsed from `project_model`
+    // and `writes` in the frontmatter.
+    projectModel?: ProjectModelSpec;
     // step-orchestrator only: the sub-actions this controller may rebind to or dispatch. Its
     // decision turns see exactly these plus itself. Omitted means the whole catalog.
     roster?: string[];

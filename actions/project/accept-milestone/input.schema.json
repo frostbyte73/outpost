@@ -2,16 +2,30 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "project.accept-milestone input",
   "type": "object",
-  "required": ["slug", "milestone", "feature_ids"],
+  "required": [
+    "slug",
+    "milestone"
+  ],
   "properties": {
-    "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "The project folder, docs/projects/<slug>/." },
-    "milestone": { "type": "string", "pattern": "^M[0-9]+$", "description": "Roadmap milestone id, e.g. M4." },
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "The project folder, docs/projects/<slug>/."
+    },
+    "milestone": {
+      "type": "string",
+      "pattern": "^M[0-9]+$",
+      "description": "The milestone, e.g. M4."
+    },
     "feature_ids": {
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^F-[0-9]{3}$" },
-      "description": "The milestone's acceptance feature IDs."
+      "items": {
+        "type": "string",
+        "pattern": "^F-[0-9]{3}$"
+      },
+      "description": "Narrow the judgement to these; by default every live feature in the slice."
     },
     "app_url": {
       "type": "string",

@@ -204,16 +204,55 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
   },
   {
     name: 'submit_step_draft',
-    description: 'Post your newest draft of this conversational step\'s files for the user to read. Call it after every '
-      + 'revision. `output` is a JSON-encoded string, the same shape the step\'s final output takes. The step resolves '
-      + 'only when the user approves a draft; never call submit_step_output on this step. Returns the draft\'s version.',
+    description: 'Post your newest draft of this conversational step for the user to read. The step resolves only when the '
+      + 'user approves a draft; never call submit_step_output on this step. A plain authoring action sends `output`: the '
+      + 'whole JSON-encoded string its final output takes. A project-planning action (one whose skill says it edits the '
+      + 'project map) instead sends a delta on its previous draft: `ops` applied in order to map.json, `files` as whole-file '
+      + 'writes of the prose files it owns, `removeFiles` for files it created and no longer wants, and `summary`. A delta is '
+      + 'atomic — one refused op stores nothing. Returns the version, and for a project step the ids issued for each '
+      + 'tempId, the changed paths, and `warnings`: what still blocks Approve.',
     inputSchema: {
       type: 'object',
-      required: ['jobId', 'stepId', 'output'],
+      required: ['jobId', 'stepId'],
       properties: {
         jobId: { type: 'string' },
         stepId: { type: 'string' },
-        output: { type: 'string' },
+        output: { type: 'string', description: 'Plain authoring actions only: the whole output as a JSON string.' },
+        ops: {
+          type: 'array',
+          description: 'Project steps: {op:"upsert", kind, id?, tempId?, fields, upstream?} | {op:"drop", kind, id, reason, upstream?} '
+            + '| {op:"concern", id, state, ref?|by?|reason?, upstream?}. kind "project" upserts appetite and profiles. '
+            + 'upstream: {reason} is required on any op that changes a level above this step\'s own.',
+          items: { type: 'object' },
+        },
+        files: {
+          type: 'array',
+          description: 'Project steps: whole-file writes, repo-relative paths.',
+          items: { type: 'object', required: ['path', 'content'], properties: { path: { type: 'string' }, content: { type: 'string' } } },
+        },
+        removeFiles: { type: 'array', items: { type: 'string' } },
+        summary: { type: 'string', description: 'Project steps: 1-3 lines on what this draft holds.' },
+      },
+    },
+  },
+  {
+    name: 'query_project_map',
+    description: 'Read the project map of a project-planning step: your newest draft over the folder\'s newest approved '
+      + 'copy. Ask for what you need rather than reading map.json whole. query: "summary" (counts, milestones, concern '
+      + 'states, what blocks Approve — start here), "slice" + milestone (its features, screens, interfaces, concerns due, '
+      + 'prerequisites), "activity" + id, "entity" + id (and what references it), "concerns" (+ state: open|deferred|'
+      + 'decided|n/a|unsettled, + due: <milestone>), "changed" (what your draft changed against the base), "map" (all of it).',
+    inputSchema: {
+      type: 'object',
+      required: ['jobId', 'stepId', 'query'],
+      properties: {
+        jobId: { type: 'string' },
+        stepId: { type: 'string' },
+        query: { type: 'string', enum: ['summary', 'slice', 'activity', 'entity', 'concerns', 'changed', 'map'] },
+        milestone: { type: 'string' },
+        id: { type: 'string' },
+        state: { type: 'string' },
+        due: { type: 'string' },
       },
     },
   },
@@ -533,6 +572,25 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
           type: 'object',
           properties: { url: { type: 'string' }, issueIdentifier: { type: 'string' }, linearUuid: { type: 'string' } },
         },
+      },
+    },
+  },
+  {
+    name: 'render_mockup',
+    description: 'Render one state of a mockup from this step\'s newest draft (docs/projects/<slug>/mockups/<screen>.html, with '
+      + 'its generated _tokens.css inlined) exactly as the user\'s draft pane shows it, and get back the PNG\'s absolute path to '
+      + 'Read and look at. screen is the file name without .html (an S- id, or _kit); width 375, 768 or 1440; theme light or dark. '
+      + 'JavaScript is off and nothing loads from the network.',
+    inputSchema: {
+      type: 'object',
+      required: ['jobId', 'stepId', 'screen'],
+      properties: {
+        jobId: { type: 'string' },
+        stepId: { type: 'string' },
+        screen: { type: 'string' },
+        state: { type: 'string' },
+        width: { type: 'string', enum: ['375', '768', '1440'] },
+        theme: { type: 'string', enum: ['light', 'dark'] },
       },
     },
   },

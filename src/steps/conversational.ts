@@ -3,6 +3,8 @@
 import type { ActionStep, Step, StepAttempt } from '../work/work-types.js';
 import { isTerminalStep } from './index.js';
 import { approveVersionRefusal, draftDiagramRefusal, parseAuthorDraft } from '../work/author-draft.js';
+import type { DraftInput, ProjectModelSpec } from '../projects/project-draft.js';
+import { approvedProjectOutput, buildProjectDraft, draftToRevise, projectTarget, type ProjectBase } from '../projects/project-step.js';
 
 export interface ConversationalHost {
   step(jobId: string, stepId: string): Step | undefined;
@@ -14,7 +16,16 @@ export interface ConversationalHost {
   isSessionWorking(sessionId: string | undefined): boolean;
   resolve(jobId: string, stepId: string, output: string): void;
   closeSession(sessionId: string): void;
+  projectSpec(action: string): ProjectModelSpec | undefined;
+  // The newest approved copy of the step's project folder, and what it starts with beyond it (project-base.ts).
+  projectBase(jobId: string, stepId: string, slug: string): Promise<ProjectBase>;
 }
+
+// What submit_step_draft takes: a whole `output` for a plain conversational action, or a delta
+// (ops, files, removeFiles, summary) for a project-model one.
+export interface DraftSubmission extends DraftInput { output?: unknown }
+
+export interface DraftReceipt { version: number; warnings?: string[]; ids?: Record<string, string>; files?: string[] }
 
 export type ApproveResult = { ok: true } | { ok: false; status: 404 | 409; reason: string };
 
@@ -41,15 +52,35 @@ export function flipConversationalState(host: ConversationalHost, sessionId: str
   return true;
 }
 
-export async function submitAuthorDraft(host: ConversationalHost, jobId: string, stepId: string, output: unknown): Promise<number> {
+export async function submitAuthorDraft(host: ConversationalHost, jobId: string, stepId: string, sub: DraftSubmission): Promise<DraftReceipt> {
   const step = host.step(jobId, stepId);
   if (!step) throw new Error(`unknown step ${stepId}`);
   if (!isConversational(host, step)) throw new Error('submit_step_draft is only for conversational steps');
   if (isTerminalStep(step)) throw new Error('the step has already settled');
-  const parsed = parseAuthorDraft(step.action, output);
-  if (typeof parsed === 'string') throw new Error(parsed);
+  const spec = host.projectSpec(step.action);
+  let output: string;
+  let files: Array<{ path: string; content: string }>;
+  let receipt: Omit<DraftReceipt, 'version'> = {};
+  const revising = step.authorDraft?.version;
+  if (spec) {
+    if (sub.output !== undefined) throw new Error('this is a project step: send ops, files, removeFiles and summary, not output');
+    const target = projectTarget(step);
+    if (typeof target === 'string') throw new Error(target);
+    const base = await host.projectBase(jobId, stepId, target.slug);
+    const fresh = host.step(jobId, stepId);
+    if (fresh?.type !== 'action' || fresh.authorDraft?.version !== revising) throw new Error('another draft landed while this one was applied — resubmit against it');
+    const r = buildProjectDraft(spec, fresh, base, sub, draftToRevise(fresh));
+    output = JSON.stringify(r.output);
+    files = r.output.files;
+    receipt = { warnings: r.output.warnings, ids: r.ids, files: files.map((f) => f.path) };
+  } else {
+    const parsed = parseAuthorDraft(step.action, sub.output);
+    if (typeof parsed === 'string') throw new Error(parsed);
+    output = sub.output as string;
+    files = parsed.files;
+  }
   const submitter = step.sessionId;
-  const diagram = await draftDiagramRefusal(parsed.files);
+  const diagram = await draftDiagramRefusal(files);
   if (diagram) throw new Error(diagram);
   let version = 0;
   let superseded = false;
@@ -58,12 +89,14 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
     // onto a new session — the old session's draft must not land on the new attempt.
     if (s.type !== 'action' || isTerminalStep(s)) return s;
     if (s.sessionId !== submitter) { superseded = true; return s; }
+    // A delta applies to the draft it was built on; one that landed in between would be lost.
+    if (spec && s.authorDraft?.version !== revising) { superseded = true; return s; }
     version = (s.authorDraft?.version ?? 0) + 1;
-    return { ...s, authorDraft: { version, output: output as string, at: host.now() }, updatedAt: host.now() };
+    return { ...s, authorDraft: { version, output, at: host.now() }, updatedAt: host.now() };
   });
-  if (superseded) throw new Error('this session no longer runs the step');
+  if (superseded) throw new Error(spec ? 'another draft landed while this one was applied — resubmit against it' : 'this session no longer runs the step');
   if (!version) throw new Error('the step has already settled');
-  return version;
+  return { version, ...receipt };
 }
 
 export function approveAuthorDraft(host: ConversationalHost, jobId: string, stepId: string, version: number): ApproveResult {
@@ -74,7 +107,13 @@ export function approveAuthorDraft(host: ConversationalHost, jobId: string, step
   const refusal = approveVersionRefusal(step.authorDraft, version);
   if (refusal) return { ok: false, status: 409, reason: refusal };
   if (host.isSessionWorking(step.sessionId)) return { ok: false, status: 409, reason: 'wait for Claude to finish this turn' };
-  host.resolve(jobId, stepId, step.authorDraft!.output);
+  let output = step.authorDraft!.output;
+  if (host.projectSpec(step.action)) {
+    const approved = approvedProjectOutput(step, output);
+    if ('refusal' in approved) return { ok: false, status: 409, reason: approved.refusal };
+    output = approved.output;
+  }
+  host.resolve(jobId, stepId, output);
   // The transcript stays as history; only the live session goes.
   if (step.sessionId) host.closeSession(step.sessionId);
   return { ok: true };

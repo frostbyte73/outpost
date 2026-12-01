@@ -1,0 +1,26 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "project.elaborate input",
+  "type": "object",
+  "required": [
+    "slug",
+    "milestone"
+  ],
+  "properties": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "The project folder, docs/projects/<slug>/."
+    },
+    "milestone": {
+      "type": "string",
+      "pattern": "^M[0-9]+$",
+      "description": "A milestone id, e.g. M3."
+    },
+    "context": {
+      "type": "string",
+      "description": "Anything else the planner wants weighed."
+    }
+  },
+  "additionalProperties": false
+}

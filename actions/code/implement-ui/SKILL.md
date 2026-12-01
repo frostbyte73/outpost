@@ -26,7 +26,7 @@ Everything `code.implement` says about the envelope, orienting, git and scratch 
 
 Write the plan before you touch a file. It has four parts:
 
-1. **Wireframe.** An ASCII wireframe of the screen in a fenced block. Draw 375 and 1440 separately when the layout differs (it usually does: 1024px is where the shell switches from mobile to desktop).
+1. **Wireframe.** An ASCII wireframe of the screen in a fenced block. Draw 375 and 1440 separately when the layout differs (it usually does: 1024px is where the shell switches from mobile to desktop). When the step names an approved mockup (`docs/projects/<slug>/mockups/<S-id>.html`), it replaces the wireframe: the mockup is the target in every state, and `code.implement`'s "Approved mockups are the target" applies — pass its path to `code.review-visual` as `inputs.mockups`.
 2. **Tokens.** A table of every colour, spacing, radius, type and shadow the screen uses, each as the `var(--…)` that `base.css` defines. A value with no token goes in the table as a gap with the nearest token you'll use instead. You don't add a new token in a UI round.
 3. **Components.** A table of the `.o-*` primitives you reuse (row, frame, list, button, chip, empty state, …) and where. A new class gets a row saying why no primitive fits.
 4. **States.** What empty, loading, error and long text look like on this screen. These are the four states `code.review-visual` sees, so a state you leave undesigned is a state it will score.

@@ -8,6 +8,7 @@ import type {
 } from './types.js';
 import { assertNotWriteShaped } from '../permissions/write-shape.js';
 import { isRuntimeId, RUNTIME_ID_HINT } from '../runtime/types.js';
+import { parseProjectModelSpec } from '../projects/project-draft.js';
 
 export const ACTION_CATEGORIES: readonly ActionCategory[] = ['read','write','code','meta','design','arch','project'];
 // Groups whose grants mean "may propose this write for approval", not "may run it".
@@ -246,6 +247,10 @@ export class ActionRegistry {
       }
     }
 
+    if (o.writes !== undefined && o.project_model === undefined) throw new Error('outpost.writes is only meaningful with outpost.project_model');
+    const projectModel = o.project_model === undefined ? undefined : parseProjectModelSpec(o.project_model, o.writes);
+    if (projectModel && o.runner !== 'claude') throw new Error('outpost.project_model needs runner: claude');
+
     const roster = o.roster;
     if (roster !== undefined) {
       if (!(Array.isArray(roster) && roster.every((x) => typeof x === 'string')))
@@ -270,6 +275,7 @@ export class ActionRegistry {
         permissions: permissions as string[] | undefined,
         plannable: o.plannable as boolean | undefined,
         conversational: o.conversational as boolean | undefined,
+        ...(projectModel ? { projectModel } : {}),
         roster: roster as string[] | undefined,
         ...(isRuntimeId(o.runtime) ? { runtime: o.runtime } : {}),
         timeout_sec: typeof o.timeout_sec === 'number' ? o.timeout_sec : undefined,

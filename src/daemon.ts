@@ -74,6 +74,7 @@ import { registerGitRoutes } from './routes/git.js';
 import { registerJobsRoutes } from './routes/jobs.js';
 import { registerSessionsRoutes } from './routes/sessions.js';
 import { registerAuthorDraftRoutes } from './routes/author-drafts.js';
+import { registerMockupRoutes, renderStepMockup } from './routes/mockups.js';
 import { registerProjectsRoutes } from './routes/projects.js';
 import { registerPushRoutes } from './routes/push.js';
 import { registerMetaRoutes, createGroupApplier } from './routes/meta.js';
@@ -950,7 +951,8 @@ async function main() {
         const conversational = engine.conversationalOutputRefusal(a.jobId as string, a.stepId as string);
         if (conversational) throw new Error(conversational);
         noteRoundOutput('submit_step_output', a);
-        engine.onStepResolved(a.jobId as string, a.stepId as string, { output: a.output as string | undefined });
+        const projectOutput = await engine.projectStepOutput(a.jobId as string, a.stepId as string, a.output);
+        engine.onStepResolved(a.jobId as string, a.stepId as string, { output: projectOutput ?? a.output as string | undefined });
         return { ok: true };
       },
       submit_step_draft: async (a) => {
@@ -958,8 +960,14 @@ async function main() {
         const refusal = engine.interactiveRefusal(a.jobId as string, a.stepId as string);
         if (refusal) throw new Error(refusal);
         noteRoundOutput('submit_step_draft', a);
-        const version = await engine.onAuthorDraft(a.jobId as string, a.stepId as string, a.output);
-        return { ok: true, version };
+        const receipt = await engine.onAuthorDraft(a.jobId as string, a.stepId as string, {
+          output: a.output, ops: a.ops, files: a.files, removeFiles: a.removeFiles, summary: a.summary,
+        });
+        return { ok: true, ...receipt };
+      },
+      query_project_map: async (a) => {
+        checkWorkLaunch(credential, a.jobId as string, a.stepId as string);
+        return engine.queryProjectMap(a.jobId as string, a.stepId as string, a);
       },
       submit_continue: async (a) => {
         checkWorkLaunch(credential, a.jobId as string);
@@ -1066,6 +1074,14 @@ async function main() {
         });
         return { ok: true };
       },
+      render_mockup: async (a) => {
+        checkWorkLaunch(credential, a.jobId as string, a.stepId as string);
+        const step = jobQueue.get(a.jobId as string)?.steps.find((s) => s.id === a.stepId);
+        const path = await renderStepMockup(step, String(a.screen ?? ''), {
+          ...(typeof a.state === 'string' ? { state: a.state } : {}), width: String(a.width ?? '1440'), theme: String(a.theme ?? 'light'),
+        }, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) });
+        return { path };
+      },
       render_tile: (a) => renderTile(a, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) }),
       submit_action_proposal: async (a) => {
         await onActionProposalHandler(JSON.stringify(a));
@@ -1132,6 +1148,7 @@ async function main() {
   registerProjectsRoutes(server, { sessionStore, projectRegistry });
   registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes });
   registerAuthorDraftRoutes(server, { jobQueue, engine });
+  registerMockupRoutes(server, { jobQueue, screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) });
   registerPushRoutes(server, { pushStore, pushSender, userPrsWatcher });
   registerMetaRoutes(server, {
     actionRegistry, permissionGroups, allowlist, allowlistPath: ALLOWLIST_PATH, projectAllowlistDir,

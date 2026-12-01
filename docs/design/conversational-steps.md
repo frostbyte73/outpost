@@ -1,5 +1,12 @@
 # Conversational steps: authoring a project folder with the user, not for them
 
+> **Partly superseded by [project-planning.md](project-planning.md).** The conversation mechanics
+> here (D1-D3, D5, D8) still hold. Which actions are conversational, what a draft is for a project
+> step (ops on the map, not whole files — project-planning D5), how a wrong earlier level is fixed
+> (an upstream edit in the same conversation, not a re-run chain), and the Approve gate are now
+> project-planning's. D4's path check and D6-D7 describe the old shaping chain, kept below for the
+> jobs still running it.
+
 The actions that write a project's folder — `project.shape`, `project.requirements`, `design.language`, `design.ux-flows`, `design.gameplay`, `arch.design`, `project.decompose` — used to run headless. Each guessed, parked up to five `[NEEDS CLARIFICATION]` questions for a separate "Answer clarifications" `meta.session` and a second run, and returned files nobody read until a "Sign off docs/projects/<slug>/" session near the end. By then a wrong guess in the brief had propagated through requirements, design, architecture and the roadmap, and the sign-off became a pile of corrections that re-ran half the chain ([step-reports.md](step-reports.md) D1 describes the sessions this replaced).
 
 Now each of those steps is a conversation: it asks what it needs, shows its newest draft rendered above the conversation, takes corrections, and resolves only when the user clicks **Approve**. The judging actions (`arch.review`, `project.check-readiness`, `project.accept-milestone`, `project.retro`, `arch.spike`) stay headless, and so do code steps and controllers.
@@ -34,7 +41,7 @@ Taking the wheel would drop the binding (`gate.ts`) and refuse every `submit_*`,
 
 `submit_step_draft({jobId, stepId, output})` takes the same JSON string `submit_step_output` does, and `onAuthorDraft` stores it as `step.authorDraft = {version, output, at}` — `authorDraft`, because `drafts` already means write drafts. Versions count from 1, and only the newest is kept; earlier ones live in the transcript. A draft is stored only if the step is still on the session that submitted it once the diagram render returns, so a retry during the render can't receive the old session's draft.
 
-`parseAuthorDraft` (`src/work/author-draft.ts`) checks only that the string is a JSON object with a `slug` and a non-empty `files` array of `{path, content}` strings, and that every path is allowed: `docs/projects/<slug>/…` for all seven, plus `scripts/fitness/<name>.sh` and `.github/workflows/fitness.yml` for `arch.design`, with no empty, `.` or `..` segment and no leading `/`. There is no schema validation beyond that: `submit_step_output` does none either, and the seven output schemas have never been enforced. The path check is the one that matters, because a later `code.orchestrate-pr` writes `files[]` byte for byte.
+`parseAuthorDraft` (`src/work/author-draft.ts`) checks only that the string is a JSON object with a `slug` and a non-empty `files` array of `{path, content}` strings, and that every path is allowed: `docs/projects/<slug>/…` for all seven, plus `scripts/fitness/<name>.sh` and `.github/workflows/fitness.yml` for `arch.design`, with no empty, `.` or `..` segment and no leading `/`. There is no schema validation beyond that: `submit_step_output` does none either, and the seven output schemas have never been enforced. A project-model action (`outpost.project_model`) doesn't go through `parseAuthorDraft` at all: its delta is applied by `applyProjectDraft`, which checks each path against the action's own `outpost.writes` (project-planning D5). The path check is the one that matters, because a later `code.orchestrate-pr` writes `files[]` byte for byte.
 
 Every ```` ```d2 ```` block in a markdown file is checked at submit time (`diagramRefusal` plus a trial render), and a failure comes back as the tool's error so the session can fix the source; the previous version stays current. A host without the `d2` binary accepts the block, since that is a missing tool, not a bad draft. The PWA fetches each diagram on demand from `GET …/draft-diagram/:n.svg`, themed like the plan diagram (both routes render through `sendThemedDiagram`). `n` counts d2 blocks across the draft's markdown files in order, and the pane numbers them through `renderMarkdown`'s `fence` hook, so `draftDiagramSources` finds fences by exactly the renderer's rule (`tests/unit/draft-diagram-fence-parity.test.ts`): a block whose info string carries more than the language, or trailing space, is not a d2 block to either side.
 
@@ -43,7 +50,7 @@ Every ```` ```d2 ```` block in a markdown file is checked at submit time (`diagr
 - **Idle reap and daemon restart keep the step.** A reaped session's step keeps its `sessionId`, and the next message resumes it. `reconcileInterruptedSteps` turns a conversational step that was `running` at shutdown into `waiting` with its `sessionId` and `authorDraft` intact, instead of cold-respawning it and discarding what the user agreed.
 - **A retry or a replan reset starts a fresh session**, but `resetStep` carries the draft into the new attempt as `StepAttempt.lastDraft`, which reaches the session through the envelope's `previousAttempts`. Only the newest attempt keeps a `lastDraft`: replans are unlimited, so carrying every one would grow the envelope a draft per reset. The skill starts from the newest attempt's `lastDraft` and revises rather than restarts (`actions/SHARED-project-folder.md`, *Conversational authoring*).
 
-## D6. A wrong earlier document is a replan request, and two strikes doesn't apply
+## D6. A wrong earlier document is a replan request, and two strikes doesn't apply (legacy chain)
 
 A conversational step that finds an earlier, approved file wrong — decompose finding the brief's scope doesn't fit its appetite, requirements finding the brief contradicts itself, or the user saying so — calls `submit_replan_request` naming the file, what's wrong and the change it suggests ([step-reports.md](step-reports.md) D3). It never edits the other file in its own draft, and it doesn't wait for the user's say-so: the amended plan goes through plan approval anyway.
 
@@ -51,7 +58,7 @@ A conversational step that finds an earlier, approved file wrong — decompose f
 
 The two-strikes rule (`onReplanRequested`: a second request from the same step fails it) is skipped for a conversational step. It exists because a second request means the step and the planner disagree with no one to settle it. Here the user is in the conversation and approves every amendment, and a long authoring conversation can legitimately turn up more than one cross-document problem.
 
-## D7. The planner drops its question and sign-off sessions
+## D7. The planner drops its question and sign-off sessions (legacy chain)
 
 The shaping chain is shape → requirements → design steps (gameplay, ux-flows, language) → any spikes → `arch.design` → `arch.review` → decompose → landing, with no "Answer clarifications" sessions and no folder sign-off: the user has read and approved every file by the time the landing runs. The skills lost their `clarifications[]` output and `[NEEDS CLARIFICATION]` markers; `project.shape` no longer takes an `answers` input.
 

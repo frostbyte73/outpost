@@ -66,10 +66,14 @@ import { runGh as defaultRunGh, type RunGh } from '../integrations/gh-cli.js';
 import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
 import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
 import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
-import { readinessHalt } from '../steps/readiness.js';
 import { CONVERSATIONAL_OUTPUT_REFUSAL } from './author-draft.js';
+import { overlayEarlierOutputs, readFolderAtBase } from '../projects/project-base.js';
+import { legacySeed } from '../projects/legacy.js';
+import { headlessProjectOutput, projectTarget, queryProjectStep, type ProjectBase } from '../projects/project-step.js';
+import { parseMapQuery } from '../projects/map-query.js';
 import {
   approveAuthorDraft, attemptsCarryingDraft, conversationalStepFor, flipConversationalState, isConversational, submitAuthorDraft,
+  type DraftReceipt, type DraftSubmission,
   type ApproveResult, type ConversationalHost,
 } from '../steps/conversational.js';
 import { takeUiSnapshot } from './ui-snapshots.js';
@@ -1677,13 +1681,6 @@ export class WorkEngine {
     if (step?.type === 'orchestrated') return;
     // Its session closes asynchronously and may still submit; the planner owns the step now.
     if (step?.state === 'replan_requested') return;
-    const halt = step?.type === 'action' ? readinessHalt(step.action, payload?.output) : undefined;
-    if (halt) {
-      // The verdict's reasons stay on the step; the failure is what stops the job.
-      if (payload?.output) this.mutateStep(jobId, stepId, (s) => (s.type === 'action' ? { ...s, output: payload.output } : s));
-      this.onStepFailed(jobId, stepId, halt.reason, { journal: halt.journal });
-      return;
-    }
     let didResolve = false;
     this.mutateStep(jobId, stepId, (s) => {
       didResolve = true;
@@ -1715,7 +1712,42 @@ export class WorkEngine {
     isSessionWorking: (sessionId) => this.isSessionWorking(sessionId),
     resolve: (jobId, stepId, output) => this.onStepResolved(jobId, stepId, { output }),
     closeSession: (sessionId) => { void this.closeSessions([sessionId]); },
+    projectSpec: (action) => this.opts.actionRegistry?.getAction(action)?.frontmatter.outpost.projectModel,
+    projectBase: (jobId, stepId, slug) => this.projectBase(jobId, stepId, slug),
   };
+
+  private async projectBase(jobId: string, stepId: string, slug: string): Promise<ProjectBase> {
+    const job = this.opts.queue.get(jobId);
+    const step = job?.steps.find((x) => x.id === stepId);
+    if (!job || !step) throw new Error(`unknown step ${stepId}`);
+    const ws = step.workspace;
+    const atBase = ws && ws.kind !== 'none' ? await readFolderAtBase(ws.repoCwd, ws.kind === 'readonly' ? ws.ref : undefined, slug) : new Map<string, string>();
+    const base = overlayEarlierOutputs(atBase, job, stepId, slug);
+    return { base, seed: legacySeed(base, slug) };
+  }
+
+  async queryProjectMap(jobId: string, stepId: string, raw: Record<string, unknown>): Promise<unknown> {
+    const step = this.conversationalHost.step(jobId, stepId);
+    const spec = step?.type === 'action' ? this.conversationalHost.projectSpec(step.action) : undefined;
+    if (step?.type !== 'action' || !spec) throw new Error('query_project_map is only for project steps');
+    const target = projectTarget(step);
+    if (typeof target === 'string') throw new Error(target);
+    return queryProjectStep(spec, step, await this.projectBase(jobId, stepId, target.slug), parseMapQuery(raw));
+  }
+
+  /**
+   * A headless project-model step's output, materialised from its ops and files like a draft;
+   * undefined for any other step, whose output passes through untouched.
+   */
+  async projectStepOutput(jobId: string, stepId: string, raw: unknown): Promise<string | undefined> {
+    const step = this.conversationalHost.step(jobId, stepId);
+    if (step?.type !== 'action' || this.isConversationalStep(jobId, stepId)) return undefined;
+    const spec = this.conversationalHost.projectSpec(step.action);
+    if (!spec) return undefined;
+    const target = projectTarget(step);
+    if (typeof target === 'string') throw new Error(target);
+    return headlessProjectOutput(spec, step, await this.projectBase(jobId, stepId, target.slug), raw);
+  }
 
   isConversationalStep(jobId: string, stepId: string): boolean {
     return isConversational(this.conversationalHost, this.conversationalHost.step(jobId, stepId));
@@ -1745,8 +1777,8 @@ export class WorkEngine {
       : undefined;
   }
 
-  onAuthorDraft(jobId: string, stepId: string, output: unknown): Promise<number> {
-    return submitAuthorDraft(this.conversationalHost, jobId, stepId, output);
+  onAuthorDraft(jobId: string, stepId: string, sub: DraftSubmission): Promise<DraftReceipt> {
+    return submitAuthorDraft(this.conversationalHost, jobId, stepId, sub);
   }
 
   approveAuthorDraft(jobId: string, stepId: string, version: number): ApproveResult {

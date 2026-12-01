@@ -1,0 +1,66 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import type { JobRecord, Step } from '../work/work-types.js';
+import { folderPrefix, parseProjectOutput, type Folder } from './project-draft.js';
+
+const execFileP = promisify(execFile);
+const MAX_FILE = 1_000_000;
+
+// The newest approved copy of a project folder (docs/design/project-planning.md D5): the folder on the
+// fresh base, overlaid by every earlier step's output in plan order. A chain of planning steps runs
+// before anything is committed, so the checkout alone is stale.
+
+async function git(cwd: string, args: string[]): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileP('git', ['-C', cwd, ...args], { maxBuffer: 64 * 1024 * 1024 });
+    return stdout;
+  } catch {
+    return undefined;
+  }
+}
+
+async function baseRef(cwd: string, ref: string | undefined): Promise<string | undefined> {
+  for (const candidate of [ref, 'origin/HEAD', 'HEAD']) {
+    if (!candidate) continue;
+    const sha = await git(cwd, ['rev-parse', '--verify', '--quiet', `${candidate}^{commit}`]);
+    if (sha?.trim()) return sha.trim();
+  }
+  return undefined;
+}
+
+/** The folder's files at the repo's base ref, keyed by folder-relative path. */
+export async function readFolderAtBase(repoCwd: string, ref: string | undefined, slug: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const sha = await baseRef(repoCwd, ref);
+  if (!sha) return out;
+  const prefix = folderPrefix(slug);
+  const listing = await git(repoCwd, ['ls-tree', '-r', '-z', '--long', sha, '--', prefix]);
+  if (!listing) return out;
+  for (const entry of listing.split('\0')) {
+    // <mode> <type> <object> <size>\t<path>
+    const m = entry.match(/^\d+ blob [0-9a-f]+\s+(\d+)\t(.+)$/);
+    if (!m || Number(m[1]) > MAX_FILE) continue;
+    const content = await git(repoCwd, ['show', `${sha}:${m[2]}`]);
+    if (content !== undefined) out.set(m[2]!.slice(prefix.length), content);
+  }
+  return out;
+}
+
+/** Lays each earlier step's folder files over the base, later steps winning, as the landing step will. */
+export function overlayEarlierOutputs(base: Folder, job: JobRecord, selfId: string, slug: string): Map<string, string> {
+  const folder = new Map(base);
+  const prefix = folderPrefix(slug);
+  for (const st of job.steps) {
+    if (st.id === selfId) break;
+    const output = earlierOutput(st);
+    const parsed = parseProjectOutput(output);
+    if (!parsed || parsed.slug !== slug) continue;
+    for (const f of parsed.files) if (f.path.startsWith(prefix)) folder.set(f.path.slice(prefix.length), f.content);
+  }
+  return folder;
+}
+
+function earlierOutput(st: Step): string | undefined {
+  if (st.type !== 'action' || st.state !== 'resolved') return undefined;
+  return st.output;
+}

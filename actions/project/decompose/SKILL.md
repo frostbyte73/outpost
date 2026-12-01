@@ -1,6 +1,6 @@
 ---
 name: project.decompose
-description: Break a project (brief.md + features.json in docs/projects/<slug>/) into roadmap.md — milestones as a dependency graph, the thinnest end-to-end slice first and the riskiest unknown next, each with a standalone meta.job brief and the feature IDs it must pass. Its milestones[] output maps straight onto meta.job steps. On a correct-course (`reason` set) it keeps the finished milestones in `fixed` byte for byte, reshapes the rest and appends the reason to progress.md. Conversational — the user talks to it in the step and approves the roadmap, so it asks its ordering or scope questions in the conversation. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit (see SHARED-project-folder.md).
+description: Legacy — kept only for jobs planned before the project map; new planning uses project.structure, project.review and project.elaborate. Break a project (brief.md + features.json in docs/projects/<slug>/) into roadmap.md — milestones as a dependency graph, the thinnest end-to-end slice first and the riskiest unknown next, each with a standalone meta.job brief and the feature IDs it must pass. Its milestones[] output maps straight onto meta.job steps. On a correct-course (`reason` set) it keeps the finished milestones in `fixed` byte for byte, reshapes the rest and appends the reason to progress.md. Conversational — the user talks to it in the step and approves the roadmap, so it asks its ordering or scope questions in the conversation. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit (see SHARED-project-folder-legacy.md).
 outpost:
   kind: action
   category: project
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  plannable: false
   conversational: true
 ---
 
@@ -21,7 +22,7 @@ never post.
 
 ```bash
 cat "$OUTPOST_ENVELOPE"
-cat ~/.outpost/actions/SHARED-project-folder.md
+cat ~/.outpost/actions/SHARED-project-folder-legacy.md
 ```
 
 | Input | Required | Meaning |

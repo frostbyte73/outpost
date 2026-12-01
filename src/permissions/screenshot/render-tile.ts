@@ -1,4 +1,5 @@
-import { mkdirSync, unlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -63,6 +64,31 @@ async function renderBoth(html: string, width: number, height: number, { screens
   }
   const [light, dark] = written.map((p) => `/api/screenshots/${basename(p)}`);
   return { light: light!, dark: dark! };
+}
+
+const MAX_MOCKUP_BYTES = 1024 * 1024;
+
+/**
+ * One cell of a mockup matrix: a single viewport and colour scheme, cached by content hash so a
+ * repaint of the same draft costs nothing. Returns the PNG's path on disk.
+ */
+export function renderMockupCell(
+  html: string, width: number, height: number, colorScheme: 'light' | 'dark', { screenshotsDir, repoDir }: RenderTileDeps,
+): Promise<string> {
+  if (Buffer.byteLength(html, 'utf8') > MAX_MOCKUP_BYTES) return Promise.reject(new Error('mockup exceeds 1 MiB'));
+  const dir = join(screenshotsDir, 'mockups');
+  const key = createHash('sha256').update(`${width}x${height}:${colorScheme}:`).update(html).digest('hex').slice(0, 40);
+  const out = join(dir, `${key}.png`);
+  if (existsSync(out)) return Promise.resolve(out);
+  const run = queue.then(async () => {
+    if (existsSync(out)) return out;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const browser = await loadChromium(repoDir);
+    await renderHtml({ html, out, width, height, colorScheme, chromium: browser, timeoutMs: RENDER_TIMEOUT_MS });
+    return out;
+  });
+  queue = run.catch(() => {});
+  return run;
 }
 
 function loadChromium(repoDir: string): Promise<BrowserType> {

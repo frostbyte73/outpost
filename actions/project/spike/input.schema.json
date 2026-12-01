@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "project.spike input",
+  "type": "object",
+  "required": [
+    "slug",
+    "question",
+    "time_box_min"
+  ],
+  "properties": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "The project folder, docs/projects/<slug>/."
+    },
+    "question": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The one risky question the spike answers."
+    },
+    "time_box_min": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 120,
+      "description": "Minutes for the whole spike, reporting included."
+    },
+    "context": {
+      "type": "string",
+      "description": "Why the question is risky, what is ruled out, constraints."
+    },
+    "risk": {
+      "type": "string",
+      "pattern": "^R[0-9]+$",
+      "description": "The map's risk id this answers."
+    }
+  },
+  "additionalProperties": false
+}

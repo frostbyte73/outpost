@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "project.frame output",
+  "description": "The daemon materialises this from the step's ops and files (docs/design/project-planning.md D5); a conversational step submits deltas with submit_step_draft, a headless one puts ops/files in submit_step_output.",
+  "type": "object",
+  "required": [
+    "slug",
+    "files",
+    "summary"
+  ],
+  "properties": {
+    "slug": {
+      "type": "string"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "path",
+          "content"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string",
+            "description": "The whole file."
+          }
+        },
+        "additionalProperties": false
+      },
+      "description": "Materialised by the daemon from the step's ops and file writes: every changed folder file, map.json rendered. A later code.orchestrate-pr step writes them byte for byte."
+    },
+    "summary": {
+      "type": "string"
+    },
+    "gate": {
+      "enum": [
+        "L1",
+        "L2",
+        "L3",
+        "mockups",
+        "none"
+      ]
+    },
+    "ops": {
+      "type": "array",
+      "description": "Every op the step applied, in order."
+    },
+    "upstream": {
+      "type": "array",
+      "description": "The ops that changed a level above the step's own, with their reasons."
+    },
+    "warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "What blocks Approve; empty on an approved output."
+    },
+    "changes": {
+      "type": "array",
+      "description": "What the draft changed against its base, entity by entity."
+    },
+    "checklist": {
+      "type": "array",
+      "description": "Every concern the project's profiles need, with its state."
+    }
+  }
+}

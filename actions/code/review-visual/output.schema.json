@@ -2,67 +2,177 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "code.review-visual output",
   "type": "object",
-  "required": ["verdict", "hardFails", "scores", "total", "fixes", "comparison", "summary"],
+  "required": [
+    "verdict",
+    "hardFails",
+    "scores",
+    "total",
+    "fixes",
+    "comparison",
+    "summary"
+  ],
   "definitions": {
     "score": {
       "type": "object",
-      "required": ["score", "cites", "note"],
+      "required": [
+        "score",
+        "cites",
+        "note"
+      ],
       "properties": {
-        "score": { "type": "integer", "minimum": 1, "maximum": 5 },
-        "cites": { "type": "array", "minItems": 1, "items": { "type": "string" } },
-        "note": { "type": "string" }
+        "score": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "cites": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": "string"
+        }
       }
     }
   },
   "properties": {
-    "pass": { "type": "integer" },
-    "verdict": { "enum": ["ship", "dont-ship"] },
+    "pass": {
+      "type": "integer"
+    },
+    "verdict": {
+      "enum": [
+        "ship",
+        "dont-ship"
+      ]
+    },
     "hardFails": {
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["rule", "cites", "detail"],
+        "required": [
+          "rule",
+          "cites",
+          "detail"
+        ],
         "properties": {
-          "rule": { "enum": ["clipped-text", "overlapping-text", "mixed-type-families", "page-overflow", "incomplete-matrix", "unwanted-wrapping", "covered-control", "missing-edge-margin"] },
-          "cites": { "type": "array", "minItems": 1, "items": { "type": "string" } },
-          "detail": { "type": "string" }
+          "rule": {
+            "enum": [
+              "clipped-text",
+              "overlapping-text",
+              "mixed-type-families",
+              "page-overflow",
+              "incomplete-matrix",
+              "unwanted-wrapping",
+              "covered-control",
+              "missing-edge-margin"
+            ]
+          },
+          "cites": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "detail": {
+            "type": "string"
+          }
         }
       }
     },
     "scores": {
       "type": "object",
-      "required": ["look", "hierarchy", "spacing", "consistency", "notGeneric"],
+      "required": [
+        "look",
+        "hierarchy",
+        "spacing",
+        "consistency",
+        "notGeneric"
+      ],
       "properties": {
-        "look": { "$ref": "#/definitions/score" },
-        "hierarchy": { "$ref": "#/definitions/score" },
-        "spacing": { "$ref": "#/definitions/score" },
-        "consistency": { "$ref": "#/definitions/score" },
-        "notGeneric": { "$ref": "#/definitions/score" }
+        "look": {
+          "$ref": "#/definitions/score"
+        },
+        "hierarchy": {
+          "$ref": "#/definitions/score"
+        },
+        "spacing": {
+          "$ref": "#/definitions/score"
+        },
+        "consistency": {
+          "$ref": "#/definitions/score"
+        },
+        "notGeneric": {
+          "$ref": "#/definitions/score"
+        }
       }
     },
-    "total": { "type": "integer", "minimum": 5, "maximum": 25 },
+    "total": {
+      "type": "integer",
+      "minimum": 5,
+      "maximum": 25
+    },
     "fixes": {
       "type": "array",
       "maxItems": 5,
       "items": {
         "type": "object",
-        "required": ["locator", "cites", "change"],
+        "required": [
+          "locator",
+          "cites",
+          "change"
+        ],
         "properties": {
-          "locator": { "type": "string", "description": "A file[:line] under worktreePath or a CSS selector." },
-          "cites": { "type": "array", "minItems": 1, "items": { "type": "string" } },
-          "change": { "type": "string" }
+          "locator": {
+            "type": "string",
+            "description": "A file[:line] under worktreePath or a CSS selector."
+          },
+          "cites": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          },
+          "change": {
+            "type": "string"
+          }
         }
       }
     },
     "comparison": {
       "type": "object",
-      "required": ["previousBest", "calibration"],
+      "required": [
+        "previousBest",
+        "calibration"
+      ],
       "properties": {
-        "previousBest": { "enum": ["better", "worse", "same", "none"] },
-        "detail": { "type": "string" },
-        "calibration": { "type": "string" }
+        "previousBest": {
+          "enum": [
+            "better",
+            "worse",
+            "same",
+            "none"
+          ]
+        },
+        "detail": {
+          "type": "string"
+        },
+        "calibration": {
+          "type": "string"
+        },
+        "mockups": {
+          "type": "string",
+          "description": "With inputs.mockups: matches, or drifts with the cells; none otherwise."
+        }
       }
     },
-    "summary": { "type": "string", "description": "Markdown for the gate: verdict and total, hard fails, the full matrix as image lines per state, the fixes." }
+    "summary": {
+      "type": "string",
+      "description": "Markdown for the gate: verdict and total, hard fails, the full matrix as image lines per state, the fixes."
+    }
   }
 }

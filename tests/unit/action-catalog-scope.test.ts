@@ -20,26 +20,25 @@ const names = (scope: Parameters<typeof buildActionCatalog>[1]) =>
 describe('plannable scope', () => {
   it('offers the orchestrator only what it may emit as a step', () => {
     expect(names({ kind: 'plannable' })).toEqual([
-      'arch.design',
-      'arch.review',
-      'arch.spike',
       'code.orchestrate-pr',
       'code.orchestrate-review',
       'code.review-diff',
       'code.review-ui',
       'code.security-review',
-      'design.gameplay',
       'design.language',
-      'design.ux-flows',
+      'design.mockups',
       'meta.job',
       'meta.session',
       'meta.wait',
       'project.accept-milestone',
-      'project.check-readiness',
-      'project.decompose',
-      'project.requirements',
+      'project.elaborate',
+      'project.explore',
+      'project.frame',
       'project.retro',
-      'project.shape',
+      'project.review',
+      'project.spike',
+      'project.structure',
+      'project.survey',
       'read.investigate',
       'write.add-project',
       'write.create-repo',
@@ -120,17 +119,16 @@ describe('roster integrity', () => {
   });
 });
 
-// The project authoring actions run as a live conversation the user approves, so a question
-// is asked in the conversation, never handed back as a clarifications[] field for the planner
-// to route through a follow-up session.
-describe('conversational authoring actions', () => {
-  const authoring = [
-    'project.shape', 'project.requirements', 'project.decompose',
-    'design.language', 'design.ux-flows', 'design.gameplay', 'arch.design',
-  ];
+// The project planning actions run as a live conversation the user approves, so a question is
+// asked in the conversation, never handed back as a clarifications[] field for the planner to
+// route through a follow-up session. The legacy ones stay conversational for the jobs still
+// running them.
+describe('conversational planning actions', () => {
+  const planning = ['project.frame', 'project.structure', 'project.elaborate', 'project.explore', 'design.language', 'design.mockups'];
+  const legacy = ['arch.design', 'project.decompose'];
 
-  it('are all conversational and none returns clarifications', () => {
-    for (const name of authoring) {
+  it('are all conversational, edit the project map, and none returns clarifications', () => {
+    for (const name of [...planning, ...legacy]) {
       const action = registry.getAction(name);
       expect(action, name).toBeDefined();
       expect(action!.frontmatter.outpost.conversational, name).toBe(true);
@@ -138,12 +136,19 @@ describe('conversational authoring actions', () => {
       expect(props, name).not.toHaveProperty('clarifications');
       expect(action!.body, name).not.toMatch(/NEEDS CLARIFICATION|clarifications\[\]|submit_step_output\(/);
     }
+    for (const name of planning) expect(registry.getAction(name)!.frontmatter.outpost.projectModel, name).toBeDefined();
   });
 
   it('are the only conversational actions', () => {
     const conversational = registry.listActions()
       .filter((a) => a.frontmatter.outpost.conversational)
       .map((a) => a.name).sort();
-    expect(conversational).toEqual([...authoring].sort());
+    expect(conversational).toEqual([...planning, ...legacy].sort());
+  });
+
+  it('keeps the legacy chain out of the planner\'s reach', () => {
+    for (const name of ['arch.design', 'arch.review', 'project.decompose']) {
+      expect(registry.getAction(name)!.frontmatter.outpost.plannable, name).toBe(false);
+    }
   });
 });

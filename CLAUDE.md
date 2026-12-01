@@ -23,6 +23,7 @@ Three primitives. Everything else is implementation detail.
 | `src/permissions/`, `config/permission-groups*.json`, any `allowlist.json`, the Permissions page | [`docs/design/permissions.md`](docs/design/permissions.md) |
 | `meta.session`, `meta.wait`, replan requests, a step's `delaySec`, `src/work/wait-session-context.ts` | [`docs/design/step-reports.md`](docs/design/step-reports.md) |
 | `src/work/author-draft.ts`, `src/routes/author-drafts.ts`, `submit_step_draft`, `outpost.conversational`, the authoring actions' draft pane | [`docs/design/conversational-steps.md`](docs/design/conversational-steps.md) |
+| `src/projects/`, `config/project-concerns.json`, `outpost.project_model`, any `project.*` or `design.*` action, the draft pane's story map, checklist and mockups, `src/routes/mockups.ts` | [`docs/design/project-planning.md`](docs/design/project-planning.md) |
 | anything listed under Gotchas below | [`docs/design/gotchas.md`](docs/design/gotchas.md) |
 | known gaps and what's deliberately not done | [`docs/design/deferred.md`](docs/design/deferred.md) |
 | the full `src/` tree, file by file | [`docs/design/repo-layout.md`](docs/design/repo-layout.md) |
@@ -40,6 +41,7 @@ The invariants from those docs that are easiest to break without noticing:
 - A write belongs in `push`, never in an action's colocated `allowlist.json` — `assertNotWriteShaped` refuses it at load. A `push` rule must match writes only, or it makes a read need approval.
 - An action-bound call gets `core ∪ its declared groups ∪ its allowlist.json ∪ session scope` and never falls back to global or project scope. The one live extra is a controller's local landing git (`git add -A`, rebase onto base), granted only while its step's `push` is pre-approved (`preapprovedLocalGit`).
 - Which files a bash clause touches (redirects, file ops, reads, `--body-file`-style flags) is decided by structural bars in `allows()`, not by regex. Don't try to encode it in a rule.
+- **Projects.** A planning step changes `map.json` only through ops; the daemon owns the file and issues its ids. What a level must hold is checked in `src/projects/map-check.ts` and the concern catalog, and an Approve is refused while it fails — don't move those checks into skill prose. Only `project.accept-milestone` records a pass or marks a milestone done.
 
 ## Commands
 

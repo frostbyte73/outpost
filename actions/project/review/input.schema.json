@@ -1,0 +1,33 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "project.review input",
+  "type": "object",
+  "required": [
+    "slug",
+    "level"
+  ],
+  "properties": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "The project folder, docs/projects/<slug>/."
+    },
+    "level": {
+      "enum": [
+        "L1",
+        "L2",
+        "L3"
+      ]
+    },
+    "milestone": {
+      "type": "string",
+      "pattern": "^M[0-9]+$",
+      "description": "A milestone id, e.g. M3."
+    },
+    "focus": {
+      "type": "string",
+      "description": "A risk to walk as one of the scenarios."
+    }
+  },
+  "additionalProperties": false
+}

@@ -2,11 +2,19 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "design.language input",
   "type": "object",
-  "required": ["slug"],
+  "required": [
+    "slug"
+  ],
   "properties": {
-    "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "description": "Folder name under docs/projects/; brief.md must already exist there or in previousSteps." },
-    "mode": { "type": "string", "enum": ["ui", "art-bible"], "description": "ui: a visual and UX language for an app. art-bible: a game's art bible. Inferred from brief.md when omitted — art-bible for a game." },
-    "context": { "type": "string", "description": "Anything else the planner knows: a brand colour, a reference look, the target platform." }
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "The project folder, docs/projects/<slug>/."
+    },
+    "context": {
+      "type": "string",
+      "description": "A brand colour, a reference look, the target platform."
+    }
   },
   "additionalProperties": false
 }

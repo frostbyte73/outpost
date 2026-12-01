@@ -1,0 +1,105 @@
+---
+name: design.mockups
+description: After a milestone is elaborated, draw every screen it touches as a high-fidelity HTML mockup (docs/projects/<slug>/mockups/<S-id>.html) — built from the component kit and tokens only, real copy and realistic data, one data-state section per state the screen lists — so the user approves the actual screens, at 375/768/1440 px in light and dark, before any code is written. A component or token the slice needs and the kit lacks is added to the kit as an upstream change. Inputs slug and milestone. Conversational; its files land through a later code.orchestrate-pr step and become what code.implement-ui builds to and code.review-visual checks against.
+outpost:
+  kind: action
+  category: design
+  side_effects: none
+  runner: claude
+  permissions: [read]
+  timeout_sec: 1800
+  retries: 0
+  conversational: true
+  project_model:
+    levels: [L3]
+    gate: mockups
+  writes: ["{folder}/mockups/*.html", "{folder}/tokens.json", "{folder}/DESIGN.md", "{folder}/screens/*.md"]
+---
+
+# design.mockups
+
+Draw the screens the next milestone builds, exactly as they'll look, so the user approves real
+screens rather than discovering them after they're built. Read-only: never edit, never post.
+
+## Step 1 — Read
+
+```bash
+cat "$OUTPOST_ENVELOPE"
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-banned-defaults.md
+```
+
+```
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__query_project_map,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 5 })
+mcp__outpost__query_project_map({ jobId, stepId, query: "slice", milestone: "<milestone>" })
+```
+
+Inputs: `slug` and `milestone` (required), `context` (optional: reference images the user gave).
+Read `DESIGN.md`, `tokens.json`, `mockups/_kit.html`, `experience.md`, the touched screens'
+`screens/<S-id>.md`, and `SHARED-profile-<profile>.md`. No kit or no tokens means
+`design.language` hasn't run: fail with `submit_step_failed` naming the missing file.
+
+## Step 2 — Draw each touched screen
+
+One file per screen the slice touches, `mockups/<S-id>.html`:
+
+```html
+<!doctype html>
+<html><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="_tokens.css">
+  <style>/* the kit's component styles, then this screen's layout — var(--…) only */</style>
+</head><body>
+  <section data-state="populated"> … </section>
+  <section data-state="empty"> … </section>
+  <section data-state="loading"> … </section>
+  <section data-state="error"> … </section>
+</body></html>
+```
+
+- **One section per state** in the screen's `states`, each the whole screen in that state.
+  Renders run with JavaScript off, so an open menu or a toast is its own state, not a script.
+- **Tokens only.** Colour, font family and font size through `var(--color-…)`, `var(--font-…)`;
+  `_tokens.css` is generated from `tokens.json` (`--color-<role>`, `--font-size-<step>`,
+  `--space-<n>`, …). A literal one blocks Approve — a `var()` fallback included.
+- **Components from the kit**, copied with their markup and classes. One the kit lacks goes into
+  `mockups/_kit.html` first, marked `data-component="K-…"`, and into the map
+  (`upsert component`, `upstream: {reason}`) — the user sees a new component once, in the kit.
+  A token the slice needs goes into `tokens.json` the same way.
+- **Real content**: real copy in the brief's tone, realistic data — the long name, the empty list,
+  the error message a person would actually see. No `lorem`, `TODO`, `TBD` or `placeholder`.
+- **Responsive**: one file for every width; the layout adapts with media queries at the profile's
+  breakpoints.
+- **Linked**: links to other screens as `href="<S-id>.html#<state>"`, so the set clicks through.
+- **Self-contained**: images and icons as inline SVG or `data:` URIs. Nothing loads from the network.
+
+A state the screen file didn't list but the mockup shows it needs: add it to the screen's
+`states` and its `screens/<S-id>.md`, and say so.
+
+```
+mcp__outpost__submit_step_draft({ jobId, stepId, files: [ … ], ops: [ … ], summary: "…" })
+```
+
+## Step 3 — Look at it, then ask
+
+The pane renders every state at 375, 768 and 1440 px, light and dark, and lets the user click
+through. Check your own work the same way before asking: after a draft lands, render each state
+at 375 and at 1440 and Read the PNG it returns —
+
+```
+ToolSearch({ query: "select:mcp__outpost__render_mockup", max_results: 1 })
+mcp__outpost__render_mockup({ jobId, stepId, screen: "S-library", state: "empty", width: "375", theme: "dark" })
+```
+
+— looking for clipped or overlapping text, a control off-screen, sideways scroll, content
+touching an edge, and anything from the banned defaults. Fix those before you ask.
+
+Then ask, a few at a time: does each screen look and read the way they expect; is anything
+missing from a state; does the navigation feel right when clicked through. Submit a delta after
+every change. Never call `submit_step_output`; the user's Approve ends the step once `warnings`
+is empty.
+
+## Before you exit — journal a blocker
+
+```
+mcp__outpost__submit_journal({ action: "design.mockups", jobId, stepId, outcome: "drawn" | "blocked", lesson: "<= 300 chars" })
+```
