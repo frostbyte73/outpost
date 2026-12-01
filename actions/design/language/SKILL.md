@@ -1,6 +1,6 @@
 ---
 name: design.language
-description: Write a project's visual language for docs/projects/<slug>/ — a DESIGN.md of at most ~150 lines of checkable rules (a value, a ratio, a count or a ban, never "be clean") and banned defaults, plus tokens.json in W3C DTCG format (OKLCH colours, type and spacing scales, light and dark sets) — and render one style tile in light and dark. In art-bible mode, for a game, DESIGN.md is an art bible (palette, shape language, sprite/tile scale, animation and HUD rules) and the tile shows sample sprites and a HUD. Returns clarifications[] per SHARED-project-folder.md; when there are any, follow it with a meta.session "Answer clarifications" and a second design.language. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit, after the user signs the tile off.
+description: Write a project's visual language for docs/projects/<slug>/ — a DESIGN.md of at most ~150 lines of checkable rules (a value, a ratio, a count or a ban, never "be clean") and banned defaults, plus tokens.json in W3C DTCG format (OKLCH colours, type and spacing scales, light and dark sets) — and render one style tile in light and dark. In art-bible mode, for a game, DESIGN.md is an art bible (palette, shape language, sprite/tile scale, animation and HUD rules) and the tile shows sample sprites and a HUD. Conversational — the user talks to it in the step, sees the tile beside the draft and approves it, so it asks what only the user can settle in the conversation. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
 outpost:
   kind: action
   category: design
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  conversational: true
 ---
 
 # design.language
@@ -28,7 +29,7 @@ cat ~/.outpost/actions/SHARED-screenshots.md
 Load the submit tools now — the failure paths in Steps 1 and 5 need `submit_step_failed`:
 
 ```
-ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 3 })
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 4 })
 ```
 
 | Input | Required | Meaning |
@@ -43,9 +44,10 @@ Then read, newest copy first per the shared doc:
   naming `docs/projects/<slug>/brief.md`.
 - `features.json`, when there is one: it decides which screens, components or sprites the
   rules and the tile cover.
-- An earlier `design.language` output in `previousSteps`, and every `meta.session` output's
-  `answers`, `corrections` or Done `note`. Any of these makes this run a **revision**: start
-  from the newest `DESIGN.md` and `tokens.json`, apply what they say, keep the rest.
+- An earlier `design.language` output in `previousSteps`, or your own
+  `previousAttempts[].lastDraft`. Either makes this run a **revision**: start from the newest
+  `DESIGN.md` and `tokens.json`, keep what they settled (*Conversational authoring* in the
+  shared doc).
 
 In an existing repo with a UI, skim its styles so the language doesn't contradict them.
 
@@ -179,16 +181,11 @@ mcp__outpost__render_tile({ html: "<!doctype html>…", width: 1200, height: 900
 Raise `height` (up to 2400) if the content doesn't fit — the capture is exactly the viewport.
 An error naming a request or the 256 KiB cap: inline or trim the HTML and call again. Any other
 error (Chromium or Playwright missing): call `submit_step_failed` with its message — the
-sign-off this output feeds has nothing to show without a tile.
+user approves the language by looking at the tile, so there is nothing to approve without one.
 
-## Step 6 — Clarifications
+Re-render the tile whenever a revision changes a token, so the draft never shows a stale one.
 
-At most 5 `[NEEDS CLARIFICATION: <one specific question>]` markers in `DESIGN.md`, per the
-shared doc. Ask only what the user alone can settle: a brand colour or reference look to
-match, a platform or input constraint that changes the layout or HUD, or a choice between two
-tones the brief supports equally. Decide everything else as a rule.
-
-## Step 7 — Check, then submit
+## Step 6 — Check, submit a draft, then wait
 
 Before submitting, check each of these and fix what fails:
 
@@ -210,14 +207,23 @@ Before submitting, check each of these and fix what fails:
     { "path": "docs/projects/space-game/tokens.json", "content": "{\n  \"color\": {…}\n}\n" }
   ],
   "summary": "Art bible (the brief is a browser shooter); 16 px tiles, 6-colour palette. Tile:\n\n![Style tile — light](/api/screenshots/1795812345678-3fa9c01b.png)\n![Style tile — dark](/api/screenshots/1795812345679-9b0e44d1.png)",
-  "tile": { "light": "/api/screenshots/1795812345678-3fa9c01b.png", "dark": "/api/screenshots/1795812345679-9b0e44d1.png" },
-  "clarifications": []
+  "tile": { "light": "/api/screenshots/1795812345678-3fa9c01b.png", "dark": "/api/screenshots/1795812345679-9b0e44d1.png" }
 }
 ```
 
 ```
-mcp__outpost__submit_step_output({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
+mcp__outpost__submit_step_draft({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
 ```
+
+Then ask, in the conversation, only what the user alone can settle: a brand colour or
+reference look to match, a platform or input constraint that changes the layout or HUD, or a
+choice between two tones the brief supports equally. Decide everything else as a rule.
+
+After every answer or change the user asks for, revise, re-run the checks above (and the tile
+when a token changed) and submit a new draft. When the problem is in `brief.md`, call
+`submit_replan_request` naming the file, what is wrong and the change you suggest, per the
+shared doc. Never call `submit_step_output` and never say the language is finished: the
+user's Approve ends the step.
 
 ## Before you exit — journal a blocker
 

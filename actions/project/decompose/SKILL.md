@@ -1,6 +1,6 @@
 ---
 name: project.decompose
-description: Break a project (brief.md + features.json in docs/projects/<slug>/) into roadmap.md — milestones as a dependency graph, the thinnest end-to-end slice first and the riskiest unknown next, each with a standalone meta.job brief and the feature IDs it must pass. Its milestones[] output maps straight onto meta.job steps. On a correct-course (`reason` set) it keeps the finished milestones in `fixed` byte for byte, reshapes the rest and appends the reason to progress.md. Returns ordering or scope questions as clarifications[]; when there are any, follow it with a meta.session "Answer clarifications" and a second project.decompose. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit (see SHARED-project-folder.md).
+description: Break a project (brief.md + features.json in docs/projects/<slug>/) into roadmap.md — milestones as a dependency graph, the thinnest end-to-end slice first and the riskiest unknown next, each with a standalone meta.job brief and the feature IDs it must pass. Its milestones[] output maps straight onto meta.job steps. On a correct-course (`reason` set) it keeps the finished milestones in `fixed` byte for byte, reshapes the rest and appends the reason to progress.md. Conversational — the user talks to it in the step and approves the roadmap, so it asks its ordering or scope questions in the conversation. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit (see SHARED-project-folder.md).
 outpost:
   kind: action
   category: project
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  conversational: true
 ---
 
 # project.decompose
@@ -47,9 +48,8 @@ Take each file's newest copy (a `previousSteps` `files[]` entry, else the checko
   keeps its own, and a new one takes the next `M`-number above the highest in `roadmap.md`.
   A milestone this run removes stays in `roadmap.md` marked dropped, never deleted, so its ID
   is never issued again. A dropped milestone is not in `milestones[]` either. A re-run within
-  the same job starts from its own earlier output, under the same rules.
-- `meta.session` outputs in `previousSteps` — answers and corrections (*Clarifications* in
-  the shared doc).
+  the same job starts from its own earlier output, or its `previousAttempts[].lastDraft` when
+  there is one, under the same rules (*Conversational authoring* in the shared doc).
 
 ## Step 2 — Order the milestones
 
@@ -66,10 +66,13 @@ job; if a brief needs more than a screen, split it.
 
 When the order or a milestone's scope hinges on a question the brief and features don't
 settle — which of two rabbit holes is riskier, whether a feature belongs in the first slice —
-write the marker in `roadmap.md` at the affected milestone and list the question in
-`clarifications` (at most 5). Still emit a complete provisional order and `milestones[]`.
-Anything less consequential you decide, and say so in the milestone's brief. A re-run orders by
-the answers, and never renumbers.
+pick one, say so in the affected milestone's brief, and ask the user in the conversation
+(Step 4). Still draft a complete order and `milestones[]`. Anything less consequential you
+decide, and say so in the milestone's brief. A revision orders by the answers, and never
+renumbers.
+
+When the brief's scope doesn't fit its appetite, or a feature in `features.json` is wrong, that
+is a replan request (Step 4), not a change to those files here.
 
 ## Step 3 — Write each milestone's brief
 
@@ -97,8 +100,7 @@ an older `files[]` copy in `previousSteps` can predate milestones that landed si
 `roadmap.md` and `progress.md` from `origin/<base>` (`git fetch origin`, then
 `git show origin/<base>:docs/projects/<slug>/<file>`), not from `previousSteps`. `<base>` is the
 `base:` line in `context`, else `git rev-parse --abbrev-ref origin/HEAD`. The one exception is a
-`context` with the line `Sign-off re-run of the correct-course decompose in step <id>`. That run
-starts its `roadmap.md` from step `<id>`'s output.
+`previousAttempts[].lastDraft`: a reset correct-course starts both files from that draft.
 
 Change only what `reason` affects: rescope or rewrite an unfinished milestone's brief, reorder,
 split one (the new part takes the next `M`-number), add one, or mark one dropped. An unfinished
@@ -107,14 +109,13 @@ milestone `reason` doesn't touch keeps its section as it was.
 Also return `progress.md` in `files[]`: the `origin/<base>` copy with every byte kept and one line
 appended, `- <YYYY-MM-DD> · correct-course · <reason in one or two sentences> · roadmap: <what
 changed, e.g. "M5 split into M5 and M8; M6 now depends on M8">`. That line is the record of why.
-A sign-off re-run, identified by that `context` line, writes its own line in place of step `<id>`'s,
-never a second.
+Every revision keeps exactly one such line for this run, rewritten in place, never a second.
 A reason that reverses an accepted ADR is not this action's to settle; the step that hit the ADR
 asks for a replan.
 
 `summary` names every milestone changed, added or dropped.
 
-## Step 4 — Submit
+## Step 4 — Submit a draft, then wait
 
 `output` is a JSON string per `output.schema.json`. Each `milestones[]` entry becomes a
 `meta.job` step: `title` → `inputs.title`, `brief` → `inputs.brief`, and `dependsOn` orders
@@ -129,15 +130,20 @@ name a finished milestone, which is already satisfied. Under `reason`, `files[]`
   "summary": "4 milestones; M2 de-risks the physics engine.",
   "milestones": [
     { "id": "M1", "title": "M1 — Playable empty level", "dependsOn": [], "acceptance": ["F-001", "F-002"], "brief": "## Goal\n…" }
-  ],
-  "clarifications": []
+  ]
 }
 ```
 
 ```
-ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 3 })
-mcp__outpost__submit_step_output({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 4 })
+mcp__outpost__submit_step_draft({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
 ```
+
+Then ask, in the conversation, the few ordering or scope questions that most change the
+roadmap. After every answer or change the user asks for, revise and submit a new draft. When
+the problem is in `brief.md` or `features.json`, call `submit_replan_request` naming the
+file, what is wrong and the change you suggest, per the shared doc. Never call
+`submit_step_output` and never say the roadmap is finished: the user's Approve ends the step.
 
 ## Before you exit — journal a blocker
 

@@ -1,6 +1,6 @@
 ---
 name: design.ux-flows
-description: Write a project's UX flows for docs/projects/<slug>/ — a ux-flows.md of at most ~200 lines with user goals, task flows, navigation, an ASCII wireframe per main screen, an empty/loading/error/populated list per component, and acceptance criteria phrased as what a person sees on screen. Returns clarifications[] per SHARED-project-folder.md; when there are any, follow it with a meta.session "Answer clarifications" and a second design.ux-flows. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit.
+description: Write a project's UX flows for docs/projects/<slug>/ — a ux-flows.md of at most ~200 lines with user goals, task flows, navigation, an ASCII wireframe per main screen, an empty/loading/error/populated list per component, and acceptance criteria phrased as what a person sees on screen. Conversational — the user talks to it in the step and approves the flows, so it asks what only the user can settle in the conversation. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit.
 outpost:
   kind: action
   category: design
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  conversational: true
 ---
 
 # design.ux-flows
@@ -27,7 +28,7 @@ cat ~/.outpost/actions/SHARED-project-folder.md
 Load the submit tools now — the failure path below needs `submit_step_failed`:
 
 ```
-ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 3 })
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 4 })
 ```
 
 | Input | Required | Meaning |
@@ -43,9 +44,9 @@ Then read, newest copy first per the shared doc:
 - `DESIGN.md`, when there is one: wireframes and the state list use its component names.
 - `gameplay.md`, when there is one: a game's screens are its title, play (with the HUD),
   pause and end screens.
-- An earlier `design.ux-flows` output in `previousSteps`, and every `meta.session` output's
-  `answers`, `corrections` or Done `note`. Any of these makes this run a **revision**: start
-  from the newest `ux-flows.md`, apply what they say, keep the rest.
+- An earlier `design.ux-flows` output in `previousSteps`, or your own
+  `previousAttempts[].lastDraft`. Either makes this run a **revision**: start from the newest
+  `ux-flows.md` and keep what it settled (*Conversational authoring* in the shared doc).
 
 In an existing repo with a UI, skim its current screens so the flows don't contradict them.
 
@@ -85,17 +86,9 @@ these headings.
   naming something visible: text, a control, a count, a state. Never internal behaviour ("the
   cache is warmed"). With a `features.json`, tag each with the IDs it covers (`(F-004)`), and
   cover every feature with a UI at least once.
-- **`## Assumptions`** — one line per decision you made rather than asked, at most 7.
+- **`## Assumptions`** — one line per decision the user hasn't settled, at most 7.
 
-## Step 3 — Clarifications
-
-At most 5 `[NEEDS CLARIFICATION: <one specific question>]` markers in `ux-flows.md`, per the
-shared doc. Ask only what the user alone can settle: who the primary user is when the brief
-names two, whether a flow is in scope, a platform or input constraint that changes the
-navigation. Decide everything else and list it under Assumptions. `clarifications` lists the
-markers still in the file, verbatim and in order.
-
-## Step 4 — Check, then submit
+## Step 3 — Check, submit a draft, then wait
 
 Before submitting, check each of these and fix what fails:
 
@@ -116,14 +109,22 @@ Before submitting, check each of these and fix what fails:
 {
   "slug": "reading-log",
   "files": [{ "path": "docs/projects/reading-log/ux-flows.md", "content": "# Reading log — UX flows\n\n## User goals\n…" }],
-  "summary": "5 screens (Library, Book, Add, Stats, Settings); assumed phone-first.",
-  "clarifications": []
+  "summary": "5 screens (Library, Book, Add, Stats, Settings); assumed phone-first."
 }
 ```
 
 ```
-mcp__outpost__submit_step_output({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
+mcp__outpost__submit_step_draft({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
 ```
+
+Then ask, in the conversation, only what the user alone can settle: who the primary user is
+when the brief names two, whether a flow is in scope, a platform or input constraint that
+changes the navigation. Decide everything else and list it under Assumptions.
+
+After every answer or change the user asks for, revise, re-run the checks above and submit a
+new draft. When the problem is in `brief.md` or `features.json`, call `submit_replan_request`
+naming the file, what is wrong and the change you suggest, per the shared doc. Never call
+`submit_step_output` and never say the flows are finished: the user's Approve ends the step.
 
 ## Before you exit — journal a blocker
 

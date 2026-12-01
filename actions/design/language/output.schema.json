@@ -1,9 +1,9 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "design.language output",
-  "description": "Submitted as a JSON string. A later code.orchestrate-pr step writes files[] verbatim (SHARED-project-folder.md); a sign-off meta.session shows summary, which cites the tile.",
+  "description": "Submitted as a JSON string. A later code.orchestrate-pr step writes files[] verbatim (SHARED-project-folder.md); the draft pane shows the tile beside summary.",
   "type": "object",
-  "required": ["slug", "mode", "files", "summary", "tile", "clarifications"],
+  "required": ["slug", "mode", "files", "summary", "tile"],
   "properties": {
     "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
     "mode": { "type": "string", "enum": ["ui", "art-bible"], "description": "The mode that applied, given or inferred." },
@@ -32,12 +32,6 @@
       },
       "additionalProperties": false,
       "description": "The paths mcp__outpost__render_tile returned."
-    },
-    "clarifications": {
-      "type": "array",
-      "maxItems": 5,
-      "items": { "type": "string" },
-      "description": "At most 5 [NEEDS CLARIFICATION] questions still in DESIGN.md, in order. Non-empty means the plan needs a meta.session \"Answer clarifications\" and a second design.language."
     }
   },
   "additionalProperties": false

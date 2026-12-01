@@ -3,7 +3,7 @@
   "title": "design.gameplay output",
   "description": "Submitted as a JSON string. A later code.orchestrate-pr step writes files[] verbatim (SHARED-project-folder.md).",
   "type": "object",
-  "required": ["slug", "files", "summary", "clarifications"],
+  "required": ["slug", "files", "summary"],
   "properties": {
     "slug": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
     "files": {
@@ -21,13 +21,7 @@
         "additionalProperties": false
       }
     },
-    "summary": { "type": "string", "description": "1-3 lines: the game's shape, what is tuned, what the slice covers." },
-    "clarifications": {
-      "type": "array",
-      "maxItems": 5,
-      "items": { "type": "string" },
-      "description": "At most 5 [NEEDS CLARIFICATION] questions still in gameplay.md, in order. Non-empty means the plan needs a meta.session \"Answer clarifications\" and a second design.gameplay."
-    }
+    "summary": { "type": "string", "description": "1-3 lines: the game's shape, what is tuned, what the slice covers." }
   },
   "additionalProperties": false
 }

@@ -119,3 +119,31 @@ describe('roster integrity', () => {
     }
   });
 });
+
+// The project authoring actions run as a live conversation the user approves, so a question
+// is asked in the conversation, never handed back as a clarifications[] field for the planner
+// to route through a follow-up session.
+describe('conversational authoring actions', () => {
+  const authoring = [
+    'project.shape', 'project.requirements', 'project.decompose',
+    'design.language', 'design.ux-flows', 'design.gameplay', 'arch.design',
+  ];
+
+  it('are all conversational and none returns clarifications', () => {
+    for (const name of authoring) {
+      const action = registry.getAction(name);
+      expect(action, name).toBeDefined();
+      expect(action!.frontmatter.outpost.conversational, name).toBe(true);
+      const props = (action!.outputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+      expect(props, name).not.toHaveProperty('clarifications');
+      expect(action!.body, name).not.toMatch(/NEEDS CLARIFICATION|clarifications\[\]|submit_step_output\(/);
+    }
+  });
+
+  it('are the only conversational actions', () => {
+    const conversational = registry.listActions()
+      .filter((a) => a.frontmatter.outpost.conversational)
+      .map((a) => a.name).sort();
+    expect(conversational).toEqual([...authoring].sort());
+  });
+});

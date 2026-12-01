@@ -3,7 +3,7 @@
   "title": "project.shape output",
   "description": "Submitted as a JSON string. A later code.orchestrate-pr step writes files[] verbatim (SHARED-project-folder.md).",
   "type": "object",
-  "required": ["slug", "files", "summary", "clarifications"],
+  "required": ["slug", "files", "summary"],
   "properties": {
     "slug": { "type": "string" },
     "files": {
@@ -19,13 +19,7 @@
         "additionalProperties": false
       }
     },
-    "summary": { "type": "string" },
-    "clarifications": {
-      "type": "array",
-      "maxItems": 5,
-      "items": { "type": "string" },
-      "description": "At most 5 [NEEDS CLARIFICATION] questions still in brief.md, in order, each about scope, audience or appetite. Non-empty means the plan needs a meta.session \"Answer clarifications\" and a second project.shape."
-    }
+    "summary": { "type": "string" }
   },
   "additionalProperties": false
 }

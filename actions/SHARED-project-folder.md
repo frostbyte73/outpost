@@ -81,7 +81,8 @@ in `previousSteps`, until a later step records it in the folder.
 their findings or verdict are the whole step output, with no `files[]`. `project.retro` judges
 past runs the same way; its `files[]` is optional and holds at most a retro note.
 
-- The `output` passed to `submit_step_output` is a JSON string:
+- The `output` passed to `submit_step_output` — or, for a conversational action, to each
+  `submit_step_draft` — is a JSON string:
   `{"slug": "<slug>", "files": [{"path": "docs/projects/<slug>/brief.md", "content": "…"}], "summary": "<1–3 lines>", …}`.
   `path` is relative to the repo root and under `docs/projects/<slug>/`, with one exception:
   `arch.design` also returns its fitness checks as `scripts/fitness/<name>.sh` and their CI job
@@ -93,35 +94,49 @@ past runs the same way; its `files[]` is optional and holds at most a retro note
   for that path; only without one is it the file in the checkout. A chain like shape →
   requirements → decompose runs before anything is committed, so the checkout is stale.
 
-## Clarifications
+## Conversational authoring
 
 `project.shape`, `project.requirements`, `project.decompose`, the `design.*` actions and
-`arch.design` share one contract for what they can't decide.
+`arch.design` are conversational: the step is a live session the user talks to, and it ends
+only when the user clicks Approve on a draft. Work in this order.
 
-- **Ask few.** Where a later step would have to guess, write
-  `[NEEDS CLARIFICATION: <one specific question>]` in place in the file you write, and list
-  the questions of the markers still in it as `clarifications[]`, verbatim and in order —
-  **at most 5**. Everything else you decide yourself and record as an assumption: in
-  `brief.md`'s Assumptions section, or in the feature's or milestone's own text. With more
-  than 5 candidates, keep the 5 that most change what gets built and assume the rest.
-- **Where answers come from.** Read every `meta.session` output in `previousSteps`, not only
-  the newest. A report, `{resumed_by: "report", report, answers?, corrections?}`, carries
-  `answers` as `[{question, answer}]` and, after a sign-off, `corrections`: changes the user
-  asked for. A Done, `{resumed_by: "user", note?}`, answers in its free-text `note`. Apply an
-  answer whose question matches one of your markers (by meaning, if the user paraphrased —
-  say so in `summary`), and a correction that concerns your file or one it derives from.
-- **Revise, don't restart.** A re-run starts from the newest copy of its own file. It resolves
-  every answered marker — the answer written in, the marker gone, the question not listed
-  again — keeps the unanswered ones, and never re-asks something already answered. A session
-  with no answers, corrections or note answers nothing.
-- **The planner's side.** A non-empty `clarifications` is followed by a `meta.session`
-  "Answer clarifications" whose prompt lists the questions verbatim, then a second run of the
-  same action. An output with no `clarifications` field has none.
+1. **Read your inputs.** Your envelope's `inputs`, the newest copy of every folder file you
+   read (earlier approved outputs in `previousSteps`, else the checkout), and your own
+   `previousAttempts[].lastDraft` when there is one.
+2. **Submit a first draft early.** Write the whole file from what you have, guess every
+   unknown and record the guess as an assumption — in `brief.md`'s Assumptions section, or
+   in the feature's, milestone's or section's own text — then call
+   `mcp__outpost__submit_step_draft({jobId, stepId, output})`. The user reads the draft beside
+   the conversation, so a draft with guesses in it beats a question with no draft.
+3. **Ask only what the user alone can settle**, a few questions at a time, in the
+   conversation — not in the file. Then end your turn and wait for the answer.
+4. **Resubmit after every change.** Each time the user answers or asks for a change, revise
+   the file and call `submit_step_draft` again with the whole output. Only the newest draft
+   counts. An assumption the user confirmed or corrected stops being one: write the answer in.
+5. **Never call `submit_step_output`** — it is refused on this step. **Never say the work is
+   finished.** The user's Approve resolves the step with the draft they approved; until then,
+   wait for the next message.
+
+A `submit_step_draft` call that comes back with an error stored nothing: a path outside the
+ones below, a `files` entry that isn't `{path, content}`, or a ```` ```d2 ```` block that
+doesn't render. Fix it and submit again.
+
+- **Revise, don't restart.** With a `previousAttempts[].lastDraft`, start from it, not from
+  nothing: it is what the user was reading when the step was reset. Never re-ask something an
+  earlier approved output or that draft already settles.
+- **An earlier document is wrong.** When a file another step owns — `brief.md` from
+  `requirements`, `features.json` from `decompose` — turns out wrong, or the user says so in
+  the conversation, call `mcp__outpost__submit_replan_request` (see `SHARED-replan-requests.md`)
+  naming the file, what is wrong and the change you suggest. Don't edit that file in your
+  draft, and don't wait for the user's say-so: the amended plan goes to them for approval
+  anyway. The planner re-runs the owning step first; this step then resets and resumes from
+  its `lastDraft`. The "asked for a replan twice" rule doesn't apply to a conversational step:
+  ask again whenever another earlier file turns out wrong.
 
 ## When a file is missing
 
-An action that needs a file the folder doesn't have says so — in its output, or as
-`[NEEDS CLARIFICATION]` in the document it writes — rather than inventing the content. When
+An action that needs a file the folder doesn't have says so — in its output, or, for a
+conversational action, in the conversation — rather than inventing the content. When
 the missing file is one the action requires as input (`brief.md` for `project.requirements` and `arch.design`;
 `brief.md` and `features.json` for `project.decompose`; `brief.md` and `architecture.md` for
 `arch.review`), it fails the step with `submit_step_failed`, naming the path.

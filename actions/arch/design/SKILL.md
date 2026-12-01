@@ -1,6 +1,6 @@
 ---
 name: arch.design
-description: Decide a project's architecture for docs/projects/<slug>/ — architecture.md (C4 context and container views in d2, key interfaces and where each lives, ≤ ~150 lines), ADRs in decisions/ numbered on from the highest existing one (always one for the stack choice, naming at least two alternatives and why each lost), and fitness functions as plain-sh checks under scripts/fitness/ run by a .github/workflows/fitness.yml it creates, so violating one fails CI. Reads brief.md (required) plus features.json, DESIGN.md, ux-flows.md and gameplay.md. Returns clarifications[] per SHARED-project-folder.md; when there are any, follow it with a meta.session "Answer clarifications" and a second arch.design. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
+description: Decide a project's architecture for docs/projects/<slug>/ — architecture.md (C4 context and container views in d2, key interfaces and where each lives, ≤ ~150 lines), ADRs in decisions/ numbered on from the highest existing one (always one for the stack choice, naming at least two alternatives and why each lost), and fitness functions as plain-sh checks under scripts/fitness/ run by a .github/workflows/fitness.yml it creates, so violating one fails CI. Reads brief.md (required) plus features.json, DESIGN.md, ux-flows.md and gameplay.md. Conversational — the user talks to it in the step and approves the architecture, so it asks what only the user can settle in the conversation. Read-only — the files come back in the output for a later code.orchestrate-pr step to commit.
 outpost:
   kind: action
   category: arch
@@ -9,6 +9,7 @@ outpost:
   permissions: [read, pull]
   timeout_sec: 1800
   retries: 0
+  conversational: true
 ---
 
 # arch.design
@@ -25,7 +26,7 @@ cat ~/.outpost/actions/SHARED-d2-diagrams.md
 ```
 
 ```
-ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 3 })
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 4 })
 ```
 
 | Input | Required | Meaning |
@@ -44,11 +45,10 @@ Take each file's newest copy (a `previousSteps` `files[]` entry, else the checko
   numbering continues.
 - The repo itself: the manifest, the source layout, `.github/workflows/` and `scripts/fitness/`
   (`git ls-files`, `ls`). Code that already exists is a constraint, not a suggestion.
-- `meta.session` outputs in `previousSteps` — answers and corrections (*Clarifications* in the
-  shared doc).
 
-An earlier `arch.design` output in `previousSteps` makes this run a **revision**: start from
-the newest copies of its files, apply what the answers and corrections say, keep the rest.
+An earlier `arch.design` output in `previousSteps`, or your own `previousAttempts[].lastDraft`,
+makes this run a **revision**: start from the newest copies of its files and keep what they
+settled (*Conversational authoring* in the shared doc).
 
 ## Step 2 — Decide
 
@@ -190,14 +190,7 @@ For each check, write in `fitness[].violation` one concrete edit that makes it e
 `import { button } from '../ui/button.js'` to `src/core/state.ts`" — so the acceptance
 evaluator can make it on a branch and show CI going red.
 
-## Step 5 — Clarifications
-
-At most 5 `[NEEDS CLARIFICATION: <one specific question>]` markers, per the shared doc, written
-where the guess would otherwise sit. Ask only what the user alone can settle: a mandated
-platform or language, a hosting or budget constraint, an online/offline requirement the brief
-leaves open. Decide everything else in an ADR.
-
-## Step 6 — Check, then submit
+## Step 5 — Check, submit a draft, then wait
 
 Before submitting, check each of these and fix what fails:
 
@@ -227,14 +220,26 @@ Before submitting, check each of these and fix what fails:
   ],
   "fitness": [
     { "path": "scripts/fitness/core-no-ui-imports.sh", "rule": "src/core/ never imports src/ui/ (ADR 0002)", "violation": "add `import { hud } from '../ui/hud.js'` to src/core/state.ts" }
-  ],
-  "clarifications": []
+  ]
 }
 ```
 
 ```
-mcp__outpost__submit_step_output({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
+mcp__outpost__submit_step_draft({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
 ```
+
+A d2 block that doesn't render comes back as the call's error, naming the failure, and the
+draft isn't stored: fix the source and submit again.
+
+Then ask, in the conversation, only what the user alone can settle: a mandated platform or
+language, a hosting or budget constraint, an online/offline requirement the brief leaves
+open. Decide everything else in an ADR, and say in it what you assumed.
+
+After every answer or change the user asks for, revise, re-run the checks above and submit a
+new draft. When the problem is in `brief.md`, `features.json` or a design file, call
+`submit_replan_request` naming the file, what is wrong and the change you suggest, per the
+shared doc. Never call `submit_step_output` and never say the architecture is finished: the
+user's Approve ends the step.
 
 ## Before you exit — journal a blocker
 

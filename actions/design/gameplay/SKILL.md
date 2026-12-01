@@ -1,6 +1,6 @@
 ---
 name: design.gameplay
-description: Write a one-page game design for a game project in docs/projects/<slug>/ — a gameplay.md of at most 80 lines with the core loop in one or two sentences, mechanics with numbers, progression/tuning tables with concrete numbers, win and lose conditions, and the vertical slice defined as what a player can do in it. Fails on a project that isn't a game. Returns clarifications[] per SHARED-project-folder.md; when there are any, follow it with a meta.session "Answer clarifications" and a second design.gameplay. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit.
+description: Write a one-page game design for a game project in docs/projects/<slug>/ — a gameplay.md of at most 80 lines with the core loop in one or two sentences, mechanics with numbers, progression/tuning tables with concrete numbers, win and lose conditions, and the vertical slice defined as what a player can do in it. Fails on a project that isn't a game. Conversational — the user talks to it in the step and approves the design, so it asks what only the user can settle in the conversation. Read-only — the file comes back in the output for a later code.orchestrate-pr step to commit.
 outpost:
   kind: action
   category: design
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  conversational: true
 ---
 
 # design.gameplay
@@ -26,7 +27,7 @@ cat ~/.outpost/actions/SHARED-project-folder.md
 Load the submit tools now — the failure paths below need `submit_step_failed`:
 
 ```
-ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 3 })
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 4 })
 ```
 
 | Input | Required | Meaning |
@@ -43,9 +44,9 @@ Then read, newest copy first per the shared doc:
 - `features.json`, when there is one: the mechanics the vertical slice must cover.
 - `DESIGN.md`, when there is one: the art bible's tile and sprite scale, which distances and
   speeds are stated in.
-- An earlier `design.gameplay` output in `previousSteps`, and every `meta.session` output's
-  `answers`, `corrections` or Done `note`. Any of these makes this run a **revision**: start
-  from the newest `gameplay.md`, apply what they say, keep the rest.
+- An earlier `design.gameplay` output in `previousSteps`, or your own
+  `previousAttempts[].lastDraft`. Either makes this run a **revision**: start from the newest
+  `gameplay.md` and keep what it settled (*Conversational authoring* in the shared doc).
 
 ## Step 2 — Write `gameplay.md`
 
@@ -69,17 +70,9 @@ with these headings.
 - **`## Win and lose`** — each end condition with its number (lives, a timer, a score).
 - **`## Vertical slice`** — bullets each starting "A player can …", covering the core loop
   once end to end, and a last bullet naming what is not in the slice.
-- **`## Assumptions`** — one line per decision you made rather than asked, at most 5.
+- **`## Assumptions`** — one line per decision the user hasn't settled, at most 5.
 
-## Step 3 — Clarifications
-
-At most 5 `[NEEDS CLARIFICATION: <one specific question>]` markers in `gameplay.md`, per the
-shared doc. Ask only what the user alone can settle: the target session length,
-single-player or multiplayer when the brief allows both, a genre convention the brief
-contradicts. Tuning numbers are always decided, never asked. `clarifications` lists the
-markers still in the file, verbatim and in order.
-
-## Step 4 — Check, then submit
+## Step 3 — Check, submit a draft, then wait
 
 Before submitting, check each of these and fix what fails:
 
@@ -97,14 +90,22 @@ Before submitting, check each of these and fix what fails:
 {
   "slug": "space-game",
   "files": [{ "path": "docs/projects/space-game/gameplay.md", "content": "# Space game — gameplay\n\n## Core loop\n…" }],
-  "summary": "Wave shooter, 3-minute runs; 5 waves tuned, slice is waves 1-3.",
-  "clarifications": []
+  "summary": "Wave shooter, 3-minute runs; 5 waves tuned, slice is waves 1-3."
 }
 ```
 
 ```
-mcp__outpost__submit_step_output({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
+mcp__outpost__submit_step_draft({ jobId: "<jobId>", stepId: "<stepId>", output: "<the JSON string>" })
 ```
+
+Then ask, in the conversation, only what the user alone can settle: the target session
+length, single-player or multiplayer when the brief allows both, a genre convention the brief
+contradicts. Tuning numbers are always decided, never asked — the user can still change one.
+
+After every answer or change the user asks for, revise, re-run the checks above and submit a
+new draft. When the problem is in `brief.md` or `features.json`, call `submit_replan_request`
+naming the file, what is wrong and the change you suggest, per the shared doc. Never call
+`submit_step_output` and never say the design is finished: the user's Approve ends the step.
 
 ## Before you exit — journal a blocker
 
