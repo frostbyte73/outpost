@@ -25,7 +25,7 @@ export function checkGate(map: ProjectMap, gate: Gate, folder: FolderView, catal
   const problems = [...overdueConcerns(map)];
   switch (gate.level) {
     case 'L1': problems.push(...checkL1(map, catalog)); break;
-    case 'L2': problems.push(...checkL2(map, catalog)); break;
+    case 'L2': problems.push(...checkL2(map, catalog, folder)); break;
     case 'L3': problems.push(...checkL3(map, gate.milestone, folder)); break;
     case 'mockups': problems.push(...checkMockups(map, gate.milestone, folder)); break;
   }
@@ -91,7 +91,7 @@ function byNumericId(a: Entity, b: Entity): number {
   return Number(a.id.replace(/\D/g, '')) - Number(b.id.replace(/\D/g, ''));
 }
 
-function checkL2(map: ProjectMap, catalog: ConcernCatalog): string[] {
+function checkL2(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView): string[] {
   const out: string[] = [];
   const features = liveOf(map.features);
   const milestones = liveOf(map.milestones);
@@ -118,6 +118,23 @@ function checkL2(map: ProjectMap, catalog: ConcernCatalog): string[] {
       if (s.entry !== true && !strs(s.reachedFrom).length) out.push(`${s.id} isn't reached from any screen`);
       if (!strs(s.components).length) out.push(`${s.id} lists no components`);
     }
+    if (entries.length === 1) {
+      const reached = new Set([entries[0]!.id]);
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const s of screens) {
+          if (!reached.has(s.id) && strs(s.reachedFrom).some((r) => reached.has(r))) { reached.add(s.id); grew = true; }
+        }
+      }
+      for (const s of screens) {
+        if (!reached.has(s.id) && strs(s.reachedFrom).length) out.push(`${s.id} can't be reached from the entry screen ${entries[0]!.id}`);
+      }
+    }
+  }
+
+  if (!folder.list('decisions').some((f) => f.endsWith('.md'))) out.push('no ADR in decisions/ — record the stack decision as decisions/NNNN-<slug>.md');
+  if (map.profiles.includes('ui') && !/^## Flows\b/m.test(folder.read('experience.md') ?? '')) {
+    out.push('experience.md has no ## Flows — write one task flow per core activity');
   }
 
   const containers = liveOf(map.containers);

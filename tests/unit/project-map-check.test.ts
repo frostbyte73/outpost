@@ -5,7 +5,8 @@ import { findEntity, type ProjectMap } from '../../src/projects/map-model.js';
 import { FRAME, STRUCTURE, apply, elaborate, folder, framedMap, structuredMap } from './helpers/project-map.js';
 
 const none = folder({});
-const check = (map: ProjectMap, gate: Gate, files = none) => checkGate(map, gate, files, CONCERNS);
+const structured = folder({ 'decisions/0001-stack.md': '# Stack', 'experience.md': '## Flows\n### F1 — Read a book' });
+const check = (map: ProjectMap, gate: Gate, files = gate.level === 'L2' ? structured : none) => checkGate(map, gate, files, CONCERNS);
 
 describe('L1 gate', () => {
   it('passes a framed map', () => {
@@ -99,6 +100,21 @@ describe('L2 gate', () => {
   it('needs exactly one entry screen', () => {
     const map = apply(structuredMap(), STRUCTURE, [{ op: 'upsert', kind: 'screen', id: 'S-reader', fields: { entry: true } }]);
     expect(check(map, { level: 'L2' })).toContain('2 entry screens — mark exactly one screen entry: true');
+  });
+
+  it('needs a decision record, and for a ui project task flows and every screen reachable from the entry', () => {
+    const map = apply(structuredMap(), STRUCTURE, [
+      { op: 'upsert', kind: 'screen', id: 'S-stats', fields: { name: 'Stats', purpose: 'Pages read', components: ['K-page'], reachedFrom: ['S-reader'] }, upstream: { reason: 'r' } },
+      { op: 'upsert', kind: 'screen', id: 'S-reader', fields: { reachedFrom: ['S-stats'] } },
+    ]);
+    expect(check(map, { level: 'L2' }, none)).toEqual([
+      'S-reader can\'t be reached from the entry screen S-library',
+      'S-stats can\'t be reached from the entry screen S-library',
+      'no ADR in decisions/ — record the stack decision as decisions/NNNN-<slug>.md',
+      'experience.md has no ## Flows — write one task flow per core activity',
+    ]);
+    map.profiles = ['service'];
+    expect(check(map, { level: 'L2' }, folder({ 'decisions/0001-stack.md': '# Stack' })).join()).not.toMatch(/ADR|Flows|reached/);
   });
 
   it('leaves no concern open, deeper ones included', () => {

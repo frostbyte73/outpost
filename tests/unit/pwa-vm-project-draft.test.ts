@@ -12,7 +12,7 @@ import { changesView, checklistView, mockupsView, storyMapView } from '../../src
 import { bindMockups, changesHtml, checklistHtml, mockupsHtml, storyMapHtml } from '../../src/pwa/components/work/project-draft-panels.js';
 
 function draftOutput(): ProjectOutput {
-  const base = new Map([['map.json', renderMap(structuredMap())]]);
+  const base = new Map([['map.json', renderMap(structuredMap())], ['decisions/0001-stack.md', '# Stack'], ['experience.md', '## Flows\n### F1 — Read a book']]);
   const r = applyProjectDraft({
     spec: { levels: ['L2'], gate: 'L2', writes: ['{folder}/architecture.md'] }, slug: 'reader', base, catalog: CONCERNS,
     input: {
