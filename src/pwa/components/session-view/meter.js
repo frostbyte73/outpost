@@ -31,6 +31,19 @@ function cellHtml(label, pct, hasValue, ariaLabel) {
   </div>`;
 }
 
+// Writes the hint in place; a repaint mid-feedback just swaps in a fresh "tap to copy".
+// Over plain http there is no clipboard API at all, which should read as a failure too.
+let copyHintTimer = null;
+function copySessionId(hint, sessionId) {
+  const show = (text) => {
+    hint.textContent = text;
+    clearTimeout(copyHintTimer);
+    copyHintTimer = setTimeout(() => { hint.textContent = 'tap to copy'; }, 1500);
+  };
+  if (!navigator.clipboard) { show('copy failed'); return; }
+  navigator.clipboard.writeText(sessionId).then(() => show('copied'), () => show('copy failed'));
+}
+
 // CTX number sources, in preference order:
 //   1. slice.statusline.contextWindow — authoritative from claude's
 //      statusLine hook.
@@ -97,13 +110,15 @@ export function renderMeterStrip(dom, sessionId) {
       ${typeof r5 === 'number' ? `<div class="meter-breakdown-row"><span>5-hour</span><span>${Math.round(r5)}% · resets ${fmtResetAt(r5Reset)}</span></div>` : ''}
       ${typeof r7 === 'number' ? `<div class="meter-breakdown-row"><span>7-day</span><span>${Math.round(r7)}% · resets ${fmtResetAt(r7Reset)}</span></div>` : ''}
     </div>` : ''}
-    ${(typeof cost === 'number' || effort || modelLabel) ? `
     <div class="meter-breakdown-section">
       <div class="meter-breakdown-head">Session</div>
       ${typeof cost === 'number' ? `<div class="meter-breakdown-row"><span>Cost</span><span>$${cost.toFixed(2)}</span></div>` : ''}
       ${effort ? `<div class="meter-breakdown-row"><span>Effort</span><span>${escapeHtml(effort)}</span></div>` : ''}
       ${modelLabel ? `<div class="meter-breakdown-row meter-model"><span>Model</span><span>${escapeHtml(modelLabel)}</span></div>` : ''}
-    </div>` : ''}
+      <button type="button" class="meter-sid" tabindex="${usage.get().meterBreakdownOpen ? '0' : '-1'}" aria-label="Copy session ID ${escapeHtml(sessionId)}">
+        <span>ID <span class="meter-sid-hint">tap to copy</span></span><span class="meter-sid-value">${escapeHtml(sessionId)}</span>
+      </button>
+    </div>
   `;
 
   const openCls = usage.get().meterBreakdownOpen ? ' meter-breakdown-open' : '';
@@ -127,6 +142,7 @@ export function renderMeterStrip(dom, sessionId) {
     if (bd) {
       bd.classList.toggle('meter-breakdown-open', open);
       bd.setAttribute('aria-hidden', open ? 'false' : 'true');
+      bd.querySelector('.meter-sid')?.setAttribute('tabindex', open ? '0' : '-1');
     }
   };
   // pointerdown.preventDefault blocks focus theft (would dismiss the iOS keyboard).
@@ -142,6 +158,11 @@ export function renderMeterStrip(dom, sessionId) {
   }
   if (bd) {
     bd.onpointerdown = (e) => { captureFocus(); e.preventDefault(); };
-    bd.onclick = () => { setOpen(false); restoreFocus(); };
+    bd.onclick = (e) => {
+      const hint = e.target.closest('.meter-sid')?.querySelector('.meter-sid-hint');
+      if (hint) { copySessionId(hint, sessionId); restoreFocus(); return; }
+      setOpen(false);
+      restoreFocus();
+    };
   }
 }
