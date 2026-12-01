@@ -12,7 +12,7 @@ import { stepFeedHtml } from './wheel-toggle.js';
 import { sessionsApi } from '../../net/sessions.js';
 import { waitSessionLabel, openWaitStepSession, isSessionStep, isWaitStep, sessionDoneComposerHtml, markSessionDone } from './wait-session.js';
 import { nav } from '../../state/nav.js';
-import { authorDraftView } from '../../vm/author-draft.js';
+import { authorDraftView, conversationWorking } from '../../vm/author-draft.js';
 import { authorDraftPaneHtml, bindAuthorDraftPane } from './author-draft-pane.js';
 
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
@@ -163,17 +163,17 @@ function actionFor(job, s) {
   return '';
 }
 
-// A conversational step: its conversation beside the newest draft (stacked under it on a
-// phone). Settled, the approved draft stands in for the Findings its output would otherwise be.
+// A conversational step: its conversation beside the newest draft (stacked under it in a
+// narrow card). Settled, the approved draft stands in for the Findings its output would otherwise be.
 function conversationHtml(job, s) {
   const settled = isTerminalStep(s);
-  const working = s.state === 'running' || !!(s.sessionId && sessions.getSlice(s.sessionId)?.thinking);
-  const view = authorDraftView(s, { working, conversational: true });
+  const working = conversationWorking(s, s.sessionId && sessions.getSlice(s.sessionId));
+  const view = authorDraftView(s, { working });
   // isTerminalStep also covers failed, cancelled and replan_requested; only `resolved` was approved.
   const approved = s.state === 'resolved' && !s.failure && !s.cancelled;
-  const pane = `<div class="ad-pane">${authorDraftPaneHtml(view, { jobId: job.id, stepId: s.id, settled, approved })}</div>`;
+  const pane = authorDraftPaneHtml(view, { jobId: job.id, stepId: s.id, settled, approved });
   if (settled) return stepFeedHtml(job, s) + (s.authorDraft ? pane : '');
-  return `<div class="ad-split"><div class="ad-convo">${stepFeedHtml(job, s)}</div>${pane}</div>`;
+  return `<div class="ad-split"><div class="ad-cols"><div class="ad-convo">${stepFeedHtml(job, s)}</div>${pane}</div></div>`;
 }
 
 // ── Timeline rendering (Tracked drill-in) ───────────────────────────────

@@ -2,6 +2,7 @@ import { keymap } from '../../state/keymap.js';
 import { isDesktop } from '../../layout/index.js';
 import { isPaletteOpen } from '../palette/index.js';
 import { expansion } from './expansion.js';
+import { asksUser } from '../../vm/cockpit-board.js';
 
 function isTyping(target) {
   return target instanceof Element && !!target.closest('input, textarea, select, [contenteditable="true"]');
@@ -30,8 +31,7 @@ export function installBoardKeys(root, board) {
     const start = keys.indexOf(board.selected());
     for (let n = 1; n <= keys.length; n++) {
       const key = keys[(start + n + keys.length) % keys.length];
-      // A conversation Claude is still replying in is not waiting on the user.
-      if (board.row(key)?.model.actions.some((a) => !a.working)) { board.select(key); return; }
+      if (board.row(key)?.model.actions.some(asksUser)) { board.select(key); return; }
     }
   };
 

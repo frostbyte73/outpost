@@ -116,12 +116,13 @@ export function createInlineMounts() {
       // The user's own session on a parked meta.session — never daemon-driven, and possibly not spawned
       // yet, so its first attach needs the cwd.
       const waitCwds = new Map();
+      const convoIds = new Set();
       for (const s of job.steps ?? []) {
         const wait = inlineWaitSession(s);
         if (wait) waitCwds.set(wait.id, wait.cwd);
         // A live conversational step's session is the user's to talk to, the same full view.
         const convo = conversationSessionId(s);
-        if (convo) drivenIds.add(convo);
+        if (convo) { drivenIds.add(convo); convoIds.add(convo); }
       }
 
       const scope = root.closest('[data-tl-job]');
@@ -144,7 +145,8 @@ export function createInlineMounts() {
         const handle = driven
           // Scoped: this view sits among other cards, so its archive/promote hotkeys must not
           // fire from anywhere else on the page.
-          ? mountSessionView(el, sessionId, { jobId: job.id, cwd: waitCwds.get(sessionId), scopedHotkeys: true })
+          // A conversation's card already names it and it takes no runtime or mode, so it mounts bare.
+          ? mountSessionView(el, sessionId, { jobId: job.id, cwd: waitCwds.get(sessionId), scopedHotkeys: true, bare: convoIds.has(sessionId) })
           : mountInlineSession(el, sessionId, { step, live });
         existing.set(sessionId, { el, handle, driven });
       });

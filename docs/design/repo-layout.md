@@ -94,6 +94,7 @@ src/
     visual-loop.ts         # the visual lens's score ledger: best pass, when the loop ends, whether the best was kept
     ux-lens.ts             # whether the planner asked for the ux lens
     readiness.ts           # turns a project.check-readiness FAIL into a step failure that stops the job
+    conversational.ts      # conversational steps: drafts, approve, the running/waiting flips (WorkEngine delegates)
   jobs/                  # lifecycle.ts
 
   pwa/                   # static client (plain ES modules, no bundler); DESIGN.md lives here

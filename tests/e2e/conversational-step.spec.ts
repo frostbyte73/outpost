@@ -88,9 +88,19 @@ async function stubStaleApprove(page: Page): Promise<{ bodies: unknown[] }> {
   return { bodies };
 }
 
+// The card names the step, and an action-bound session takes no runtime or mode: no header, no
+// toolbar row — not even an empty one.
+async function expectBareConversation(convo: ReturnType<Page['locator']>) {
+  await expect(convo.locator('.sv-host.sv-bare')).toHaveCount(1);
+  await expect(convo.locator('.sv-header')).toBeHidden();
+  await expect(convo.locator('.sv-toolbar')).toBeHidden();
+}
+
 async function expectCard(page: Page, step: ReturnType<Page['locator']>) {
   await expect(step.locator('.ad-convo .sv-composer')).toBeVisible();
+  await expectBareConversation(step.locator('.ad-convo'));
   const pane = step.locator('.ad-pane');
+  await expect(pane).toHaveClass(/\bis-approvable\b/);
   await expect(pane.locator('.ad-head')).toContainText('Draft v2');
   await expect(pane.locator('.ad-head')).toContainText('Desktop only, two weekends');
   await expect(pane.locator('[role="tab"]', { hasText: 'brief.md' })).toHaveAttribute('aria-selected', 'true');
@@ -116,7 +126,7 @@ async function expectStaleRefusal(page: Page, step: ReturnType<Page['locator']>)
   await approve.click();
   await refetch;
   expect(stub.bodies).toEqual([{ version: 2 }]);
-  await expect(step.locator('.ad-pane .ad-error')).toHaveText(STALE);
+  await expect(step.locator('.ad-pane .work-error')).toHaveText(STALE);
   await expect(approve).toBeEnabled();
 }
 
@@ -150,6 +160,18 @@ seededTest.describe('desktop', () => {
     const body = row.locator('.ckb-body');
     const session = body.locator('.ad-convo .ckb-session');
     await expect(session.locator('.sv-composer')).toBeVisible();
+    await expectBareConversation(body.locator('.ad-convo'));
+    // The split answers to its own width, not the window's: this board column is narrow, so it
+    // stacks like a phone does, and only a wide one sets the two side by side.
+    const below = async () => {
+      const c = (await body.locator('.ad-convo').boundingBox())!;
+      const p = (await body.locator('.ad-pane').boundingBox())!;
+      return p.y >= c.y + c.height - 1;
+    };
+    expect(await below()).toBe(true);
+    await body.locator('.ad-split').evaluate((el) => { (el as HTMLElement).style.width = '960px'; });
+    await expect.poll(below).toBe(false);
+    await body.locator('.ad-split').evaluate((el) => { (el as HTMLElement).style.width = ''; });
     await session.evaluate((el) => { (el as HTMLElement).dataset.marker = 'first-mount'; });
 
     // The 409 makes the pane refetch the job; the refetch is where the turn shows up as running.

@@ -4,11 +4,15 @@
 import { isTerminalStep, draftAwaitsUser, planIsLive } from './work-predicates.js';
 import { implementAwaitingPush, orchestratedRows, phaseLabelOf } from './tracked.js';
 import { cockpitInbox } from './cockpit.js';
-import { conversationalLabel } from './author-draft.js';
+import { conversationalLabel, conversationWorking } from './author-draft.js';
 import { shortName } from '../utils/formatting.js';
 import { sessionState, sessionSignals } from './session-state.js';
 
 export const OPENABLE = new Set(['plan-review', 'gate', 'draft', 'failed', 'wait', 'stall', 'driven', 'conversation']);
+
+// Whether a row action is waiting on the user. A conversation Claude is still replying in stays an
+// action (its body keeps its mount) but asks nothing until the turn ends.
+export const asksUser = (a) => !a.working;
 
 // A child job's summary opens on its root's row when anything it carries would open on its own.
 export function isOpenable(a) {
@@ -78,7 +82,7 @@ function jobActions(j, pendingApprovals, openingWaits) {
     // `running`, and dropping the action then would tear the conversation out from under them.
     // `working` keeps that turn from counting as needing the user.
     if (s.type === 'action' && s.conversational && s.sessionId && (s.state === 'waiting' || s.state === 'running')) {
-      const working = s.state === 'running';
+      const working = conversationWorking(s);
       out.push({
         kind: 'conversation', stepId: s.id, sessionId: s.sessionId, working,
         label: working ? 'Claude is replying' : conversationalLabel(s), version: s.authorDraft?.version ?? null,
@@ -185,8 +189,7 @@ function jobRow(j, pendingApprovals, openingWaits, childrenOf = new Map()) {
   const feeds = jobFeeds(j);
   const childFeeds = descendantFeeds(children, childrenOf);
   const childLive = childFeeds.length > 0;
-  // A conversation mid-turn stays in `actions` so its body keeps its mount, but it asks nothing.
-  const asks = actions.filter((a) => !a.working);
+  const asks = actions.filter(asksUser);
   const onlyFailed = asks.length > 0 && asks.every((a) => a.kind === 'failed');
   const finished = j.state === 'done' || j.state === 'failed';
   let tone;
@@ -294,7 +297,7 @@ export function cockpitBoard({
   return {
     tally: {
       working: all.filter((r) => r.tone === 'live').length,
-      needYou: all.filter((r) => r.actions.some((a) => !a.working) || (r.kind === 'other' && r.tone === 'you')).length,
+      needYou: all.filter((r) => r.actions.some(asksUser) || (r.kind === 'other' && r.tone === 'you')).length,
       parked: all.filter((r) => r.tone === 'parked').length,
       failed: all.filter((r) => r.tone === 'failed').length,
     },

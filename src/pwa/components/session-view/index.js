@@ -736,6 +736,9 @@ export function mountSessionView(mount, sessionId, meta = {}) {
     expand.addEventListener('click', (e) => { e.stopPropagation(); meta.onMaximize?.(); });
     dom.toolbar.append(expand);
   }
+  // A session whose surrounding card already names it, and that takes neither a runtime switch
+  // nor a permission mode (an action-bound conversation), keeps just its transcript and composer.
+  if (meta.bare) mount.classList.add('sv-bare');
   // When the composer-wrap grows (multi-line message, slash palette popping
   // open, meter breakdown expanding), nudge the transcript's scrollTop by the
   // same delta so already-visible content doesn't jump as the transcript's
@@ -1015,7 +1018,7 @@ export function mountSessionView(mount, sessionId, meta = {}) {
       sessions.unmountView(sessionId);
       closeSessionWs(sessionId);
       mount.textContent = '';
-      mount.classList.remove('sv-host');
+      mount.classList.remove('sv-host', 'sv-bare');
     },
   };
 }

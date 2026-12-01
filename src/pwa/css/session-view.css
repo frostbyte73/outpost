@@ -172,6 +172,11 @@ html[data-layout="mobile"] .sv-toolbar { display: none; }
    row, with runtime leading it and the expand control pushed to the right. */
 .sv-cockpit > .sv-header { display: none; }
 .sv-cockpit .sv-toolbar { flex-wrap: wrap; }
+/* `bare` (mountSessionView's meta.bare): no header, no mode row — transcript and composer only.
+   The mobile line matches the specificity of the runtime-bar rule above, so it wins by order. */
+.sv-bare > .sv-header,
+.sv-bare > .sv-toolbar,
+html[data-layout="mobile"] .sv-host.sv-bare > .sv-toolbar { display: none; }
 .sv-expand {
   margin-left: auto;
   display: inline-flex;

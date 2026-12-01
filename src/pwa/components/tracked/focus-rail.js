@@ -91,7 +91,7 @@ function runFocusCta(job, cta, root) {
     nav.select('settings', 'runtimes');
     return;
   }
-  // review-gate / review-diff / watch: land on the relevant timeline step.
+  // review-gate / review-draft / review-diff / watch: land on the relevant timeline step.
   const stepEl = cta.stepId ? document.querySelector(`.tk-shell .tl-step[data-step-id="${CSS.escape(cta.stepId)}"]`) : null;
   if (stepEl) { stepEl.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
   if (cta.action === 'watch' && cta.sessionId) openSession({ id: cta.sessionId, fromTicketId: job.id });

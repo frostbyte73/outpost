@@ -21,7 +21,7 @@ import { actionCategory, actionDisplayName } from '../work/action-icon.js';
 import { openAddStepDialog } from '../work/add-step-dialog.js';
 import { waitSessionLabel, openWaitStepSession, sessionDoneComposerHtml, markSessionDone } from '../work/wait-session.js';
 import { mountSessionView } from '../session-view/index.js';
-import { authorDraftView } from '../../vm/author-draft.js';
+import { authorDraftView, conversationWorking } from '../../vm/author-draft.js';
 import { authorDraftPaneHtml, bindAuthorDraftPane } from '../work/author-draft-pane.js';
 import { sessionsApi } from '../../net/sessions.js';
 import { sessions } from '../../state/sessions.js';
@@ -71,12 +71,12 @@ const ACTION_HTML = {
   },
   conversation(job, a) {
     const step = stepOf(job, a.stepId);
-    const working = a.working || !!(a.sessionId && sessions.getSlice(a.sessionId)?.thinking);
-    const view = authorDraftView(step, { working, conversational: true });
-    return `<div class="ad-split">
+    const working = conversationWorking(step, a.sessionId && sessions.getSlice(a.sessionId));
+    const view = authorDraftView(step, { working });
+    return `<div class="ad-split"><div class="ad-cols">
         ${a.sessionId ? `<div class="ad-convo"><div class="ckb-session" data-ckb-session="${escapeHtml(a.sessionId)}"></div></div>` : ''}
-        <div class="ad-pane">${authorDraftPaneHtml(view, { jobId: job.id, stepId: a.stepId })}</div>
-      </div>`;
+        ${authorDraftPaneHtml(view, { jobId: job.id, stepId: a.stepId })}
+      </div></div>`;
   },
   driven(job, a) {
     return `<div class="ckb-body-actions"><button type="button" class="o-btn o-btn--default sm" data-ckb-body="hand-back" data-session-id="${escapeHtml(a.sessionId)}">Hand back</button></div>
@@ -247,6 +247,7 @@ function wireAction(wrap, job, a, sessionMounts, kept) {
     const cwd = m.getAttribute('data-ckb-session-cwd') ?? undefined;
     const handle = mountSessionView(m, id, {
       jobId: job.id, cwd, scopedHotkeys: true, onMaximize: () => openSession({ id, cwd, fromTicketId: job.id }),
+      bare: a.kind === 'conversation',
     });
     sessionMounts.set(id, { el: m, unmount: () => handle.unmount() });
   });

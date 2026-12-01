@@ -783,6 +783,88 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
   overflow: hidden;
 }
 
+/* ── Conversational step: conversation beside the draft ──────────────────
+   components/work/author-draft-pane.js. Tracked's step card and the cockpit body both mount it,
+   so the split answers to its own width, not the viewport's: .ad-split is the size container,
+   and a narrow board column stacks the draft under the conversation just as a phone does. */
+.ad-split {
+  container: ad-split / inline-size;
+  margin: var(--gap-2) 0 var(--gap-1);
+}
+.ad-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--gap-3);
+  align-items: start;
+}
+@container ad-split (max-width: 640px) {
+  .ad-cols { grid-template-columns: minmax(0, 1fr); }
+}
+.ad-convo { min-width: 0; }
+/* Its own column now — the margins that spaced it from the card's other rows are the grid's job. */
+.ad-convo > .step-drive { margin: 0; border-color: var(--line); }
+.ad-convo > .ckb-session { min-width: 0; }
+
+.ad-pane {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-2);
+  padding: var(--gap-3);
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: var(--r-container);
+}
+/* Your move (§6): a draft the user can approve right now. */
+.ad-pane.is-approvable { border-left: 3px solid var(--warn); }
+.ad-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--gap-1) var(--gap-2);
+  min-width: 0;
+}
+.ad-summary { font-size: 13px; color: var(--text-mute); overflow-wrap: anywhere; }
+.ad-empty { font-size: 13px; color: var(--text-dim); }
+
+.ad-tabs { display: flex; flex-wrap: wrap; gap: var(--gap-1); }
+
+/* Same window the conversation gets, so a long draft scrolls inside the card rather than
+   pushing every later step off screen. */
+.ad-panel {
+  max-height: min(60vh, 32rem);
+  overflow: auto;
+  min-width: 0;
+  /* break-word, not anywhere: anywhere shrinks a table's min-content to one letter per line. */
+  overflow-wrap: break-word;
+}
+.ad-panel[hidden] { display: none; }
+.ad-panel .plan-diagram { margin: var(--gap-2) 0; }
+/* A raw (JSON / script) file is the whole panel, which already scrolls; wrap rather than nest a second scroller. */
+.ad-panel > .md-pre { margin: 0; }
+.ad-panel > .md-pre code { white-space: pre-wrap; min-width: 0; }
+
+.ad-dropped td { color: var(--text-dim); text-decoration: line-through; }
+
+.ad-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: var(--gap-2); }
+.ad-images img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-container);
+}
+
+.ad-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gap-2);
+}
+/* Inline beside Approve, so it drops the block margin it carries elsewhere. */
+.ad-foot > .work-error { margin: 0 auto 0 0; padding: var(--gap-1) var(--gap-2); overflow-wrap: anywhere; }
+
 /* ── "Message the controller" ─────────────────────────────────────────────
    One line at rest — utils/autogrow.js grows it, and the Send row only appears
    once there's something to send. It was a permanently-open 76px box plus a

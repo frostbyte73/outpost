@@ -1,5 +1,7 @@
 // Cockpit layout: which sections sit in which column and which rows are pinned where. Zero DOM.
 
+import { asksUser } from './cockpit-board.js';
+
 export const BUILTINS = ['jobs', 'sessions', 'other'];
 export const MIN_COLUMN_PX = 360;
 export const GUTTER_PX = 24;
@@ -89,8 +91,7 @@ export function normalizeLayout(raw, boardWidthPx) {
 }
 
 function needYouOf(rows, kind) {
-  // A conversation Claude is still replying in is an action row but not an ask, as on the board tally.
-  return rows.filter((r) => (kind === 'other' ? r.tone === 'you' : r.actions.some((a) => !a.working))).length;
+  return rows.filter((r) => (kind === 'other' ? r.tone === 'you' : r.actions.some(asksUser))).length;
 }
 
 // Turns the board VM into columns → sections → rows; dead pin keys are skipped, never pruned here.
