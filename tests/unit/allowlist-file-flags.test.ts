@@ -81,6 +81,25 @@ describe('file-referencing flags are confined to /tmp', () => {
     expect(allows('gh api repos/o/r/issues -f body=hi')).toBe(true);
   });
 
+  // On these commands `-F` is fixed-strings, follow or classify — not a file. Reading it as one
+  // denied `grep -F 'needle' log` for every action, because the needle failed the /tmp bar.
+  // Everything unlisted keeps the fail-closed reading, which `git commit -F` needs.
+  it('does not read -F as a file on the read commands where it is not one', () => {
+    const al = new Allowlist({
+      alwaysAllow: ['Read'], alwaysAllowBashPatterns: ['^(grep|rg|tail|ls|git) '], alwaysAllowMcpPatterns: [],
+    });
+    const ok = (cmd: string) => al.allows('Bash', { command: cmd });
+    expect(ok("grep -F 'submit_plan session=1' /Users/x/Library/Logs/outpost.log")).toBe(true);
+    expect(ok("rg -F 'cp -R actions/' src")).toBe(true);
+    expect(ok('tail -F /tmp/x.log')).toBe(true);
+    expect(ok('ls -F src')).toBe(true);
+    expect(ok("git grep -F 'needle'")).toBe(true);
+    expect(ok("git -C /Users/x/repo grep -F 'needle'")).toBe(true);
+    expect(ok("cat x | grep -F 'needle'")).toBe(false); // cat is not granted here
+    expect(ok('git commit -F /etc/passwd')).toBe(false);
+    expect(ok("grep -F x f && gh pr review 7 -F /etc/passwd")).toBe(false);
+  });
+
   it('checks every occurrence, not just the first', () => {
     expect(allows('gh pr create --body-file /tmp/ok.md --notes-file /etc/passwd')).toBe(false);
     expect(allows('gh api x --input /tmp/a.json && gh api y --input /Users/testuser/.ssh/id_rsa')).toBe(false);

@@ -65,7 +65,7 @@ describe('session scope survives confinement', () => {
 
   it('honours a session-scoped rule for an action-bound call', () => {
     al.addRule('bash', '^sed(\\s|$)', { session: 's1' });
-    expect(al.allows('Bash', { command: 'sed -n 1p f' }, undefined, 'code.reader', undefined, 's1')).toBe(true);
-    expect(al.allows('Bash', { command: 'sed -n 1p f' }, undefined, 'code.reader', undefined, 's2')).toBe(false);
+    expect(al.allows('Bash', { command: "sed 's/a/b/' f" }, undefined, 'code.reader', undefined, 's1')).toBe(true);
+    expect(al.allows('Bash', { command: "sed 's/a/b/' f" }, undefined, 'code.reader', undefined, 's2')).toBe(false);
   });
 });

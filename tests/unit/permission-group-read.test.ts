@@ -64,6 +64,16 @@ describe('the read group and sed', () => {
       "sed -n '6500,8360p'",
       "sed -n '1,5p' /tmp/x.log",
       'sed -n 6500,8360p',
+      'sed -n 42p f',
+    ]) expect(allows(c), c).toBe(true);
+  });
+
+  // Reading three scattered log lines took three denials and a retry each: a quoted script of
+  // `;`-chained prints is still nothing but prints.
+  it('allows several ranges chained inside one quoted script', () => {
+    for (const c of [
+      "sed -n '15994,15995p;16853,16854p;18111,18112p' /Users/x/Library/Logs/outpost.log",
+      'sed -n "1,5p;9p" f',
     ]) expect(allows(c), c).toBe(true);
   });
 
@@ -72,6 +82,10 @@ describe('the read group and sed', () => {
       "sed -i 's/a/b/' /etc/hosts",
       "sed -n 'w /etc/passwd'",
       "sed -n '1,5p;w /etc/passwd'",
+      "sed -n '1,5p;9w /etc/passwd'",
+      "sed -n '1,5p;9e id'",
+      "sed -n '1,5p;'",
+      'sed -n 1,5p;9p',
       "sed -n 's/x/y/e'",
       "sed 's/a/b/' file",
       "sed -n '1,5p' a b",

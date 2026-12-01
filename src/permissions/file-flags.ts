@@ -25,6 +25,22 @@ import { findBacktickEnd, splitShellClauses } from './shell-split.js';
 // action uses it; the `@file` spelling of a field is handled below, where it belongs.
 export const FILE_REFERENCING_FLAGS = ['--input', '--body-file', '--notes-file', '-F'] as const;
 
+// Read commands whose `-F` is not a file at all: fixed-strings for grep/rg, follow for tail,
+// classify for ls. Without this, `grep -F 'needle' log` read the needle as a body-file path
+// and failed the /tmp bar, so every action that searched a log for a literal was denied. It is
+// an exemption list rather than "gh only" because `git commit -F <file>` reads its message from
+// a file too — an unlisted command keeps the fail-closed reading.
+const NON_FILE_DASH_F = new Set(['grep', 'egrep', 'fgrep', 'rg', 'tail', 'ls']);
+
+function dashFIsNotAFile(tokens: string[], progIdx: number): boolean {
+  const prog = unquote(tokens[progIdx] ?? '').split('/').pop() ?? '';
+  if (NON_FILE_DASH_F.has(prog)) return true;
+  if (prog !== 'git') return false;
+  let i = progIdx + 1;
+  while (tokens[i] === '-C') i += 2;
+  return tokens[i] === 'grep';
+}
+
 // gh's field flags read a file when their value is `@`-prefixed: `-f body=@/etc/passwd` posts
 // that file's contents. Same exposure as `--body-file`, different syntax, so the path lands in
 // the same list and faces the same /tmp bar.
@@ -190,8 +206,12 @@ export function extractFileReferences(bash: string): string[] | null {
     const tokens = tokenize(clause.text.replace(/\\\n/g, ''));
     if (tokens === null) return null;
     // Past any leading `VAR=value` words: `X=1 curl -d @/etc/passwd …` still runs curl.
-    const prog = tokens.find((t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t)) ?? '';
+    const progIdx = tokens.findIndex((t) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(t));
+    const prog = progIdx < 0 ? '' : tokens[progIdx]!;
     const isCurl = (unquote(prog).split('/').pop() ?? '') === 'curl';
+    const flags = progIdx >= 0 && dashFIsNotAFile(tokens, progIdx)
+      ? FILE_REFERENCING_FLAGS.filter((f) => f !== '-F')
+      : FILE_REFERENCING_FLAGS;
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i]!;
       if (isCurl && !/^["']/.test(tok)) {
@@ -210,8 +230,8 @@ export function extractFileReferences(bash: string): string[] | null {
         paths.push(field.path);
         continue;
       }
-      const eqFlag = FILE_REFERENCING_FLAGS.find((f) => tok.startsWith(`${f}=`));
-      const bareFlag = FILE_REFERENCING_FLAGS.find((f) => tok === f);
+      const eqFlag = flags.find((f) => tok.startsWith(`${f}=`));
+      const bareFlag = flags.find((f) => tok === f);
       if (!eqFlag && !bareFlag) continue;
       let raw: string;
       if (eqFlag) {

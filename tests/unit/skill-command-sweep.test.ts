@@ -44,6 +44,13 @@ const CASES: Array<[string, string]> = [
   ['write.create-repo', 'curl -sS -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/frostbyte73/game'],
   ['write.create-repo', 'curl -fsS -X POST "$OUTPOST_API_URL/api/projects" \\\n  -H \'content-type: application/json\' \\\n  -d \'{"cwd":"/Users/testuser/github/frostbyte73/game"}\''],
   ['write.run-github-workflow', 'gh workflow run "deploy.yml" --ref "main"'],
+  ['project.accept-milestone', 'curl -s "$OUTPOST_API_URL/api/work/jobs"'],
+  ['project.accept-milestone', 'outpost-screenshot "http://127.0.0.1:7777/api/work/jobs/j1/steps/s1/mockup/S-1.png?state=empty&width=375&theme=dark"'],
+  ['project.accept-milestone', "grep -F 'submit_plan session=052818f8' /Users/testuser/Library/Logs/outpost.log"],
+  ['project.accept-milestone', "sed -n '15994,15995p;16853,16854p' /Users/testuser/Library/Logs/outpost.log"],
+  ['project.retro', 'curl -s "$OUTPOST_API_URL/api/actions/code.implement/journal"'],
+  ['project.spike', 'npm run spike:serve'],
+  ['project.spike', 'date +%s'],
   ['write.run-github-workflow', 'gh run watch 8123456 --interval 60 --exit-status'],
 ];
 
