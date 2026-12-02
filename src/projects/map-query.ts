@@ -15,9 +15,12 @@ export type MapQuery =
   | { query: 'entity'; id: string }
   | { query: 'concerns'; state?: ConcernEntry['state'] | 'unsettled'; due?: string }
   | { query: 'changed' }
-  | { query: 'map' };
+  | { query: 'map' }
+  | { query: 'files' }
+  | { query: 'file'; path: string };
 
-export interface QueryContext { map: ProjectMap; base: ProjectMap; catalog: ConcernCatalog; warnings: string[] }
+// `folder` is the draft over the base, folder-relative, so prose files read as current as the map.
+export interface QueryContext { map: ProjectMap; base: ProjectMap; folder: ReadonlyMap<string, string>; catalog: ConcernCatalog; warnings: string[] }
 
 export function queryMap(q: MapQuery, ctx: QueryContext): unknown {
   const { map } = ctx;
@@ -48,7 +51,13 @@ export function queryMap(q: MapQuery, ctx: QueryContext): unknown {
     case 'concerns': return concerns(ctx, q.state, q.due);
     case 'changed': return diffMaps(ctx.base, map);
     case 'map': return map;
-    default: throw new Error(`unknown query ${String((q as { query?: unknown }).query)}; use summary, slice, activity, entity, concerns, changed or map`);
+    case 'files': return [...ctx.folder.keys()].sort();
+    case 'file': {
+      const text = ctx.folder.get(q.path);
+      if (text === undefined) throw new Error(`no file ${q.path}; query files lists them`);
+      return text;
+    }
+    default: throw new Error(`unknown query ${String((q as { query?: unknown }).query)}; use summary, slice, activity, entity, concerns, changed, map, files or file`);
   }
 }
 
@@ -135,7 +144,8 @@ export function parseMapQuery(raw: Record<string, unknown>): MapQuery {
     return v;
   };
   switch (raw.query) {
-    case 'summary': case 'changed': case 'map': return { query: raw.query };
+    case 'summary': case 'changed': case 'map': case 'files': return { query: raw.query };
+    case 'file': return { query: 'file', path: str('path') };
     case 'slice': return { query: 'slice', milestone: str('milestone') };
     case 'activity': return { query: 'activity', id: str('id') };
     case 'entity': return { query: 'entity', id: str('id') };
@@ -145,6 +155,6 @@ export function parseMapQuery(raw: Record<string, unknown>): MapQuery {
       if (raw.due !== undefined && typeof raw.due !== 'string') throw new Error('due must be a milestone id');
       return { query: 'concerns', ...(state ? { state: state as 'open' } : {}), ...(raw.due ? { due: raw.due as string } : {}) };
     }
-    default: throw new Error('query must be one of summary, slice, activity, entity, concerns, changed, map');
+    default: throw new Error('query must be one of summary, slice, activity, entity, concerns, changed, map, files, file');
   }
 }

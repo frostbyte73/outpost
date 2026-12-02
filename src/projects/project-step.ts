@@ -80,6 +80,8 @@ export function queryProjectStep(spec: ProjectModelSpec, step: ActionStep, folde
   if (typeof target === 'string') throw new Error(target);
   const { output } = buildProjectDraft(spec, step, folder, {}, draftToRevise(step));
   const baseMap = mapIn(folder.base, target.slug);
-  const draftFiles = output.files.find((f) => f.path === `${folderPrefix(target.slug)}map.json`) ? output.files : folder.base;
-  return queryMap(q, { map: mapIn(draftFiles, target.slug), base: baseMap, catalog: CONCERNS, warnings: output.warnings });
+  const prefix = folderPrefix(target.slug);
+  const current = new Map(folder.base);
+  for (const f of output.files) if (f.path.startsWith(prefix)) current.set(f.path.slice(prefix.length), f.content);
+  return queryMap(q, { map: mapIn(current, target.slug), base: baseMap, folder: current, catalog: CONCERNS, warnings: output.warnings });
 }

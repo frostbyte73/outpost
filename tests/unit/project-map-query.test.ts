@@ -4,7 +4,7 @@ import { diffMaps, parseMapQuery, queryMap, type MapQuery } from '../../src/proj
 import type { ProjectMap } from '../../src/projects/map-model.js';
 import { FRAME, STRUCTURE, apply, framedMap, structuredMap } from './helpers/project-map.js';
 
-const q = (map: ProjectMap, query: MapQuery, base = map, warnings: string[] = []) => queryMap(query, { map, base, catalog: CONCERNS, warnings }) as any;
+const q = (map: ProjectMap, query: MapQuery, base = map, warnings: string[] = []) => queryMap(query, { map, base, folder: new Map(), catalog: CONCERNS, warnings }) as any;
 
 describe('queryMap', () => {
   it('summarises counts, milestones, concern states and the gate', () => {

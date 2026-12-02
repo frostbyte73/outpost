@@ -241,15 +241,17 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
       + 'copy. Ask for what you need rather than reading map.json whole. query: "summary" (counts, milestones, concern '
       + 'states, what blocks Approve — start here), "slice" + milestone (its features, screens, interfaces, concerns due, '
       + 'prerequisites), "activity" + id, "entity" + id (and what references it), "concerns" (+ state: open|deferred|'
-      + 'decided|n/a|unsettled, + due: <milestone>), "changed" (what your draft changed against the base), "map" (all of it).',
+      + 'decided|n/a|unsettled, + due: <milestone>), "changed" (what your draft changed against the base), "map" (all of it), '
+      + '"files" (the folder\'s paths), "file" + path (one file\'s text, folder-relative, e.g. brief.md or spikes/look.md).',
     inputSchema: {
       type: 'object',
       required: ['jobId', 'stepId', 'query'],
       properties: {
         jobId: { type: 'string' },
         stepId: { type: 'string' },
-        query: { type: 'string', enum: ['summary', 'slice', 'activity', 'entity', 'concerns', 'changed', 'map'] },
+        query: { type: 'string', enum: ['summary', 'slice', 'activity', 'entity', 'concerns', 'changed', 'map', 'files', 'file'] },
         milestone: { type: 'string' },
+        path: { type: 'string' },
         id: { type: 'string' },
         state: { type: 'string' },
         due: { type: 'string' },

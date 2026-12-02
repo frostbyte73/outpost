@@ -49,8 +49,7 @@ ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__query
 "project.spike needs a writable throwaway workspace".
 
 Read `brief.md` and `architecture.md` under `docs/projects/<slug>/`, and `decisions/*.md` when
-present, taking each file's newest copy from a `previousSteps` `files[]` entry before the
-checkout; `query_project_map {query: "entity", id: "<risk>"}` shows the risk. A spike usually
+present, each with `query_project_map {query: "file", path}`; `query_project_map {query: "entity", id: "<risk>"}` shows the risk. A spike usually
 runs before `project.structure`, so there is no stack decision yet: the question is what it will
 be decided on, and you pick whatever prototype answers it fastest. When an accepted ADR does
 exist, it constrains the prototype unless the question is about that ADR.

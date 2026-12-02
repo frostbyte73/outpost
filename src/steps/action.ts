@@ -1,16 +1,18 @@
 import type { ActionStep, JobRecord } from '../work/work-types.js';
 import { writeEnvelope, type ActionEnvelope } from '../work/envelope.js';
 import { currentDraftForRaiser, writeGateFor } from '../work/write-draft.js';
-import type { StepHandler } from './types.js';
+import { forwardedOutput } from '../projects/project-draft.js';
+import type { HandlerCtx, StepHandler } from './types.js';
 
-function previousOutputs(job: JobRecord, selfId: string) {
+function previousOutputs(job: JobRecord, self: ActionStep, ctx: HandlerCtx) {
+  const isProjectStep = !!ctx.actionRegistry?.getAction(self.action)?.frontmatter.outpost.projectModel;
   return job.steps
-    .filter((st) => st.id !== selfId && st.type === 'action' && st.forwardOutput !== false && st.output)
+    .filter((st) => st.id !== self.id && st.type === 'action' && st.forwardOutput !== false && st.output)
     .map((st) => ({
       id: st.id,
       title: st.title,
       action: (st as ActionStep).action,
-      output: (st as ActionStep).output,
+      output: forwardedOutput((st as ActionStep).output!, isProjectStep),
     }));
 }
 
@@ -81,7 +83,7 @@ export const actionHandler: StepHandler<ActionStep> = {
         description: job.description,
         externalRef: job.externalRef,
       },
-      previousSteps: previousOutputs(job, s.id),
+      previousSteps: previousOutputs(job, s, ctx),
       ...(s.attempts?.length ? { previousAttempts: s.attempts } : {}),
       workspace: s.workspace,
       typePayload: { ...(writeGate ? { writeGate } : {}) },

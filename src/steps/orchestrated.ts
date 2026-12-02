@@ -4,6 +4,7 @@ import { currentDraftForRaiser, writeGateFor } from '../work/write-draft.js';
 import type { JobRecord, OrchestratedStep } from '../work/work-types.js';
 import { effectivePreapprovals } from '../work/preapprovals.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
+import { forwardedOutput } from '../projects/project-draft.js';
 import type { StepHandler } from './types.js';
 import { visualLensOn, visualLoop } from './visual-loop.js';
 
@@ -14,7 +15,7 @@ function previousFindings(job: JobRecord, selfId: string) {
       id: st.id,
       title: st.title,
       action: (st as { action?: string }).action,
-      output: (st as { output?: string }).output,
+      output: forwardedOutput((st as { output: string }).output, false),
     }));
 }
 

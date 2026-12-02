@@ -42,14 +42,14 @@ mcp__outpost__query_project_map({ jobId, stepId, query: "map" })
 
 Read the prose — `brief.md`, `architecture.md`, `experience.md`, `gameplay.md`, `decisions/*.md`,
 `spikes/*.md`, and for L3 the milestone's `screens/`, `interfaces/` and `milestones/M<n>.md` —
-newest copy first (a `previousSteps` `files[]` entry, else the checkout).
+each with `query_project_map {query: "file", path}`.
 
-**Fresh context is the point.** Use `previousSteps` only as a source of file contents: never a
-step's summary, findings or reasoning, and never the job description beyond the slug. A review
+**Fresh context is the point.** Don't read `previousSteps`: never a step's summary, findings or
+reasoning, and never the job description beyond the slug. A review
 that starts from the builders' explanation inherits their blind spots.
 
-Line numbers: cite the line in the newest copy; count a `previousSteps` copy's lines yourself.
-For a map item, cite `map.json` and the line its `"id"` is on in the newest rendered map.
+Line numbers: count them in the text the `file` query returns. For a map item, cite `map.json`
+and the line its `"id"` is on in `{query: "file", path: "map.json"}`.
 
 ## Step 2 — Pre-mortem
 

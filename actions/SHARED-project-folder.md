@@ -45,8 +45,9 @@ Budgets are ceilings, not targets. A milestone job reads only the files its brie
 Call `query_project_map` rather than reading `map.json` whole. Start every run with
 `{query: "summary"}`; then ask for what you need: `slice` + `milestone`, `activity` + `id`,
 `entity` + `id`, `concerns` (+ `state`, `due`), `changed`. It answers from your newest draft over
-the folder's newest approved copy, so it is always current. Prose files: take the newest copy
-from a `previousSteps` `files[]` entry, else the checkout.
+the folder's newest approved copy, so it is always current. Prose files come from the same place:
+`{query: "files"}` lists the folder, `{query: "file", path: "brief.md"}` returns one. A
+`previousSteps` output lists only its files' paths; never look for their contents there.
 
 ## Writing: ops and files
 

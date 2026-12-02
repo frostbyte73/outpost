@@ -335,8 +335,10 @@ These rules exist because a long conversation over a large folder degrades:
   - `concerns`, filtered by `state` (including `unsettled`) or `due`, with each concern's catalog text.
   - `changed`: the draft against its base, entity by entity (`diffMaps`, which the draft pane reuses).
   - `map`: the whole map, as a last resort.
+  - `files`, and `file` + `path`: the folder's prose, so the envelope needn't carry it.
 
   It's an MCP tool rather than a CLI because `^mcp__outpost__` is already in the core group: no binary to install in the runtime dir and no pinned bash rule to keep safe. Agents ask for what they need instead of loading `map.json` whole.
+- **Earlier outputs reach the envelope slimmed** (`forwardedOutput`). Their draft bookkeeping (`ops`, `checklist`, `changes`, …) is dropped everywhere, and a project step or the planner sees file paths only. Full copies made one `project.explore` envelope 136 KB, which the session could only page through. The landing step keeps the contents it commits.
 - **The summary is fetched, not stamped in the envelope.** An envelope is written once, at spawn, and the map changes with every draft, so a stamped summary would be stale after the first turn.
 - **Every answer becomes an op in the same turn.** The draft is the record of decisions, so context compaction in a long conversation loses nothing that matters. The skills say so, and an answered question that left no op is something `meta.improve-actions` can find in the transcript.
 - **Skills stay short.** The checklist, the invariants and the ID rules are in code and config, so a skill says how to hold the conversation, not what to check. Target ≤ 150 lines per skill, ≤ 100 per profile doc.

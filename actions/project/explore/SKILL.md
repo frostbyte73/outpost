@@ -42,7 +42,8 @@ mcp__outpost__query_project_map({ jobId, stepId, query: "summary" })
 | `question` | no | What to settle, when it's narrower than the mode's default. |
 | `context` | no | Reference images or products the user named. |
 
-Read `brief.md`, `experience.md`, `gameplay.md` for a game, and the profile docs. The screens are
+Read `brief.md`, `experience.md`, `gameplay.md` for a game, any `spikes/*.md`, and the profile
+docs, each with `query_project_map {query: "file", path}`. The screens are
 in the map (`query_project_map {query: "map"}` filtered to `screens`, or `entity` per id).
 
 ## Look mode

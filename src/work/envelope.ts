@@ -7,6 +7,7 @@ import type { ActionRegistry } from '../actions/registry.js';
 import type { ActionDef } from '../actions/types.js';
 import type { WriteGatePayload } from './write-draft.js';
 import type { EffectivePreapprovals } from './preapprovals.js';
+import { forwardedOutput } from '../projects/project-draft.js';
 
 export interface StepTypeCatalogEntry {
   type: Step['type'];
@@ -173,7 +174,7 @@ export function planStepView(s: Step): PlanStepView {
   if (s.type === 'action') {
     return {
       ...view, action: s.action,
-      ...(s.output !== undefined ? { output: s.output } : {}),
+      ...(s.output !== undefined ? { output: forwardedOutput(s.output, true) } : {}),
       ...(s.forwardOutput !== undefined ? { forwardOutput: s.forwardOutput } : {}),
     };
   }

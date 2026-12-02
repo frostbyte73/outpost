@@ -44,7 +44,7 @@ mcp__outpost__query_project_map({ jobId, stepId, query: "slice", milestone: "<mi
 
 The slice query gives the features and their `steps`. An input id that isn't in the slice fails
 the step with `submit_step_failed`, naming it. Earlier verdicts are in `acceptance/M*.json`
-(newest copy first: a `previousSteps` `files[]` entry, else the checkout) — a feature's latest
+(`query_project_map {query: "file", path}`; `{query: "files"}` lists them) — a feature's latest
 verdict is in the newest file that names it.
 
 **Fresh context.** `previousSteps`, step memos and outputs, journal lessons, PR descriptions and

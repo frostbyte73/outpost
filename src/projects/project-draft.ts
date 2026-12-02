@@ -122,6 +122,18 @@ export function parseProjectOutput(text: unknown): ProjectOutput | undefined {
   } catch { return undefined; }
 }
 
+const DRAFT_BOOKKEEPING = new Set(['gate', 'ops', 'upstream', 'warnings', 'changes', 'checklist']);
+
+// Draft-pane bookkeeping is dropped always; file contents too when the reader has query_project_map
+export function forwardedOutput(output: string, pathsOnly: boolean): string {
+  const parsed = parseProjectOutput(output);
+  if (!parsed) return output;
+  const raw = JSON.parse(output) as Record<string, unknown>;
+  const kept = Object.fromEntries(Object.entries(raw).filter(([k]) => !DRAFT_BOOKKEEPING.has(k)));
+  if (pathsOnly) kept.files = parsed.files.map((f) => f.path);
+  return JSON.stringify(kept);
+}
+
 function readMap(folder: Folder, slug: string): ProjectMap | string {
   const text = folder.get('map.json');
   if (text === undefined) return emptyMap(slug);
