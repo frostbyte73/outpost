@@ -1,6 +1,6 @@
 ---
 name: project.frame
-description: Frame a project idea as its whole shape at low resolution — L0 intent (problem, audience, measurable goals, appetite, no-gos, kill criteria) and L1 shape (actors, a 3-10 activity backbone, the main screens or core loop, containers, top risks, a 3-8 milestone arc with M1 a vertical slice) — in brief.md and the project map for docs/projects/<slug>/. The first thing the user approves, about one screen. Conversational — asks only what the user alone can settle (goals, audience, appetite, kill criteria, experience goals, the arc) and decides, defers or marks n/a every other L0-L1 concern. Read-only; its files land through a later code.orchestrate-pr step.
+description: Frame a project idea as its whole shape at low resolution — L0 intent (problem, audience, measurable goals, appetite, no-gos, kill criteria) and L1 shape (actors, a 3-10 activity backbone, the main screens or core loop, containers, top risks, a 3-8 milestone arc with M1 a vertical slice) — in brief.md and the project map for docs/projects/<slug>/. The first thing the user approves, about one screen. Conversational — asks only what the user alone can settle (goals, audience, appetite, kill criteria, experience goals, the arc) and decides, defers or marks n/a every other L0-L1 concern. Reviews its own draft with fresh context and resolves the flags before Approve. Read-only; its files land through a later code.orchestrate-pr step.
 outpost:
   kind: action
   category: project
@@ -110,6 +110,12 @@ where they'll be placed under the backbone.
 
 Never call `submit_step_output` and never say the frame is finished: the user's Approve ends the
 step, and it waits for `warnings` to be empty.
+
+## Step 5 — Review before Approve
+
+Run the fresh-context review of your draft at `level: "L1"` and resolve its flags with the user,
+as *Running it from a planning conversation* in `~/.outpost/actions/SHARED-project-review.md`
+says.
 
 ## Before you exit — journal a blocker
 

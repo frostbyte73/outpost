@@ -1,0 +1,6 @@
+{
+  "alwaysAllow": ["Agent"],
+  "alwaysAllowBashPatterns": [],
+  "alwaysAllowMcpPatterns": [],
+  "alwaysAllowPathPatterns": []
+}

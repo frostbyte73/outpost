@@ -132,7 +132,7 @@ There are two classes, and the split matters. A conversation that has just added
 | **L3 for M\<n\>** (`elaborate`) | every feature in M\<n\> has ≥1 step; under `ui`/`game`, every screen the slice touches is named by one of its `quality` features; every screen named by M\<n\>'s features has a `screens/` file and `states`; likewise every interface has `interfaces/<id>.*`; `milestones/M<n>.md` exists; every concern `deferred` to M\<n\> is now `decided` or `n/a`; every prerequisite `neededBy: M<n>` is listed in the brief |
 | **Mockups for M\<n\>** (`design.mockups`) | `mockups/_kit.html` exists; every screen named by M\<n\>'s features has `mockups/<id>.html` with a `data-state` section for every state the screen lists in the map; every component it uses is marked `data-component="<id>"` in the kit; neither the kit nor a mockup sets a literal colour, font family or font size; no placeholder text |
 
-Every gate also flags a concern deferred to a milestone that has landed or been dropped. These checks live in one module (`src/projects/map-check.ts`) so the engine, the draft pane and `project.review` all apply the same rules. `project.check-readiness` is deleted. Every check it made was mechanical, and the remaining judgement — is this plan any good — belongs to `project.review`.
+Every gate also flags a concern deferred to a milestone that has landed or been dropped. These checks live in one module (`src/projects/map-check.ts`) so the engine, the draft pane and the plan review all apply the same rules. `project.check-readiness` is deleted. Every check it made was mechanical, and the remaining judgement — is this plan any good — belongs to the plan review each planning conversation runs on its own draft.
 
 ## D4. Concerns and profiles: a checklist the daemon enforces
 
@@ -143,7 +143,7 @@ The template that stops conversations from leaving things out is data, not prose
 - `n/a` — `reason` says why in one line;
 - `open` — allowed in a draft, never at Approve of the level that owns it.
 
-A concern can't be skipped quietly. It can be deferred on purpose with a deadline, and the deadline is enforced by D3's L3 row. `project.review` then judges the *answers*: "performance budget: decided" pointing at a section with no number is a flag.
+A concern can't be skipped quietly. It can be deferred on purpose with a deadline, and the deadline is enforced by D3's L3 row. The plan review then judges the *answers*: "performance budget: decided" pointing at a section with no number is a flag.
 
 First version of the catalog:
 
@@ -202,9 +202,9 @@ Every action lives in both `actions/` and `~/.outpost/actions/` as today. Type-s
 | **`project.explore`** | conversational, read-only | — | The "you judge" spike. **Look**: renders 2–3 visually distinct directions as mock screens of the project's real L1 screens (`render_tile`, side by side per SHARED-screenshots.md), and the user picks, mixes or rejects them. **Feel**: writes a tiny clickable or playable prototype of the core interaction as one self-contained `spikes/feel-<name>.html`, which the draft pane serves sandboxed (`…/prototype/<name>.html`, D15's CSP) for the user to try — no worktree, no server. Writes `spikes/<id>.md` with the verdict, and decides `look-direction` / `feel-target`. Planned after `frame` for every `ui`/`game` project (look; feel too for a game), and again whenever a later conversation asks for one. |
 | **`project.spike`** | headless, writable throwaway worktree | — | Today's `arch.spike`, renamed and kept intact (measure mode: time-boxed, evidence, never extrapolated). New: it writes its answer to `spikes/<id>.md` and resolves its risk in the map, so the answer outlives the job without depending on an ADR citing it. |
 | **`project.structure`** | conversational | L2 | One conversation across product, experience and system. That's deliberate: splitting them is what made the chain sequential. Works through the L2 concerns in an order the profile gives. Writes the L2 entities, the interface table, the navigation breadboard, the design principles and the ADRs (always one for the stack, naming ≥2 alternatives and why each lost), plus the fitness checks under `scripts/fitness/` and `.github/workflows/fitness.yml`. May edit L0/L1 with `upstream` (D7). |
-| **`project.review`** | headless, fresh context | any | Today's `arch.review` generalised: reads only the folder, never earlier reasoning. Runs after every L1/L2 approval and after each `elaborate`. Pre-mortem; scenario walkthroughs through the containers and the interface table; goal traceability (does every slice move a goal?); appetite fit; no-go violations; **missing breadth** (an actor with no activity, a container nobody calls, a goal no slice moves); concern answers that don't actually decide anything. Flags cite file and line. Instead of a separate session, they're handed to the next planning conversation, which opens with them (D8). |
+| **plan review** (`SHARED-project-review.md`) | fresh-context subagent | any | Today's `arch.review` generalised: reads only the folder, never earlier reasoning. `frame`, `structure` and `elaborate` each run it on their own draft before Approve. Pre-mortem; scenario walkthroughs through the containers and the interface table; goal traceability (does every slice move a goal?); appetite fit; no-go violations; **missing breadth** (an actor with no activity, a container nobody calls, a goal no slice moves); concern answers that don't actually decide anything. Flags cite file and line, and the conversation that ran it resolves them with the user before Approve (D8). |
 | **`design.language`** | conversational | L2→L3 | Kept, but it now runs after `structure` and produces more: `DESIGN.md` and `tokens.json` as today, plus **the component kit** (`mockups/_kit.html`: every L2 component in every state) and **high-fidelity mockups of the 2–3 key screens** (the ones the main activities centre on), all in the direction `explore` chose. The user approves the look on real screens, not on a style tile. Decides `tokens`. See D15. |
-| **`project.elaborate`** | conversational | L3 for one milestone | Runs **before every milestone**. Opens with: what the last milestone proved (its acceptance results, unverified features, retro notes) with **the screenshots `project.accept-milestone` took of the running app** shown inline, appetite spent against the budget (D9), `project.review` flags, and entity files a milestone job changed (D12). Then re-plans the horizon — move features between future slices, split, drop or add milestones, settle concerns that are due — and writes L3 for the next milestone only: feature steps, screen files (content, states and behaviour in words; no ASCII wireframes, because the mockup is the layout), interface files, its tuning, and `milestones/M<n>.md`. Always pauses for the user, even when nothing changed. This replaces `decompose`, correct-course, and the "Check M\<n\>" session. |
+| **`project.elaborate`** | conversational | L3 for one milestone | Runs **before every milestone**. Opens with: what the last milestone proved (its acceptance results, unverified features, retro notes) with **the screenshots `project.accept-milestone` took of the running app** shown inline, appetite spent against the budget (D9), and entity files a milestone job changed (D12). Then re-plans the horizon — move features between future slices, split, drop or add milestones, settle concerns that are due — and writes L3 for the next milestone only: feature steps, screen files (content, states and behaviour in words; no ASCII wireframes, because the mockup is the layout), interface files, its tuning, and `milestones/M<n>.md`. Always pauses for the user, even when nothing changed. This replaces `decompose`, correct-course, and the "Check M\<n\>" session. |
 | **`design.mockups`** | conversational | L3 visuals for one milestone | Runs after every `elaborate` whose milestone touches a screen, for `ui`/`game`. Draws each new or changed screen of the slice as `mockups/<screen-id>.html`, built from the kit, with real copy and realistic data, covering every state the screen file lists. Renders the matrix (D15), and the user approves the actual screens. A component or token the slice needs and the kit lacks is added to the kit and `tokens.json` as an upstream change. A mockup that shows the scope is wrong (a missing screen, a state nobody listed) edits the screen file or the map upstream (D7). |
 | **`project.accept-milestone`** | headless | — | Evidence-only, the only writer of a pass. Judges the map's slice and writes `acceptance/M<n>.json` instead of editing `features.json`; a quality feature naming a mockup passes only on a side-by-side with the approved mockup's render. Its `project_model.completes` flag makes the daemon mark the milestone `done` when it resolves, the only way a milestone becomes done (and frozen). |
 | **`project.retro`** | headless | — | Kept. Its notes feed `elaborate` and `meta.improve-actions`. |
@@ -241,16 +241,13 @@ The chain-rerun rules in `meta.orchestrate` (*Replan requests* → "A request fr
 New project (or a folder without map.json):
   [project.survey]                        — existing repo only
   project.frame                           — approve L0+L1
-  project.review                          — L1
   project.explore  look  [, feel]         — ui/game (feel: game); the user judges
   project.spike              × questions  — measure; step-review adds the frame's high risks
-  project.structure                       — approve L2; opens with the review flags
-  project.review                          — L2
+  project.structure                       — approve L2
   design.language                         — ui/game: approve tokens, the kit and the key screens
   "Set up: …" sessions due by M1          — meta.session, one each
-  project.elaborate M1                    — approve L3(M1); opens with the review flags
+  project.elaborate M1                    — approve L3(M1)
   design.mockups M1                       — ui/game: approve M1's screens in every state
-  project.review                          — L3 for M1; a flag here re-runs the conversation before landing
   land the folder                         — one code.orchestrate-pr, files[] byte for byte
 
 Per milestone n (appended when the previous landing merges):
@@ -259,7 +256,6 @@ Per milestone n (appended when the previous landing merges):
   "Set up: …" sessions due by M<n+1>
   project.elaborate M<n+1>                — reviews what M<n> proved, re-plans the horizon, specs M<n+1>
   design.mockups M<n+1>                   — ui/game
-  project.review                          — L3 for M<n+1>
   land M<n> acceptance + M<n+1> spec      — one PR
 
 After the last milestone:
@@ -270,7 +266,7 @@ After the last milestone:
 - **Up front, the approvals are frame, structure and design.language,** each at one level, plus the `explore` pick for a UI. Then, per milestone, `elaborate` and, when it touches screens, `design.mockups`.
 - **Step-review appends the next milestone's group when the previous landing merges.** The plan holds only the next wave, the same rolling-wave rule as the content.
 - **A FAIL is a mechanism, not a judgement:** a `structure` or `elaborate` can't be approved while D3 fails, so nothing unready reaches a `meta.job`. `readinessHalt` is removed.
-- **A review flag is no longer settled in a separate session.** The next conversation opens with the flags and resolves each one — fixed, or accepted with a reason recorded as an `accepted` risk or a concern. A flag that is still unresolved blocks Approve.
+- **The review happens inside the conversation it reviews.** `frame`, `structure` and `elaborate` each run the fresh-context plan review on their draft before Approve and resolve every flag with the user — fixed, or accepted with a reason recorded as an `accepted` risk or a concern. A separate review step whose flags re-ran the conversation, then the review, looped: review → re-elaborate → re-review → re-elaborate, each a step the user waited on.
 - **Kill criteria are checked at every `elaborate`.** After M1 the conversation explicitly asks "continue, reshape, or stop?" against the brief's goals.
 
 ## D9. Appetite
@@ -281,7 +277,7 @@ The appetite was set and never measured. Now:
 - `progress.md` records when each milestone starts and lands.
 - `elaborate` opens with weeks spent against the appetite, and the remaining slices' sizes against the time left.
 - **When the remaining work doesn't fit, the conversation has to cut** — drop or defer features in later slices, which Shape Up calls scope hammering. It can't extend the appetite. Only an `upstream` edit to the brief does that, and the draft pane shows it as such.
-- `project.review` flags a plan whose sizes don't fit.
+- The plan review flags a plan whose sizes don't fit.
 
 ## D10. What the user sees
 
@@ -316,7 +312,7 @@ No checklist catches "I don't like how this feels". Reacting early to concrete o
 | Level | Interfaces |
 |---|---|
 | L1 | Containers, the data each owns, how they talk in broad terms (sync/async, push/poll, protocol family) |
-| L2 | The interface table: caller → callee, style, main operations in a line each, owner, failure behaviour. An ADR for each non-obvious choice. `project.review` walks scenarios through it |
+| L2 | The interface table: caller → callee, style, main operations in a line each, owner, failure behaviour. An ADR for each non-obvious choice. The plan review walks scenarios through it |
 | L3 | `interfaces/<id>.*`: the exact contract, for the interfaces the next slice uses, each with a contract test or fitness check so drift fails CI |
 
 M1 uses every interface, so M1's `elaborate` writes a first contract for each. A later slice extends contracts. It can't invent an interface the L2 table doesn't have: that is a D3 refusal, so the table has to be updated first.
@@ -392,7 +388,7 @@ A style tile and ASCII wireframes let the user approve a palette and a layout, b
 ## Deferred
 
 - **Parallel milestones.** `dependsOn` allows it, and one writer per file keeps it possible, but `elaborate` runs one milestone at a time. Two milestones elaborated in parallel would need to merge their horizon re-plans.
-- **Running the measure checks.** `project.review` judges whether a goal's measure is checkable. Nothing collects the measure after launch.
+- **Running the measure checks.** The plan review judges whether a goal's measure is checkable. Nothing collects the measure after launch.
 - **Cross-project dependencies.** One project can't depend on another project's milestone.
 - **The previous approved render beside a changed one.** The pane shows the current draft's renders only. Showing the approved version alongside needs the base's mockups served too.
 - **Binary assets.** Mockups take images and fonts as `data:` URIs only. A `mockups/assets/` directory would need the base read as bytes, not text.

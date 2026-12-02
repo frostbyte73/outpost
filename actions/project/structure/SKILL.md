@@ -1,6 +1,6 @@
 ---
 name: project.structure
-description: Structure a framed project (docs/projects/<slug>/, map at L1) at L2 across product, experience and system in one conversation — features as one-liners under the activity backbone and cut into milestone slices sized against the appetite, the navigation breadboard and components per screen, the interface table between containers, the stack ADR and one per non-obvious choice with fitness checks, design principles in the direction an explore spike chose — and settle or defer every remaining concern. May change L0-L1 only as marked upstream changes the user sees first. Conversational; its files land through a later code.orchestrate-pr step.
+description: Structure a framed project (docs/projects/<slug>/, map at L1) at L2 across product, experience and system in one conversation — features as one-liners under the activity backbone and cut into milestone slices sized against the appetite, the navigation breadboard and components per screen, the interface table between containers, the stack ADR and one per non-obvious choice with fitness checks, design principles in the direction an explore spike chose — and settle or defer every remaining concern. May change L0-L1 only as marked upstream changes the user sees first. Reviews its own draft with fresh context and resolves the flags before Approve. Conversational; its files land through a later code.orchestrate-pr step.
 outpost:
   kind: action
   category: project
@@ -42,9 +42,7 @@ means frame hasn't been approved: fail with `submit_step_failed`.
 
 ## Step 2 — Ask first
 
-Before drafting, send one message that opens with the frame review's flags (a `project.review`
-output in `previousSteps`), each with its file and line and what you'd do about it, then asks
-3-5 questions, most consequential first, each with what you'd pick and why in a line
+Before drafting, send one message that asks 3-5 questions, most consequential first, each with what you'd pick and why in a line
 (`SHARED-project-folder.md`, *Conversational steps*). Choose them from these:
 
 1. **What M1 holds** — the thinnest slice that crosses every layer. Recommend its features.
@@ -59,9 +57,7 @@ Then end your turn and wait. Feature wording, ids, ADR numbering and file layout
 ## Step 3 — Draft the structure
 
 One first delta covering all of it, from the answers — a recommendation the user didn't contest
-is their answer, and anything still unknown you decide and record. Each review flag you resolve —
-by a change, or by the user accepting it with a reason you record (a risk
-`resolvedBy: {kind: "accepted", ref: "<reason>"}`, or a concern) — say so.
+is their answer, and anything still unknown you decide and record.
 
 - **Features**: one line each (`summary`), under an `activity`, in a `slice`. No test steps —
   those are L3, written when the slice is next. Under `ui`/`game`, each names its `screens`; a
@@ -105,6 +101,12 @@ can't get by talking — a question only a prototype answers — call `submit_re
 for a `project.spike` or `project.explore` before this step.
 
 Never call `submit_step_output`; the user's Approve ends the step once `warnings` is empty.
+
+## Step 5 — Review before Approve
+
+Run the fresh-context review of your draft at `level: "L2"` and resolve its flags with the user,
+as *Running it from a planning conversation* in `~/.outpost/actions/SHARED-project-review.md`
+says.
 
 ## Before you exit — journal a blocker
 

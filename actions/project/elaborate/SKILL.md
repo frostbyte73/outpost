@@ -1,6 +1,6 @@
 ---
 name: project.elaborate
-description: Before each milestone of a structured project (docs/projects/<slug>/, map at L2), review with the user what the last milestone proved — its acceptance results and screenshots, appetite spent, review flags, entity files the build changed — re-plan the horizon (move, split, drop or add later slices as upstream changes), then specify the next milestone only at L3 - test steps for its features, each touched screen's states in screens/<S-id>.md, an exact contract per interface it uses, its tuning, and its standalone milestones/M<n>.md brief for meta.job. Inputs slug and milestone. Conversational; always pauses for the user, even when nothing changed. Read-only.
+description: Before each milestone of a structured project (docs/projects/<slug>/, map at L2), review with the user what the last milestone proved — its acceptance results and screenshots, appetite spent, entity files the build changed — re-plan the horizon (move, split, drop or add later slices as upstream changes), then specify the next milestone only at L3 - test steps for its features, each touched screen's states in screens/<S-id>.md, an exact contract per interface it uses, its tuning, and its standalone milestones/M<n>.md brief for meta.job. Reviews its own draft with fresh context and resolves the flags before Approve. Inputs slug and milestone. Conversational; always pauses for the user, even when nothing changed. Read-only.
 outpost:
   kind: action
   category: project
@@ -55,7 +55,6 @@ Your first message, before any drafting, shows the user:
   real app. For M1 there is none: say so.
 - **Appetite**: weeks spent (from `progress.md` and the appetite's `start`) against the
   appetite, and the remaining slices' `sizeWeeks` against what's left.
-- **Review flags**: a `project.review` output in `previousSteps`, each flag with its file and line.
 - **What the build changed**: entity files (`screens/`, `interfaces/`, `mockups/`) that differ
   from what the previous `elaborate` or `design.mockups` approved.
 - **Kill criteria**: the brief's, against the evidence.
@@ -109,6 +108,12 @@ mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], s
 After every answer or change, submit a delta; ask more only when an answer opens a question the
 draft can't settle, still with a recommendation. Never call `submit_step_output`; the user's
 Approve ends the step once `warnings` is empty.
+
+## Step 5 — Review before Approve
+
+Run the fresh-context review of your draft at `level: "L3"`, `milestone: "<milestone>"`, and
+resolve its flags with the user, as *Running it from a planning conversation* in
+`~/.outpost/actions/SHARED-project-review.md` says.
 
 ## Before you exit — journal a blocker
 

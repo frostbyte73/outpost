@@ -4,7 +4,7 @@ import { literalProblems } from './mockups.js';
 
 // The completeness gates (docs/design/project-planning.md D3): reported as warnings on every draft,
 // and an Approve is refused while the gate for the level being approved has any. One module so the
-// engine, the draft pane and project.review all apply the same rules.
+// engine and the draft pane apply the same rules.
 
 export type Gate =
   | { level: 'L1' }

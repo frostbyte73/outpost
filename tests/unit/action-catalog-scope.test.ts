@@ -35,7 +35,6 @@ describe('plannable scope', () => {
       'project.explore',
       'project.frame',
       'project.retro',
-      'project.review',
       'project.spike',
       'project.structure',
       'project.survey',
