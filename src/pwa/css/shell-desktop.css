@@ -177,7 +177,14 @@ html[data-layout="desktop"] .o-sidebar-foot .o-usage {
   min-width: 0;
   margin-top: 8px;
 }
-html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage { display: none; }
+/* The collapsed rail has no room for labels or percentages, but usage must not vanish: it
+   keeps the two bars (tier and held colours intact) and the numbers move to the tooltip. */
+html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage { min-width: 0; padding: var(--gap-2) var(--gap-1); }
+html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage-row { grid-template-columns: 1fr; }
+html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage-label,
+html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage-pct { display: none; }
+/* Collapse/expand sits last in the foot, under the usage widget, in both states. */
+html[data-layout="desktop"] .o-sidebar-collapse { margin-top: var(--gap-1); }
 /* The job queue's pause/resume sits in the foot as an ordinary nav item. `display: flex` above
    would beat the [hidden] it carries before the daemon has reported the queue. Paused, the play
    icon takes --warn like any state-carrying icon (DESIGN.md §9), so the collapsed rail still
