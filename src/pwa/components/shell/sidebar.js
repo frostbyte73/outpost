@@ -106,8 +106,7 @@ export function mountSidebar(root) {
       else el.removeAttribute('aria-current');
     }
   };
-  // The visible twin of shell.toggleSidebar: without it the only way back from the collapsed
-  // rail is a hotkey the rail never mentions. Its tooltip carries the current binding.
+  // Without it the collapsed rail's only way back is a hotkey it never mentions
   const collapseBtn = root.querySelector('#sb-collapse');
   collapseBtn.addEventListener('click', () => nav.toggleSidebarCollapsed());
   const applyCollapsed = () => {

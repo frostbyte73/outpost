@@ -170,20 +170,16 @@ html[data-layout="desktop"] .o-sidebar-label { flex: 1; overflow: hidden; text-o
 /* .o-sidebar-count reuses primitives.css's .o-badge/.o-badge.hot (sidebar.js
    stamps both classes) — no per-surface count-badge lookalike needed. */
 html[data-layout="desktop"] .o-sidebar-foot { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line-soft); }
-/* Usage widget stretches to the sidebar width; the collapsed rail has no room
-   for the bars, so it hides with the labels. */
 html[data-layout="desktop"] .o-sidebar-foot .o-usage {
   width: 100%;
   min-width: 0;
   margin-top: 8px;
 }
-/* The collapsed rail has no room for labels or percentages, but usage must not vanish: it
-   keeps the two bars (tier and held colours intact) and the numbers move to the tooltip. */
+/* Collapsed rail keeps the bars; percentages move to the tooltip */
 html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage { min-width: 0; padding: var(--gap-2) var(--gap-1); }
 html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage-row { grid-template-columns: 1fr; }
 html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage-label,
 html[data-layout="desktop"] .o-sidebar.is-collapsed .o-usage-pct { display: none; }
-/* Collapse/expand sits last in the foot, under the usage widget, in both states. */
 html[data-layout="desktop"] .o-sidebar-collapse { margin-top: var(--gap-1); }
 /* The job queue's pause/resume sits in the foot as an ordinary nav item. `display: flex` above
    would beat the [hidden] it carries before the daemon has reported the queue. Paused, the play
