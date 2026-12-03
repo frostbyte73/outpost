@@ -91,6 +91,8 @@ Don't expand scope. A bug fix fixes the bug; it doesn't refactor the surrounding
 
 **When the dependency is vendored as a git submodule, bumping it is also yours** — that's a gitlink move, and it has a specific sanctioned sequence (`git update-index --cacheinfo`, NOT `git -C <path> checkout`, which is denied). Read `cat ~/.outpost/actions/SHARED-submodules.md` before your first attempt, not after it fails.
 
+A worktree starts with no `node_modules` (it's gitignored), so before you build or test a repo with a `package.json`, install its dependencies: `npm ci`, or `npm install` when there's no `package-lock.json` (`yarn install` / `pnpm install` for those lockfiles). Call plain `npm`, never an absolute path like `/opt/homebrew/bin/npm` — that spelling is denied.
+
 Run the project's tests at least once before declaring done. If the repo has linting or type-checking, run that too. The command lives in the repo's `CLAUDE.md` / `README.md` / `package.json` scripts — use what the repo defines, not a guess, and call it through that entrypoint with file arguments (`npm run test:unit -- <files>`), never the underlying runner directly (`npx vitest run`, `npx playwright test` are denied).
 
 ### Approved mockups are the target

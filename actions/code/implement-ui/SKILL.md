@@ -49,6 +49,8 @@ If the build forces a change to the plan, update the plan. The plan you report i
 
 ## Step 4 — Verify
 
+A worktree starts with no `node_modules` (it's gitignored), so before you build or test a repo with a `package.json`, install its dependencies: `npm ci`, or `npm install` when there's no `package-lock.json` (`yarn install` / `pnpm install` for those lockfiles). Call plain `npm`, never an absolute path like `/opt/homebrew/bin/npm` — that spelling is denied.
+
 1. The repo's UI lint, if it has one (`npm run ui:check` in Outpost). A new finding in a file you touched gets fixed, not baselined. Never run `--update-baseline` in this round. If a finding is a false positive, leave it and say why in `uiCheck`.
 2. `npx tsc --noEmit`, and the unit tests that cover files you changed (`npm run test:unit -- <file>`).
 3. `npm run --silent ui:matrix -- --surface <key> --json` (in Outpost, add `--detail` when the change is in the detail pane). It serves the app from your worktree per state and captures each state at 375/768/1440 px × light/dark — the contract is in `SHARED-screenshots.md`, *A repo's screenshot matrix*. It prints one JSON manifest: `cells[]` with each shot (and, in Outpost, its probes), plus a `markdown` field that cites every shot. A repo with no `ui:matrix` script can't be captured, and a step with the visual lens can't ship without one. Unless this step's plan builds the script, write `uiMatrix` and `uiShots` as `none: no ui:matrix script in <repo>` and say so in `implementation`; the controller decides what happens next. `--silent` keeps npm's banner off stdout, so the output parses as JSON. Capture once per pass; the manifest and the markdown both come from that run.

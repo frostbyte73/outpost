@@ -62,7 +62,7 @@ If you need fresh diff context:
 git fetch origin && git diff origin/main..HEAD
 ```
 
-If the edit is non-trivial and could regress something, run the project's own tests.
+If the edit is non-trivial and could regress something, run the project's own tests. A worktree starts with no `node_modules` (it's gitignored), so before you build or test a repo with a `package.json`, install its dependencies: `npm ci`, or `npm install` when there's no `package-lock.json` (`yarn install` / `pnpm install` for those lockfiles). Call plain `npm`, never an absolute path like `/opt/homebrew/bin/npm` — that spelling is denied.
 
 Then re-open `SHARED-style.md` and walk this round's `git diff` against it: write-then-cut on
 every comment you added, and no test that pins a library or the implementation's own shape. A

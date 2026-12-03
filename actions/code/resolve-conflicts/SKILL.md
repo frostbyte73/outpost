@@ -62,7 +62,8 @@ git merge origin/main   # replace `origin/main` here with the literal ref, if bo
 - **Merge reports conflicts:** resolve each conflicted file. You know why the PR's side
   looks the way it does — reconcile it with main's changes rather than blindly taking one
   side. Add no tests. After editing, `git add` the resolved files. If the resolution is non-trivial, run
-  the project's tests before continuing. Any code you write rather than pick from a side
+  the project's tests before continuing (in a worktree with no `node_modules`, `npm ci` first —
+  `npm install` when there's no `package-lock.json`; plain `npm`, never an absolute path). Any code you write rather than pick from a side
   holds to `cat ~/.outpost/actions/SHARED-style.md` — no comment explaining the merge.
 - **Conflict is on a submodule gitlink** (`git status` shows the path as "both modified" and
   the diff reads `Subproject commit …`): you resolve it by choosing which sha the pin should
