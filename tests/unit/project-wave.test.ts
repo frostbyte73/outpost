@@ -68,7 +68,7 @@ describe('buildWave', () => {
     const land = orch(steps[3]!);
     expect(land.controller).toBe('code.orchestrate-pr');
     expect(land.workspace).toEqual({ kind: 'writable', repoCwd: '/src/reader', branch: 'docs/reader-m1-m2' });
-    expect(land.proposedPreapprovals).toEqual({ spec: 'skip', push: true, openPr: true });
+    expect(land.proposedPreapprovals).toEqual({ spec: 'skip', push: true, openPr: true, merge: true });
     expect(land.inputs?.projectLanding).toBe('reader');
     expect(land.inputs?.approach).toContain('`project.accept-milestone` and `project.elaborate` outputs');
     expect(land.inputs?.approach).not.toContain('design.mockups');
@@ -305,7 +305,16 @@ describe('a merged project landing', () => {
     await settle(() => queue.get(jobId)!.steps.length > 1);
     const land = queue.get(jobId)!.steps[4] as OrchestratedStep;
     expect(land.title).toBe('Land M1 acceptance and M2 spec');
-    expect(land.preapprovals).toEqual({ spec: 'auto', push: true, openPr: false });
+    expect(land.preapprovals).toEqual({ spec: 'auto', push: true, openPr: false, merge: false });
+  });
+
+  it('carries the landing\'s proposed merge through when the ceiling allows it', async () => {
+    const { clone } = gitRepo(M1_SPECIFIED());
+    const { queue, jobId, tick } = engineWithLanding(clone, {}, { preapprovals: { spec: 'skip', push: true, openPr: true, merge: true } });
+    await tick();
+    await settle(() => queue.get(jobId)!.steps.length > 1);
+    const land = queue.get(jobId)!.steps[4] as OrchestratedStep;
+    expect(land.preapprovals).toMatchObject({ spec: 'skip', push: true, openPr: true, merge: true });
   });
 
   it('keys "already planned" on the milestone id, not a title prefix', async () => {

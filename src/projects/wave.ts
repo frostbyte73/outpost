@@ -9,7 +9,7 @@ export interface WaveContext { slug: string; repoCwd: string; repoName: string; 
 
 export type WaveResult = { ok: true; steps: ProposedStep[] } | { ok: false; reason: string };
 
-const LANDING_PREAPPROVALS = { spec: 'skip', push: true, openPr: true } as const;
+const LANDING_PREAPPROVALS = { spec: 'skip', push: true, openPr: true, merge: true } as const;
 
 const ACCEPTANCE_RULES = 'In the PR body (the commit message under a `direct` landing), list each accept-milestone '
   + '`results[]` entry with `passes: true` and no `previously_passed`, giving its id and every `evidence[]` `ref` and '
