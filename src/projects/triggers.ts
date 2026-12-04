@@ -59,7 +59,7 @@ function draftFolder(output: ProjectOutput, base: Folder): Map<string, string> {
 export function computeTriggers(i: TriggerInput): Trigger[] {
   const out: Trigger[] = [];
   const draft = draftFolder(i.output, i.base);
-  const [latest, previous] = earlierAcceptance(draft, i.milestone);
+  const [latest, previous] = earlierAcceptance(i.base, i.milestone);
 
   const failed = latest?.results.filter((r) => r.status === 'fail').map((r) => r.id) ?? [];
   if (latest && failed.length) out.push({ kind: 'acceptance-failed', detail: `${latest.path} records a failed feature: ${failed.join(', ')}.` });

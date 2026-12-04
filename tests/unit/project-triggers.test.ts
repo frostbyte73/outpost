@@ -44,9 +44,9 @@ describe('computeTriggers', () => {
     expect(kinds(input({ base }))).toEqual([]);
   });
 
-  it('a draft acceptance file in output.files wins over base', () => {
-    const base = new Map([['acceptance/M2.json', acc([{ id: 'F-002', status: 'pass', passes: true }])]]);
-    const files = [{ path: `${P}acceptance/M2.json`, content: acc([{ id: 'F-002', status: 'fail' }]) }];
+  it('a draft acceptance file cannot mask a failure on base', () => {
+    const base = new Map([['acceptance/M2.json', acc([{ id: 'F-002', status: 'fail' }])]]);
+    const files = [{ path: `${P}acceptance/M2.json`, content: acc([{ id: 'F-002', status: 'pass', passes: true }]) }];
     expect(kinds(input({ base, output: output({ files }) }))).toEqual(['acceptance-failed']);
   });
 
@@ -134,17 +134,35 @@ describe('approvedEntityFiles', () => {
     ({ id, type: 'action', action, state, output: text }) as unknown;
   const job = (steps: unknown[]) => ({ steps }) as unknown as JobRecord;
 
+  const landing = (id: string) => ({ id, type: 'orchestrated', state: 'resolved' }) as unknown;
+
   it('keeps entity paths, skips accept-milestone output and _tokens.css, latest wins, stops at self', () => {
     const j = job([
       step('a', 'project.design', out({ 'screens/S-1.md': 'v1', 'mockups/_tokens.css': 'x', 'map.json': '{}', 'DESIGN.md': 'd' })),
       step('b', 'project.accept-milestone', out({ 'screens/S-1.md': 'accept', 'interfaces/I-1.md': 'acc' })),
-      step('c', 'project.elaborate', out({ 'screens/S-1.md': 'v2', 'tokens.json': 't', 'interfaces/I-2.md': 'i' }), 'pending'),
+      step('c', 'project.elaborate', out({ 'screens/S-1.md': 'v2', 'tokens.json': 't' })),
+      landing('land'),
       step('self', 'project.elaborate', ''),
-      step('d', 'project.design', out({ 'screens/S-9.md': 'late' })),
+      landing('late'),
     ]);
     const got = approvedEntityFiles(j, 'self', 'reader');
-    expect([...got.keys()].sort()).toEqual(['DESIGN.md', 'screens/S-1.md']);
-    expect(got.get('screens/S-1.md')).toBe('v1');
+    expect([...got.keys()].sort()).toEqual(['DESIGN.md', 'screens/S-1.md', 'tokens.json']);
+    expect(got.get('screens/S-1.md')).toBe('v2');
+  });
+
+  it('is empty when no landing precedes the step', () => {
+    const j = job([step('a', 'project.design', out({ 'screens/S-1.md': 'v1' })), step('self', 'project.elaborate', '')]);
+    expect(approvedEntityFiles(j, 'self', 'reader').size).toBe(0);
+  });
+
+  it('ignores an output after the last landing', () => {
+    const j = job([
+      step('a', 'project.design', out({ 'screens/S-1.md': 'v1' })),
+      landing('land'),
+      step('b', 'project.design', out({ 'screens/S-2.md': 'v2' })),
+      step('self', 'project.elaborate', ''),
+    ]);
+    expect([...approvedEntityFiles(j, 'self', 'reader').keys()]).toEqual(['screens/S-1.md']);
   });
 });
 

@@ -67,13 +67,18 @@ function earlierOutput(st: Step): string | undefined {
 
 const ENTITY_PATH = /^(screens\/|interfaces\/|mockups\/(?!_tokens\.css$)|DESIGN\.md$|tokens\.json$)/;
 
-/** Entity files earlier steps of this job approved, folder-relative and latest wins. An acceptance run
- *  writes only verdicts, so its output never counts as a change to the design. */
+/** Entity files earlier steps approved and a landing step has since merged, folder-relative, latest wins.
+ *  Output that no landing has carried yet is not on the base either, so it is no change to compare. An
+ *  acceptance run writes only verdicts, so its output never counts as a change to the design. */
 export function approvedEntityFiles(job: JobRecord, selfId: string, slug: string): Map<string, string> {
   const out = new Map<string, string>();
   const prefix = folderPrefix(slug);
-  for (const st of job.steps) {
-    if (st.id === selfId) break;
+  let landed = -1;
+  for (let i = 0; i < job.steps.length && job.steps[i]!.id !== selfId; i++) {
+    const st = job.steps[i]!;
+    if (st.type === 'orchestrated' && st.state === 'resolved') landed = i;
+  }
+  for (const st of job.steps.slice(0, landed)) {
     if (st.type === 'action' && st.action === 'project.accept-milestone') continue;
     const parsed = parseProjectOutput(earlierOutput(st));
     if (!parsed || parsed.slug !== slug) continue;
