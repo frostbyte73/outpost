@@ -408,6 +408,11 @@ export function forceReconnectAll() {
 
 // Diagnostic used by the test hook __outpostSessionWsReadyState: returns the
 // readyState of a specific session's socket, or -1 if none.
+// True once a view has opened the session's connection, open yet or not; reconnectAndSend can queue on it.
+export function hasSessionWs(id) {
+  return conns.has(id);
+}
+
 export function sessionWsReadyState(id) {
   const info = conns.get(id);
   return info?.ws?.readyState ?? -1;
