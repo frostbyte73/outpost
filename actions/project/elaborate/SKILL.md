@@ -99,8 +99,10 @@ Then, once `warnings` is empty, run the fresh-context review at `level: "L3"`,
 ## Step 3 — Approve it yourself, or say why you can't
 
 Two reasons are yours to raise, and only these two: a **kill criterion** in `brief.md` that the
-evidence trips, or a **question no input answers** whose answer changes the spec (a review flag
-you can't fix is one). A preference is not a reason. With either, don't call the tool: go to Step 4 and open with it.
+evidence trips, or a **question no input answers** whose answer changes the spec — including an
+`error` or scope-creep review flag you couldn't fix because the fix is a decision only the user can
+make. A `warn` is never one: list the ones you left in the summary. A preference is not a reason.
+With either, don't call the tool: go to Step 4 and open with it.
 
 Otherwise, with the newest draft's `version`:
 
@@ -112,6 +114,10 @@ mcp__outpost__submit_draft_approval({ jobId, stepId, version })
   applies when the turn ends, and only if the draft is unchanged and nothing needs the user.
 - `{ok: false, reason, triggers}` → the user is needed. Go to Step 4. Never call the tool again in
   this step: once the user is in, only the user approves.
+- `{ok: false, reason}` with no triggers: a stale `version` or "the step moved on" → call it once
+  more with the newest draft's version. Gate `warnings` you can fix → fix them in a delta and call
+  again. Warnings only the user can clear (a `screenStates` entry with no mockup section, a state
+  to draw) → go to Step 4 with them as the reason.
 
 ## Step 4 — The conversation
 

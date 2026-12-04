@@ -131,10 +131,10 @@ Then your message, in this order:
 1. What you read (the job text, each linked doc, the folder), a line each.
 2. The draft: the story map (activities across, slices down), the milestone arc with sizes against
    the appetite, the containers and interfaces, and the assumptions you made.
-3. **Only if any:** the decisions only the user can make — review flags you couldn't fix, and
-   questions whose answer isn't in the inputs and would change the draft. One list, each with your
-   recommendation, so a "yes" settles it. Zero is the normal case: then say the draft is ready to
-   approve.
+3. **Only if any:** the decisions only the user can make — review flags you couldn't fix, every
+   `high` risk you marked `accepted`, and questions whose answer isn't in the inputs and would change
+   the draft. One list, each with your recommendation, so a "yes" settles it. Zero is the normal
+   case: then say the draft is ready to approve.
 
 ## Step 4 — Revise
 

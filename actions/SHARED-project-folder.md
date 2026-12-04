@@ -107,7 +107,9 @@ The tool returns the issued ids, the changed paths and `warnings`: what still bl
 4. **Revise.** After every answer or change, submit a delta. Ask more only when an answer opens a
    question the draft can't settle — still each with a recommendation. A recommendation the user
    didn't contest is their answer. Never call `submit_step_output`, never say the work is finished:
-   the user's Approve ends the step, and it is refused while `warnings` has any.
+   the user's Approve ends the step, and it is refused while `warnings` has any. The one exception
+   is an action with `self_approve` (`project.elaborate`): it drafts without asking and approves its
+   own draft through `submit_draft_approval`, unless the daemon finds a reason the user is needed.
 5. A revision (a `previousAttempts[].lastDraft`, or a re-run with a `context` line saying why)
    continues from the newest draft. Never re-ask what an approved output already settles.
 

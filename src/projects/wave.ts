@@ -56,7 +56,7 @@ export function buildWave(ctx: WaveContext): WaveResult {
     steps.push(
       {
         type: 'action', action: 'project.elaborate', title: `Elaborate ${m}`,
-        description: `Review what ${n} proved, re-plan the rest and specify ${m}.`,
+        description: `Specify ${m} from the approved plan and design; pulls you in only if something needs you.`,
         goal: `${m} is specified at L3 with its brief.`,
         inputs: { slug: ctx.slug, milestone: m }, workspace: readonly,
       },

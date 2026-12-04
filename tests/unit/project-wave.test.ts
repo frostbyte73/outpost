@@ -62,6 +62,7 @@ describe('buildWave', () => {
     const elaborate = action(steps[2]!);
     expect(elaborate.action).toBe('project.elaborate');
     expect(elaborate.inputs).toEqual({ slug: 'reader', milestone: 'M2' });
+    expect(elaborate.description).toBe('Specify M2 from the approved plan and design; pulls you in only if something needs you.');
     expect(elaborate.workspace).toEqual({ kind: 'readonly', repoCwd: '/src/reader' });
 
     const land = orch(steps[3]!);
