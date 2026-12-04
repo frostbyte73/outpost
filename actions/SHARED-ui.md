@@ -10,7 +10,7 @@ Precedence: the repo's `CLAUDE.md` / `AGENTS.md` and the project's own `DESIGN.m
 - **Anchor adjective**: the one mood word from `experience.md` a direction is built to express.
 - **Signature**: the 1-3 elements that make a direction recognisably itself: a type pairing, a colour role, a shape, a motif. Tie at least one to a function (focus, status, the primary action), because a functional signature is the one nobody "cleans up" later.
 
-## Getting to a direction (`project.frame`, `project.explore`)
+## Getting to a direction (`project.plan`, `project.design`)
 
 - **Mood words first.** `experience.md` has 3-5 adjectives the product should feel like, 2-3 it must not, and 2-3 reference products. Each reference has one line naming the *principle* borrowed from it ("road signs: legible at a glance under bad conditions"). A reference is never something to copy.
 - **Name the default first.** Before drawing anything, write one line describing the direction you'd produce for *any* brief like this one. None of the directions may be it.
@@ -26,11 +26,11 @@ Precedence: the repo's `CLAUDE.md` / `AGENTS.md` and the project's own `DESIGN.m
 
   A mix of more than that is a new direction, and it gets drawn before it's approved.
 
-## Keeping it (`project.structure`, `design.language`, `design.mockups`)
+## Keeping it (`project.design`, `project.elaborate`)
 
 - **Few inputs, strict roles.** The look reduces to a handful of named inputs: a base, an accent, a contrast level, one or two families. Each has a stated role ("the accent marks the one primary action per screen, nothing else"). Character comes from few decisions applied strictly, not from many decorations.
 - **Principles name a loser.** 3-5 principles, each settling a trade-off by saying what wins and what yields ("Content leads: navigation uses the secondary text role and no accent except on the active item"). A principle that never conflicts with another is a slogan; cut it. Lower at least one into a rule with a value, a count or a ban.
-- **Every signature element becomes a rule.** Each one appears in `DESIGN.md` as a checkable rule, in `tokens.json` as the tokens that carry it, in the kit, and on every key screen. If a step can't find a signature element in its output, the direction has been lost; fix it before the user sees it.
+- **Every signature element becomes a rule.** Each one appears in `DESIGN.md` as a checkable rule, in `tokens.json` as the tokens that carry it, in the kit, and on every screen. If a step can't find a signature element in its output, the direction has been lost; fix it before the user sees it.
 - **Every font and hue has a reason.** Each family and each hue in `tokens.json` gets one line in `DESIGN.md` tying it to the direction. "Inter: neutral and readable" is the default talking; it fails.
 - **Constraints create character.** One accent and at most two families is the default. A third family is allowed only with a named role (display, data). A small, strict set reads as designed, and a wide, loose one reads as a template.
 - **Two-sided brief.** Next to what must differ from the default, `experience.md` lists what must stay conventional: text labels on actions, familiar list and form patterns, standard placement of navigation. Expressive choices go on the parts people look at, not on the controls they need to find.

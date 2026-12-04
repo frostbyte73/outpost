@@ -6,13 +6,13 @@ cheap to change. Read-only: never edit, never post.
 
 ## Running it from a planning conversation
 
-`project.frame`, `project.structure` and `project.elaborate` review their own draft before the
-user approves it. The review has to come from fresh context, so the conversation never does it
-inline: it hands the job to a subagent that sees only the folder.
+`project.plan` and `project.elaborate` review their own draft. The review has to come from fresh
+context, so the conversation never does it inline: it hands the job to a subagent that sees only
+the folder.
 
-**When.** Once the draft's `warnings` are empty and the user's answers are in, before you tell
-the user the draft is ready to approve. Run it again after you change the draft to fix an
-`error` or scope-creep flag, and only then: a `warn` you fixed doesn't need a second pass.
+**When.** Once the draft's `warnings` are empty, before you show the user the draft as ready (or,
+in `project.elaborate`, before you approve it yourself). Run it again after you change the draft to
+fix an `error` or scope-creep flag, and only then: a `warn` you fixed doesn't need a second pass.
 
 **How.** One `Agent` call, `subagent_type: "general-purpose"`, with this prompt and nothing
 else. No summary of the conversation, no reasons for choices, no list of what changed:
@@ -23,13 +23,15 @@ and follow its "The review" section exactly. jobId: <jobId>. stepId: <stepId>. s
 level: <L1|L2|L3>. milestone: <M<n>, L3 only>. Reply with the review JSON only.
 ```
 
-**Then.** Show the user every scope-creep item and every `error` and `warn` finding, each with
-its file and line and what you'd do about it. Resolve each one in the draft: fix it, or record
-the user's acceptance with a reason (a risk `resolvedBy: {kind: "accepted", ref: "<reason>"}`,
-or a concern). A flag that needs evidence you can't get by talking (a question only a prototype
-answers) is a `submit_replan_request` asking for a `project.spike` or `project.explore`. Tell
-the user the draft is ready to approve only when every `error` and scope-creep flag is resolved
-or accepted.
+**Then fix it yourself.** Every flag you can fix by editing, fix in a delta: you own the draft, and
+the inputs and the folder usually settle what the fix should be. Don't walk the user through
+findings you resolved. Show the user only the flags that need a decision only they can make — a
+no-go the plan seems to need, a cut, a risk to accept — each with its file and line and what you'd
+do, in the same list as your questions beside the draft, not as a separate round. Record their
+answer in the draft: the fix, or their acceptance with a reason (a risk
+`resolvedBy: {kind: "accepted", ref: "<reason>"}`, or a concern). A flag that needs evidence you
+can't get by talking (a question only a prototype answers) is a `submit_replan_request` asking for
+a `project.spike`. The draft is ready when every `error` and scope-creep flag is fixed or accepted.
 
 ## The review
 
@@ -101,10 +103,11 @@ Hold the folder against the shared bars, at the level just approved. Each sectio
   screen unreachable from the entry or with no way out; (L3) an empty state that names no
   action, an error state with no recovery, an operation with no time budget; a destructive
   action with no guard.
-- **UI** (`ui`; `SHARED-ui.md`): directions in `spikes/look.md` that differ on fewer than three
-  axes; a verdict with no signature; principles that name no loser; a signature element with no
-  rule in `DESIGN.md`; a family or hue with no reason; a banned default in the tokens, kit or
-  mockups; experience goals with no must-stay-conventional line.
+- **UI** (`ui`; `SHARED-ui.md`): experience goals with no must-stay-conventional line. Once
+  `DESIGN.md` exists (`project.design` settles the look after the plan): directions in
+  `spikes/look.md` that differ on fewer than three axes; a verdict with no signature; principles
+  that name no loser; a signature element with no rule in `DESIGN.md`; a family or hue with no
+  reason; a banned default in the tokens, kit or mockups.
 
 These are `warn` findings, except an architecture finding that contradicts `brief.md`'s no-gos
 or an accepted ADR, which is an `error`.

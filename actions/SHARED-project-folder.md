@@ -11,10 +11,13 @@ written only for the next milestone.
 
 | Level | Answers | Written by |
 |---|---|---|
-| L0 Intent | Why, for whom, how much time it's worth, what's out, when to stop | `project.frame` |
-| L1 Shape | Actors, 3-10 activities, screens or the core loop, containers, top risks, the milestone arc | `project.frame` |
-| L2 Structure | Features under activities and in slices, navigation, components, interfaces, ADRs, design principles | `project.structure` |
-| L3 Spec | One milestone: test steps, screen states, contracts, tuning, its brief — then its mockups | `project.elaborate`, `design.mockups` |
+| L0 Intent | Why, for whom, how much time it's worth, what's out, when to stop | `project.plan` |
+| L1 Shape | Actors, 3-10 activities, screens or the core loop, containers, top risks, the milestone arc | `project.plan` |
+| L2 Structure | Features under activities and in slices, navigation, components, interfaces, ADRs; each screen's full `states`, design principles | `project.plan`; `project.design` |
+| L3 Spec | One milestone: test steps, the screen states each feature builds, contracts, tuning, its brief | `project.elaborate` |
+
+The look is designed once, for the whole product: `project.design` draws every screen in every
+state, and a milestone builds part of an approved screen. Nothing redraws one with less in it.
 
 Never write deeper than your level. A planning step may change a shallower level, but only
 with the user in the conversation and marked `upstream` (below).
@@ -23,18 +26,18 @@ with the user in the conversation and marked `upstream` (below).
 
 | Path | Holds | Written by |
 |---|---|---|
-| `brief.md` | L0 prose: problem, audience, goals, appetite, no-gos, kill criteria. ≤ 1 page | frame (others upstream) |
+| `brief.md` | L0 prose: problem, audience, goals, appetite, no-gos, kill criteria. ≤ 1 page | plan (others upstream) |
 | `map.json` | The tree: goals, actors, activities, screens, components, containers, interfaces, features, risks, milestones, prerequisites, concerns | **the daemon**, from your ops |
-| `architecture.md` | L1-L2: C4 context and container views in d2, cross-cutting concepts. ≤ ~150 lines | frame, structure |
-| `experience.md` | UI/game: experience goals, chosen look and its signature, design principles, navigation breadboard, `## Flows` (task flows, `SHARED-ux.md`). ≤ ~150 lines | frame, structure |
-| `gameplay.md` | Games: core loop (L1), mechanics (L2). ≤ 80 lines | frame, structure |
-| `DESIGN.md`, `tokens.json` | The visual language. `mockups/_tokens.css` is generated from tokens.json — never write it | design.language |
-| `decisions/NNNN-<slug>.md` | One ADR each, numbered from the highest existing one, never renumbered | structure, elaborate |
-| `spikes/<id>.md` | A spike's or exploration's answer and evidence. ≤ 1 page | project.spike, project.explore, project.survey |
-| `screens/<S-id>.md` | L3: purpose, content, each state, behaviour — in words; the mockup is the layout | elaborate |
+| `architecture.md` | L1-L2: C4 context and container views in d2, cross-cutting concepts. ≤ ~150 lines | plan |
+| `experience.md` | UI/game: experience goals, chosen look and its signature, design principles, navigation breadboard, `## Flows` (task flows, `SHARED-ux.md`). ≤ ~150 lines | plan, design |
+| `gameplay.md` | Games: core loop (L1), mechanics (L2). ≤ 80 lines | plan |
+| `DESIGN.md`, `tokens.json` | The visual language. `mockups/_tokens.css` is generated from tokens.json — never write it | design |
+| `decisions/NNNN-<slug>.md` | One ADR each, numbered from the highest existing one, never renumbered | plan, elaborate |
+| `spikes/<id>.md` | A spike's or exploration's answer and evidence. ≤ 1 page | project.spike, project.explore, project.survey, design |
+| `screens/<S-id>.md` | Every state of the screen, at full product scope: purpose, content, each state, behaviour — in words; the mockup is the layout | design (elaborate only with the user in the conversation) |
 | `interfaces/<I-id>.<ext>` | L3: the exact contract (OpenAPI, JSON Schema, a message schema) and failure behaviour | elaborate |
 | `milestones/M<n>.md` | L3: the milestone's standalone brief for its `meta.job` | elaborate |
-| `mockups/_kit.html`, `mockups/<S-id>.html` | The component kit, and each screen in every state | design.language, design.mockups |
+| `mockups/_kit.html`, `mockups/<S-id>.html` | The component kit, and each screen in every state | design (elaborate only with the user in the conversation) |
 | `acceptance/M<n>.json` | Per-feature verdicts with evidence | project.accept-milestone only |
 | `progress.md` | Append-only: dates, landings, what changed | the landing steps |
 
@@ -84,25 +87,27 @@ The tool returns the issued ids, the changed paths and `warnings`: what still bl
 
 ## Conversational steps
 
-1. **Read**: the envelope, `query_project_map summary`, and the prose files you own.
-2. **Ask first — 3 to 5 questions, each with your recommendation.** Before any draft, send one
-   message with the questions only the user can settle that most change what the draft will
-   say, most consequential first. Each one carries what you'd pick and why, in a line, so a
-   "yes" settles it:
+1. **Read everything the user has written**: the envelope, the job text (`job.description`) and
+   every doc or file it names or links, `query_project_map summary`, and the folder's files. Never
+   ask what the job text, a linked doc or the folder already answers.
+2. **Draft first.** Your first message is the draft. Decide what the inputs leave open, recording
+   each guess as an assumption in the file it belongs to, or as a deferred concern. Questions go
+   *with* the draft, as one list beside it, and only ones whose answer (a) isn't in the inputs and
+   (b) would change the draft. **Zero questions is the normal case** when the user has written the
+   project out. Each question carries what you'd pick and why, in a line, so a "yes" settles it:
 
    > **1. Appetite.** How many weeks is this worth? *I'd say 6: the slices you described fit, and
    > it leaves M4 as a buffer.*
 
-   Then end your turn. No draft yet: a draft built on guesses is a draft the user has to undo.
-   Skip straight to step 3 only when the inputs and approved files already settle every such
-   question — and say that's why.
-3. **First draft, from the answers.** A recommendation the user didn't contest is their answer.
-   Everything else you decide, recording it as an assumption in the file it belongs to, or as a
-   deferred concern; don't open a second round of questions before the first draft exists.
+   The one exception is a thin idea — a line with no audience, goals or scope ("make me a game"):
+   then up to 3 such questions come first, and the draft follows the answers.
+3. **Fix your own review's flags.** Where the step reviews its draft, it fixes every flag it can
+   and shows the user only those that need a decision only they can make, in the same list as the
+   questions — not as a separate round (`SHARED-project-review.md`).
 4. **Revise.** After every answer or change, submit a delta. Ask more only when an answer opens a
-   question the draft can't settle — still a few at a time, still each with a recommendation.
-   Never call `submit_step_output`, never say the work is finished: the user's Approve ends the
-   step, and it is refused while `warnings` has any.
+   question the draft can't settle — still each with a recommendation. A recommendation the user
+   didn't contest is their answer. Never call `submit_step_output`, never say the work is finished:
+   the user's Approve ends the step, and it is refused while `warnings` has any.
 5. A revision (a `previousAttempts[].lastDraft`, or a re-run with a `context` line saying why)
    continues from the newest draft. Never re-ask what an approved output already settles.
 
@@ -115,7 +120,7 @@ project that should split or stop — call `mcp__outpost__submit_replan_request`
 Project steps are read-only. Each returns `{slug, files, …}`, and a later `code.orchestrate-pr`
 step writes every `files[]` entry byte for byte; when two steps wrote the same path, the later
 wins. The only `files[]` paths outside the folder are `scripts/fitness/*.sh` and
-`.github/workflows/fitness.yml`, from `project.structure`, and later `scripts/fitness/*.sh`
+`.github/workflows/fitness.yml`, from `project.plan`, and later `scripts/fitness/*.sh`
 contract checks from `project.elaborate`. `project.spike` and `project.explore`
 build in a throwaway worktree that is never committed.
 
@@ -125,4 +130,4 @@ model-written prose never count.
 ## A missing file
 
 An action that needs a file the folder doesn't have says so rather than inventing it. A missing
-`map.json` is an empty map, not an error: `project.frame` starts one.
+`map.json` is an empty map, not an error: `project.plan` starts one.

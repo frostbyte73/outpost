@@ -1,6 +1,6 @@
 ---
 name: design.mockups
-description: After a milestone is elaborated, draw every screen it touches as a high-fidelity HTML mockup (docs/projects/<slug>/mockups/<S-id>.html) — built from the component kit and tokens only, real copy and realistic data, one data-state section per state the screen lists — so the user approves the actual screens, at 375/768/1440 px in light and dark, before any code is written. A component or token the slice needs and the kit lacks is added to the kit as an upstream change. Inputs slug and milestone. Conversational; its files land through a later code.orchestrate-pr step and become what code.implement-ui builds to and code.review-visual checks against.
+description: Legacy — kept only for jobs planned before project.plan/project.design; new planning uses project.design, which draws every screen once at full scope. After a milestone is elaborated, draw every screen it touches as a high-fidelity HTML mockup (docs/projects/<slug>/mockups/<S-id>.html) — built from the component kit and tokens only, real copy and realistic data, one data-state section per state the screen lists — so the user approves the actual screens, at 375/768/1440 px in light and dark, before any code is written. A component or token the slice needs and the kit lacks is added to the kit as an upstream change. Inputs slug and milestone. Conversational; its files land through a later code.orchestrate-pr step and become what code.implement-ui builds to and code.review-visual checks against.
 outpost:
   kind: action
   category: design
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  plannable: false
   conversational: true
   project_model:
     levels: [L3]

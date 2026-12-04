@@ -1,6 +1,6 @@
 ---
 name: project.frame
-description: Frame a project idea as its whole shape at low resolution — L0 intent (problem, audience, measurable goals, appetite, no-gos, kill criteria) and L1 shape (actors, a 3-10 activity backbone, the main screens or core loop, containers, top risks, a 3-8 milestone arc with M1 a vertical slice) — in brief.md and the project map for docs/projects/<slug>/. The first thing the user approves, about one screen. Conversational — asks only what the user alone can settle (goals, audience, appetite, kill criteria, experience goals, the arc) and decides, defers or marks n/a every other L0-L1 concern. Reviews its own draft with fresh context and resolves the flags before Approve. Read-only; its files land through a later code.orchestrate-pr step.
+description: Legacy — kept only for jobs planned before project.plan/project.design; new planning uses project.plan. Frame a project idea as its whole shape at low resolution — L0 intent (problem, audience, measurable goals, appetite, no-gos, kill criteria) and L1 shape (actors, a 3-10 activity backbone, the main screens or core loop, containers, top risks, a 3-8 milestone arc with M1 a vertical slice) — in brief.md and the project map for docs/projects/<slug>/. The first thing the user approves, about one screen. Conversational — asks only what the user alone can settle (goals, audience, appetite, kill criteria, experience goals, the arc) and decides, defers or marks n/a every other L0-L1 concern. Reviews its own draft with fresh context and resolves the flags before Approve. Read-only; its files land through a later code.orchestrate-pr step.
 outpost:
   kind: action
   category: project
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  plannable: false
   conversational: true
   project_model:
     levels: [L0, L1]

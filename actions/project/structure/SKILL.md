@@ -1,6 +1,6 @@
 ---
 name: project.structure
-description: Structure a framed project (docs/projects/<slug>/, map at L1) at L2 across product, experience and system in one conversation — features as one-liners under the activity backbone and cut into milestone slices sized against the appetite, the navigation breadboard and components per screen, the interface table between containers, the stack ADR and one per non-obvious choice with fitness checks, design principles in the direction an explore spike chose — and settle or defer every remaining concern. May change L0-L1 only as marked upstream changes the user sees first. Reviews its own draft with fresh context and resolves the flags before Approve. Conversational; its files land through a later code.orchestrate-pr step.
+description: Legacy — kept only for jobs planned before project.plan/project.design; new planning uses project.plan. Structure a framed project (docs/projects/<slug>/, map at L1) at L2 across product, experience and system in one conversation — features as one-liners under the activity backbone and cut into milestone slices sized against the appetite, the navigation breadboard and components per screen, the interface table between containers, the stack ADR and one per non-obvious choice with fitness checks, design principles in the direction an explore spike chose — and settle or defer every remaining concern. May change L0-L1 only as marked upstream changes the user sees first. Reviews its own draft with fresh context and resolves the flags before Approve. Conversational; its files land through a later code.orchestrate-pr step.
 outpost:
   kind: action
   category: project
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 1800
   retries: 0
+  plannable: false
   conversational: true
   project_model:
     levels: [L2]

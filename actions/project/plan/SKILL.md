@@ -1,0 +1,150 @@
+---
+name: project.plan
+description: Plan a project for docs/projects/<slug>/ in one conversation, from everything the user has already written — the job text, every doc or file it names, the existing folder — at L0-L2 together. L0 intent in brief.md (problem, audience, measurable goals, appetite, no-gos, kill criteria); L1 shape (actors, a 3-10 activity backbone, screens or core loop, containers, top risks, a 3-8 milestone arc with M1 a vertical slice); L2 structure (features under the backbone cut into slices sized to the appetite, navigation and components, the interface table, the stack ADR and one per non-obvious choice with fitness checks). Opens with the whole draft, asking alongside it only what the inputs leave open and would change it — usually nothing; asks first only for a one-line idea. Leaves the look and feel to project.design. Reviews its own draft with fresh context and fixes the flags itself. Conversational; its files land through a later code.orchestrate-pr step.
+outpost:
+  kind: action
+  category: project
+  side_effects: none
+  runner: claude
+  permissions: [read]
+  timeout_sec: 2700
+  retries: 0
+  conversational: true
+  project_model:
+    levels: [L0, L1, L2]
+    gate: plan
+  writes: ["{folder}/brief.md", "{folder}/architecture.md", "{folder}/experience.md", "{folder}/gameplay.md", "{folder}/decisions/*.md", "scripts/fitness/*.sh", ".github/workflows/fitness.yml"]
+---
+
+# project.plan
+
+Lay the whole project out at L0-L2 in one draft the user approves in one go. Product, experience
+and system are refined **together**, so a feature needing a screen or interface nobody has shows
+up while it is a one-line change. The user has usually described the project already: turn what
+they wrote into the plan; don't interview them for it again. Read-only: never edit, never post.
+
+## Step 1 — Read everything the user has written
+
+```bash
+cat "$OUTPOST_ENVELOPE"
+cat ~/.outpost/actions/SHARED-project-folder.md ~/.outpost/actions/SHARED-architecture.md
+cat ~/.outpost/actions/SHARED-ui.md ~/.outpost/actions/SHARED-ux.md   # ui
+```
+
+```
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__query_project_map,mcp__outpost__submit_replan_request,mcp__outpost__submit_journal", max_results: 4 })
+mcp__outpost__query_project_map({ jobId, stepId, query: "summary" })
+```
+
+| Input | Required | Meaning |
+|---|---|---|
+| `idea` | yes | The user's description of the project, in their words. |
+| `slug` | yes | The folder under `docs/projects/`. |
+| `context` | no | What the planner knows: the target repo, constraints, a deadline. |
+
+- **The job text** (`job.description` in the envelope) and `idea`, in full. Then **every doc or
+  file they name or link**: a repo path you read, a URL you fetch. A list of screens, a feature
+  list, a sketch, an architecture note — each is a decision already made. Use it; don't re-ask it.
+- **The folder** (`query_project_map {query: "files"}`, then `{query: "file", path}`): an
+  existing map (converted from an old folder, or an earlier plan) is the base — keep what it
+  settled and change what the user asks. Read `spikes/*.md` and `decisions/*.md` too.
+- A `project.survey` output in `previousSteps`: the repo exists and its containers, screens and
+  interfaces are in the map. Plan what changes; skim `README.md` and `CLAUDE.md` so you agree.
+
+Pick the profiles (`ui`, `game`, `service`, or several); read `SHARED-profile-<profile>.md` for each.
+
+## Step 2 — Draft first
+
+Your first message is the draft, not questions (`SHARED-project-folder.md`, *Conversational
+steps*). Decide what the inputs leave open, recording each guess as an assumption in `brief.md`
+or its ADR. Within what's mandated, the stack, ids, wording and file layout are yours.
+
+**Only for a one-line idea** ("make me a game", no audience, no goals, no scope): ask up to 3
+questions first — goals with their measures, audience and appetite, what M1 must prove — each
+with what you'd pick and why in a line, then end your turn. Anything longer gets a draft.
+
+In one first delta:
+
+- **L0**: `{op: "upsert", kind: "project", fields: {profiles, appetite: {weeks, start}}}`;
+  2-4 **goals**, each an outcome and a `measure` someone could check.
+- **L1**: **actors**; **activities**, the 3-10 things people do, left to right in the order a
+  person meets them, each serving a goal; **screens** (`ui`/`game`), a name and purpose each;
+  **containers**, with `repo` (`owner/name`, or `new`) and the data each `owns` — start from one
+  deployable and one store, add one only with a reason from `SHARED-architecture.md`'s *Start
+  small*, and each data entity has exactly one owner; **risks**, each a question with a severity;
+  **milestones** (3-8), a title (`M1 — …`), a `kind`, a one-line `intent`, `dependsOn` where
+  order matters — M1 the `vertical-slice` (every layer, end to end, at final quality, thin), the
+  riskiest unknown right after it; **prerequisites** the user must set up, each with the
+  milestone that `neededBy` it.
+- **L2 features**: one line each (`summary`), under an `activity`, in a `slice`; under
+  `ui`/`game` each names its `screens`, and one using another container names its `interfaces`.
+  Every activity and every milestone gets features. No test steps: those are L3. Read the result
+  as a story map: each slice cuts across the backbone, M1 thinnest.
+- **Sizes**: each milestone's `sizeWeeks`, summing to no more than the appetite. When they don't,
+  cut (move later or drop, with a reason) and show the cut: raising the appetite is the user's call.
+- **Screens and components** (`ui`/`game`): exactly one `entry` screen; every other's
+  `reachedFrom`; each screen's `components` (`K-` ids). No layout and no `states`:
+  `project.design` lists and draws every screen's states at full product scope.
+- **Interfaces**: one per container pair that talks — `from`, `to`, `style`, `ops`, `owner`, `onFailure`.
+- **Risks**: every `high` one resolved — a spike's file, an ADR, or `accepted` with a reason the
+  user sees. Lower ones a prototype answers are left for the spikes planned after this step.
+- **Concerns**: every L0-L2 one (`query_project_map {query: "concerns", state: "open"}`)
+  `decided` with a ref, `deferred` to a milestone, or `n/a` with a reason. Leave the design-owned
+  ones — `look-direction`, `feel-target`, `design-principles`, `tokens` — to `project.design`:
+  the `plan` gate skips them.
+
+Prose, alongside:
+
+- `brief.md`, one page: `## Problem`, `## Audience`, `## Goals`, `## Appetite` (a budget the scope
+  must fit), `## No-gos`, `## Kill criteria` (what result, by when, means stop or reshape),
+  `## Assumptions` (one line per guess you made).
+- `architecture.md`: the C4 context and container views as ```` ```d2 ```` blocks
+  (`SHARED-architecture.md`, *The C4 views*), a line per container with its reason, the innovation
+  tokens the stack spends, the quality scenarios that matter each with a number, the interface
+  table, and cross-cutting concepts (errors, auth, observability).
+- `experience.md` (`ui`/`game`): the experience goals — mood words, must-nots, references each
+  with its borrowed principle, what must stay conventional (`SHARED-ui.md`); the navigation
+  breadboard; `## Flows`, one task flow per core activity in `SHARED-ux.md`'s shape, the
+  walking-skeleton flow marked. `gameplay.md` (`game`): `## Core loop`, then the mechanics.
+- **ADRs**: `decisions/NNNN-<slug>.md`, numbered on from the highest existing one. Always one for
+  the stack, weighing at least three candidates (the boring one and the user's incumbent among
+  them), citing any spike. One per non-obvious choice. Each: `Status: accepted`, `## Context`,
+  `## Decision` ("We will…"), `## Alternatives` (at least two), `## Consequences` (at least one
+  negative), `## Confirmation` (the fitness check, or "manual review: <why>"), ≤ 40 lines. An
+  accepted ADR is never edited: a changed decision is a new ADR that supersedes it.
+- **Fitness checks**: plain-sh `scripts/fitness/<name>.sh`, each named in an ADR's `## Confirmation`,
+  passing on an empty tree and exiting non-zero naming the violation; `.github/workflows/fitness.yml`
+  runs them by glob. In the summary, show the one-line change that would make each fail.
+
+```
+mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })
+```
+
+## Step 3 — Review it and fix it, then show it
+
+Once `warnings` is empty, run the fresh-context review at `level: "L2"`, as *Running it from a
+planning conversation* in `~/.outpost/actions/SHARED-project-review.md` says, and fix every flag
+you can in a delta before the user sees the draft.
+
+Then your message, in this order:
+
+1. What you read (the job text, each linked doc, the folder), a line each.
+2. The draft: the story map (activities across, slices down), the milestone arc with sizes against
+   the appetite, the containers and interfaces, and the assumptions you made.
+3. **Only if any:** the decisions only the user can make — review flags you couldn't fix, and
+   questions whose answer isn't in the inputs and would change the draft. One list, each with your
+   recommendation, so a "yes" settles it. Zero is the normal case: then say the draft is ready to
+   approve.
+
+## Step 4 — Revise
+
+After every answer or change, submit a delta; ask more only when an answer opens a question the
+draft can't settle, still with a recommendation. A `high` risk only a prototype can settle, whose
+answer would change the plan: `submit_replan_request` for a `project.spike` before this step.
+Never call `submit_step_output`: the user's Approve ends the step, once `warnings` is empty.
+
+## Before you exit — journal a blocker
+
+```
+mcp__outpost__submit_journal({ action: "project.plan", jobId, stepId, outcome: "planned" | "blocked", lesson: "<= 300 chars" })
+```

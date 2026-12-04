@@ -1,6 +1,6 @@
 ---
 name: design.language
-description: Write a ui or game project's visual language for docs/projects/<slug>/ in the direction its explore spike chose — DESIGN.md of at most ~150 lines of checkable rules (a value, a ratio, a count or a ban) and banned defaults, tokens.json in W3C DTCG format (OKLCH colours with computed contrast, type and spacing scales, light and dark sets), the component kit (mockups/_kit.html, every L2 component in every state) and high-fidelity mockups of the 2-3 key screens, so the user approves the look on real screens. For a game, DESIGN.md is an art bible and the kit holds HUD parts, menus and sample sprites. Conversational; plan it after project.structure and before the first milestone with UI. Read-only.
+description: Legacy — kept only for jobs planned before project.plan/project.design; new planning uses project.design. Write a ui or game project's visual language for docs/projects/<slug>/ in the direction its explore spike chose — DESIGN.md of at most ~150 lines of checkable rules (a value, a ratio, a count or a ban) and banned defaults, tokens.json in W3C DTCG format (OKLCH colours with computed contrast, type and spacing scales, light and dark sets), the component kit (mockups/_kit.html, every L2 component in every state) and high-fidelity mockups of the 2-3 key screens, so the user approves the look on real screens. For a game, DESIGN.md is an art bible and the kit holds HUD parts, menus and sample sprites. Conversational; plan it after project.structure and before the first milestone with UI. Read-only.
 outpost:
   kind: action
   category: design
@@ -9,6 +9,7 @@ outpost:
   permissions: [read]
   timeout_sec: 2700
   retries: 0
+  plannable: false
   conversational: true
   project_model:
     levels: [L2, L3]

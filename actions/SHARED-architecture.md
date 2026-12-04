@@ -4,7 +4,7 @@ An architecture planned from a brief tends to fail in two ways. It over-builds: 
 
 Precedence: the repo's `CLAUDE.md` / `AGENTS.md` and an accepted ADR win, then this file. An accepted ADR stands until a new ADR supersedes it.
 
-## Start small (L1, `project.frame`)
+## Start small (L1, `project.plan`)
 
 - **One deployable and one data store is the default.** Every extra container states its reason, and the reason is one of:
   - it needs a different runtime;

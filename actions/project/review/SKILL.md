@@ -1,6 +1,6 @@
 ---
 name: project.review
-description: Legacy — kept only for jobs planned before planning conversations reviewed their own drafts; project.frame, project.structure and project.elaborate now run this review in-step. Review a project folder (docs/projects/<slug>/) with fresh context — a pre-mortem, scenario walkthroughs, goal traceability, appetite fit, missing breadth, concerns that decide nothing, and scope creep against brief.md's no-gos — every item citing file and line. Inputs slug and level (L1, L2 or L3 with a milestone). Read-only, writes no files.
+description: Legacy — kept only for jobs planned before planning conversations reviewed their own drafts; project.plan and project.elaborate now run this review in-step. Review a project folder (docs/projects/<slug>/) with fresh context — a pre-mortem, scenario walkthroughs, goal traceability, appetite fit, missing breadth, concerns that decide nothing, and scope creep against brief.md's no-gos — every item citing file and line. Inputs slug and level (L1, L2 or L3 with a milestone). Read-only, writes no files.
 outpost:
   kind: action
   category: project

@@ -56,8 +56,8 @@ PRs and commits come from each step's `pr`, the links in `progress.md`, and `git
 
 - **Steps:** `state` `failed`, `declined` or `replan_requested`; `failure` and earlier failed
   attempts; `replanRequest`; `gateFeedback`; declined write drafts; the transcripts of the
-  planning conversations (`project.frame`, `project.structure`, `project.elaborate`,
-  `design.*`) for what the user corrected and the plan-review flags they resolved; and the `corrections`,
+  planning conversations (`project.plan`, `project.design`, `project.elaborate`, and
+  older jobs' `project.frame`, `project.structure`, `design.*`) for what the user corrected and the plan-review flags they resolved; and the `corrections`,
   `note` or `report` of the "Check the project" session (an older job may also hold "Check
   M<n>", "Resolve review flags", "Answer clarifications" and sign-off sessions).
 - **PRs:** `gh pr view <url> --json reviews,comments,commits` for review findings and fix-up

@@ -2,7 +2,7 @@
 
 These are the choices a model or a template makes when nobody decided: the look of every unguided AI-built screen. A ban alone just moves the model to the next default. So every entry here is paired with the same instruction: **replace it with the project's own choice from its `DESIGN.md` and `experience.md`**, as `SHARED-ui.md` describes. Where the user asks for one of these by name, it's their choice, not a default, and it stands.
 
-Read this list with the repo's own `DESIGN.md`, which adds the project's bans and any lint that enforces them. `design.language` seeds a project's `DESIGN.md` banned-defaults section from this list.
+Read this list with the repo's own `DESIGN.md`, which adds the project's bans and any lint that enforces them. `project.design` seeds a project's `DESIGN.md` banned-defaults section from this list.
 
 ## First-generation defaults
 

@@ -1,6 +1,6 @@
 ---
 name: project.elaborate
-description: Before each milestone of a structured project (docs/projects/<slug>/, map at L2), review with the user what the last milestone proved — its acceptance results and screenshots, appetite spent, entity files the build changed — re-plan the horizon (move, split, drop or add later slices as upstream changes), then specify the next milestone only at L3 - test steps for its features, each touched screen's states in screens/<S-id>.md, an exact contract per interface it uses, its tuning, and its standalone milestones/M<n>.md brief for meta.job. Reviews its own draft with fresh context and resolves the flags before Approve. Inputs slug and milestone. Conversational; always pauses for the user, even when nothing changed. Read-only.
+description: Specify the next milestone of a planned project (docs/projects/<slug>/, map at L2) at L3 — test steps and the screenStates each feature builds from the approved mockups, an exact contract per interface it uses, its tuning, carry-overs to re-walk, and its standalone milestones/M<n>.md brief for meta.job — without asking anything, then approve its own draft. The daemon refuses that approval when something needs the user (a failed or twice-unverified feature, a build that changed an approved entity, time running out, a change to the plan or the look, a Steer), and the step becomes a conversation that opens with those reasons; only then does it re-plan the horizon or draw a missing screen state with the user. Reviews its own draft with fresh context and fixes the flags. Inputs slug and milestone. Conversational, usually silent. Read-only.
 outpost:
   kind: action
   category: project
@@ -13,14 +13,17 @@ outpost:
   project_model:
     levels: [L3]
     gate: L3
-  writes: ["{folder}/brief.md", "{folder}/architecture.md", "{folder}/experience.md", "{folder}/gameplay.md", "{folder}/decisions/*.md", "{folder}/screens/*.md", "{folder}/interfaces/*", "{folder}/milestones/*.md", "scripts/fitness/*.sh"]
+    self_approve: true
+  writes: ["{folder}/brief.md", "{folder}/architecture.md", "{folder}/experience.md", "{folder}/gameplay.md", "{folder}/decisions/*.md", "{folder}/screens/*.md", "{folder}/interfaces/*", "{folder}/milestones/*.md", "{folder}/mockups/*.html", "{folder}/DESIGN.md", "{folder}/tokens.json", "scripts/fitness/*.sh"]
 ---
 
 # project.elaborate
 
-The rolling wave: the plan meets reality once per milestone, here. First look back at what the
-last milestone showed, with the user; then re-plan what's left; then write the next milestone —
-and only that one — in full detail. Read-only: never edit, never post.
+The rolling wave: write the next milestone — and only that one — in full detail, against a plan
+and a design the user already approved. Usually nobody needs to look: you specify it and approve
+it yourself. The daemon decides whether you may; when it refuses, the user is pulled in with the
+reasons, and this becomes the conversation where the plan meets reality. Read-only: never edit,
+never post.
 
 ## Step 1 — Read
 
@@ -32,7 +35,7 @@ cat ~/.outpost/actions/SHARED-ux.md ~/.outpost/actions/SHARED-architecture.md
 ```
 
 ```
-ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__query_project_map,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 5 })
+ToolSearch({ query: "select:mcp__outpost__submit_step_draft,mcp__outpost__submit_draft_approval,mcp__outpost__query_project_map,mcp__outpost__render_mockup,mcp__outpost__submit_replan_request,mcp__outpost__submit_step_failed,mcp__outpost__submit_journal", max_results: 7 })
 mcp__outpost__query_project_map({ jobId, stepId, query: "summary" })
 mcp__outpost__query_project_map({ jobId, stepId, query: "slice", milestone: "<milestone>" })
 ```
@@ -44,87 +47,94 @@ mcp__outpost__query_project_map({ jobId, stepId, query: "slice", milestone: "<mi
 | `context` | no | Anything the planner wants weighed. |
 
 A map below `approvedLevel: L2`, or a milestone that is missing, dropped or done: fail with
-`submit_step_failed`. Read `SHARED-profile-<profile>.md` for each profile, `brief.md`,
-`progress.md`, and the prose and entity files the slice touches.
+`submit_step_failed`. Read `SHARED-profile-<profile>.md` for each profile, `brief.md` (its kill
+criteria), `progress.md`, the last `project.accept-milestone` output in `previousSteps` (none
+before M1), and the prose, entity files and mockups the slice touches.
 
-## Step 2 — Open with what happened, and ask
+## Step 2 — Draft the milestone, asking nothing
 
-Your first message, before any drafting, shows the user:
+Write L3 for `<milestone>` only. Finished milestones are frozen; later slices, drops, the appetite
+and every other L0-L2 field are the approved plan: change one only when the slice can't be
+specified without it, as an op marked `upstream`, which pulls the user in.
 
-- **What the last milestone proved**: its `project.accept-milestone` output in `previousSteps` —
-  which features passed with what evidence, which stayed unverified and why. Show its screenshots
-  inline (`![label](/api/screenshots/…)`, per `SHARED-screenshots.md`), so the user looks at the
-  real app. For M1 there is none: say so.
-- **Appetite**: weeks spent (from `progress.md` and the appetite's `start`) against the
-  appetite, and the remaining slices' `sizeWeeks` against what's left.
-- **What the build changed**: entity files (`screens/`, `interfaces/`, `mockups/`) that differ
-  from what the previous `elaborate` or `design.mockups` approved.
-- **Kill criteria**: the brief's, against the evidence.
-
-Then 3-5 questions, most consequential first, each with what you'd pick and why in a line
-(`SHARED-project-folder.md`, *Conversational steps*):
-
-1. After M1, always: **continue, reshape, or stop?** Recommend one from the evidence.
-2. **The horizon** — what to move, split, drop or add in the remaining slices, given what this
-   milestone showed and the time left. Recommend the change, or none.
-3. **The next slice's scope** — anything to pull in or push out of `<milestone>`.
-4. Anything the specification hinges on that only the user knows: a behaviour two readings of a
-   feature disagree on, a number for tuning, a contract choice.
-
-Then end your turn and wait. Always pause here, even when nothing changed: this is where the
-user steers.
-
-## Step 3 — Re-plan the horizon, then specify the next milestone
-
-From the answers — a recommendation the user didn't contest is their answer. First the horizon, as ops marked `upstream` with the reason: move features between later slices,
-split a milestone (the new part takes a new `M` id), drop one with a reason, add one. When the
-remaining sizes don't fit the time left, cut — don't stretch. Finished milestones are frozen.
-
-Then L3 for `<milestone>` only:
-
-- **Features**: `steps` on each — end-to-end, what a person or a driver does and sees, never a
-  unit check. Add a feature the slice turns out to need (upstream: it's an L2 change).
+- **Features**: `steps` on each — end-to-end, what a person or a driver does and sees, never a unit
+  check. Under `ui`/`game`, each feature's `screenStates`: the `"<S-id>#<state>"` entries it builds,
+  each a state the screen lists and its approved `mockups/<S-id>.html` has a `data-state` section
+  for. A milestone builds part of an approved screen; it never narrows or redraws one. A feature
+  or a screen state the slice turns out to need and the plan or mockups lack is an op marked
+  `upstream`: put it in the draft — it pulls the user in, and you draw it together (Step 4).
 - **Quality features** (`ui`/`game`): one per touched screen — "S-x matches mockups/S-x.html in
-  every state at 375 and 1440 px, light and dark" — plus the profile's concrete checks.
-- **Screens**: each touched screen's `states` in the map, and `screens/<S-id>.md` — purpose, the
-  content and data it shows (real examples, the long and the empty), each state in words, and
-  behaviour. Each state meets `SHARED-ux.md`'s *Screen states*: an empty names what fills it, an
-  error names the recovery and keeps the input, each operation has its time budget. No ASCII
-  wireframe: `design.mockups` draws the layout next.
+  states a, b, c at 375 and 1440 px, light and dark", naming exactly the states the slice builds —
+  plus the profile's concrete checks.
 - **Interfaces**: `interfaces/<I-id>.<ext>` for each the slice uses — the exact contract and its
   failure behaviour, naming everything `SHARED-architecture.md`'s *Interfaces and contracts* lists.
-  Extend an existing one rather than replacing it. Give each new contract its CI check as
-  `scripts/fitness/<name>.sh` (a schema lint or contract test); in the summary, show the
-  one-line change that would make it fail. `.github/workflows/fitness.yml` runs
-  `scripts/fitness/*.sh` by glob, so a new check runs without touching it.
+  Extend an existing one rather than replacing it. Each new contract gets its CI check as
+  `scripts/fitness/<name>.sh`; in the summary, show the one-line change that would make it fail.
 - **Tuning** (`game`): the slice's table in `gameplay.md`, real numbers with units.
 - **Concerns** due by this milestone: settle every one (`{query: "concerns", due: "<milestone>"}`).
+- **Carry-overs**: each feature the last acceptance left `unverified` goes under `## Re-walk` in
+  the brief, by id (`F-012 — why it couldn't be checked`), so the next acceptance judges it again.
 - **`milestones/<milestone>.md`** — the only thing the child job's planner reads, so it stands
   alone: `## Goal`; `## Scope` (feature ids, one line each); `## Out of scope` (what neighbouring
-  milestones own); `## Read` (the exact files: entity files, its mockups and `mockups/_kit.html`,
-  `DESIGN.md`, `experience.md` for its flows and signature, the ADRs that bind it, its
-  `interfaces/` contracts — nothing else is required reading); `## Flows` (the ids of the
-  `experience.md` flows this slice builds, so the planner can set the `ux` lens); `## Prerequisites`
-  (each `X` id due by now, done by the user); `## Done when` (every feature's steps work end to
-  end, the quality features hold, and the PR appends a `progress.md` line). M1's brief also says
-  its slice ships at final visual and interaction quality, and for a ui project that it builds the
-  repo's `ui:matrix` script (`SHARED-profile-ui.md`, *The screenshot matrix*).
+  milestones own); `## Read` (the exact files: each touched screen's full `mockups/<S-id>.html` and
+  `screens/<S-id>.md`, `mockups/_kit.html`, `DESIGN.md`, `experience.md` for its flows and
+  signature, the ADRs that bind it, its `interfaces/` contracts — nothing else is required);
+  `## Screens` (per touched screen, the states this milestone builds, from the features'
+  `screenStates`, and that its other states are out of scope, not missing); `## Re-walk` (the
+  carry-overs, or "none"); `## Flows` (the `experience.md` flow ids it builds, so the planner can
+  set the `ux` lens); `## Prerequisites` (each `X` id due by now, done by the user); `## Done when`
+  (every feature's steps work end to end, the quality features hold, and the PR appends a
+  `progress.md` line). M1's brief also says its slice ships at final visual and interaction
+  quality, and for a ui project that it builds the repo's `ui:matrix` script
+  (`SHARED-profile-ui.md`, *The screenshot matrix*).
 
 ```
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })
 ```
 
-## Step 4 — Revise
+Then, once `warnings` is empty, run the fresh-context review at `level: "L3"`,
+`milestone: "<milestone>"`, as *Running it from a planning conversation* in
+`~/.outpost/actions/SHARED-project-review.md` says, and fix what it flags in a delta.
 
-After every answer or change, submit a delta; ask more only when an answer opens a question the
-draft can't settle, still with a recommendation. Never call `submit_step_output`; the user's
-Approve ends the step once `warnings` is empty.
+## Step 3 — Approve it yourself, or say why you can't
 
-## Step 5 — Review before Approve
+Two reasons are yours to raise, and only these two: a **kill criterion** in `brief.md` that the
+evidence trips, or a **question no input answers** whose answer changes the spec (a review flag
+you can't fix is one). A preference is not a reason. With either, don't call the tool: go to Step 4 and open with it.
 
-Run the fresh-context review of your draft at `level: "L3"`, `milestone: "<milestone>"`, and
-resolve its flags with the user, as *Running it from a planning conversation* in
-`~/.outpost/actions/SHARED-project-review.md` says.
+Otherwise, with the newest draft's `version`:
+
+```
+mcp__outpost__submit_draft_approval({ jobId, stepId, version })
+```
+
+- `{ok: true}` → end your turn now with a one-line summary. Submit nothing more: the approval
+  applies when the turn ends, and only if the draft is unchanged and nothing needs the user.
+- `{ok: false, reason, triggers}` → the user is needed. Go to Step 4. Never call the tool again in
+  this step: once the user is in, only the user approves.
+
+## Step 4 — The conversation
+
+Your first message opens with **why the user is here**: each trigger (or your own reason) as a
+heading, with its evidence — the acceptance result and its screenshots inline
+(`![label](/api/screenshots/…)`, per `SHARED-screenshots.md`), the entity files the build changed,
+weeks spent against the appetite, the changed plan or look. Then the draft, and what you recommend
+doing about each reason. Don't ask anything the job, the folder or the evidence already answers.
+
+From there, revise with the user, a delta after every answer:
+
+- **The horizon**: move, split, drop or add later slices, change the appetite — ops marked
+  `upstream` with the reason, said in the conversation too. When the remaining sizes don't fit the
+  time left, recommend a cut, not a stretch.
+- **The look**: a state a feature needs that no mockup has, or a screen added upstream, is drawn
+  here, with the user, by *Step 4* of `~/.outpost/actions/project/design/SKILL.md` — the screen's
+  `states`, `screens/<S-id>.md`, its `mockups/<S-id>.html`, and the kit or `tokens.json` when it
+  needs a new part. Render it (`render_mockup`) and fix it before the user looks.
+- Evidence you can't get by talking — a question only a prototype answers, or a project that
+  should split or stop — is a `submit_replan_request`.
+
+Run the review again after a change that fixed an `error` or scope-creep flag. Never call
+`submit_step_output`; the user's Approve ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

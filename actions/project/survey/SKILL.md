@@ -1,6 +1,6 @@
 ---
 name: project.survey
-description: For a project in an existing repo, map what already exists before project.frame — the containers and the data each owns, how they talk, the main screens, the stack — as project-map entries and a short spikes/survey.md with file:line evidence, so frame's conversation is about what changes rather than redrawing what's there. Input slug. Headless and read-only; never plan it for a repo write.create-repo just made.
+description: For a project in an existing repo, map what already exists before project.plan — the containers and the data each owns, how they talk, the main screens, the stack — as project-map entries and a short spikes/survey.md with file:line evidence, so the plan's conversation is about what changes rather than redrawing what's there. Input slug. Headless and read-only; never plan it for a repo write.create-repo just made.
 outpost:
   kind: action
   category: project
@@ -17,7 +17,7 @@ outpost:
 
 # project.survey
 
-Describe the system as it is, not as it should be: the frame that follows is a conversation
+Describe the system as it is, not as it should be: the plan that follows is a conversation
 about change, and it needs an accurate picture of what's being changed. Read-only: never edit,
 never post.
 
@@ -52,7 +52,7 @@ Ops for what exists, each grounded in a file you read:
 - **Concerns**: `existing-system` decided with `ref: "spikes/survey.md"`; `stack`,
   `data-ownership`, `hosting-deploy` decided with the same ref when the repo settles them.
 
-Don't create goals, activities, features or milestones: those are the frame's, with the user.
+Don't create goals, activities, features or milestones: those are the plan's, with the user.
 
 Then `spikes/survey.md`, ≤ 1 page: a table per section — containers, interfaces, screens, stack —
 each row with the `file:line` that shows it, then `## Surprises`: anything that contradicts the

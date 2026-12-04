@@ -458,7 +458,7 @@ move):
   inputs: { worktreePath: "<your worktree>", matrix: <artifacts.uiMatrix, parsed>, pass: <n>,
             previousBest: { pass, total, scores, matrix } /* the best pass's own output and matrix */,
             context: { goal: "…", spec: "<artifacts.spec>", uiPlan: "<artifacts.uiPlan>" },
-            mockups: [{ screen: "<S-id>", path: "docs/projects/<slug>/mockups/<S-id>.html" }] /* from inputs.mockups; omit when absent */ } }
+            mockups: [{ screen: "<S-id>", path: "docs/projects/<slug>/mockups/<S-id>.html", states: ["<state>"] }] /* from inputs.mockups; omit when absent */ } }
 ```
 
 Re-reviewing the same snapshot after a review whose output didn't parse needs a distinct brief,

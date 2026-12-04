@@ -25,18 +25,15 @@ describe('plannable scope', () => {
       'code.review-diff',
       'code.review-ui',
       'code.security-review',
-      'design.language',
-      'design.mockups',
       'meta.job',
       'meta.session',
       'meta.wait',
       'project.accept-milestone',
+      'project.design',
       'project.elaborate',
-      'project.explore',
-      'project.frame',
+      'project.plan',
       'project.retro',
       'project.spike',
-      'project.structure',
       'project.survey',
       'read.investigate',
       'write.add-project',
@@ -123,8 +120,10 @@ describe('roster integrity', () => {
 // route through a follow-up session. The legacy ones stay conversational for the jobs still
 // running them.
 describe('conversational planning actions', () => {
-  const planning = ['project.frame', 'project.structure', 'project.elaborate', 'project.explore', 'design.language', 'design.mockups'];
+  const planning = ['project.plan', 'project.design', 'project.elaborate', 'project.frame', 'project.structure', 'project.explore', 'design.language', 'design.mockups'];
   const legacy = ['arch.design', 'project.decompose'];
+  // Replaced by project.plan and project.design, kept installed for the jobs whose plans hold them.
+  const retired = ['project.frame', 'project.structure', 'project.explore', 'project.review', 'design.language', 'design.mockups'];
 
   it('are all conversational, edit the project map, and none returns clarifications', () => {
     for (const name of [...planning, ...legacy]) {
@@ -146,8 +145,20 @@ describe('conversational planning actions', () => {
   });
 
   it('keeps the legacy chain out of the planner\'s reach', () => {
-    for (const name of ['arch.design', 'arch.review', 'project.decompose']) {
+    for (const name of ['arch.design', 'arch.review', 'project.decompose', ...retired]) {
       expect(registry.getAction(name)!.frontmatter.outpost.plannable, name).toBe(false);
+      expect(registry.getAction(name)!.frontmatter.description, name).toMatch(/^Legacy — /);
     }
+  });
+
+  it('gives the up-front steps their gates, and only the milestone spec self-approval', () => {
+    const spec = (name: string) => registry.getAction(name)!.frontmatter.outpost.projectModel!;
+    expect(spec('project.plan')).toMatchObject({ levels: ['L0', 'L1', 'L2'], gate: 'plan' });
+    expect(spec('project.plan').owns).toBeUndefined();
+    expect(spec('project.design')).toMatchObject({ levels: ['L2', 'L3'], gate: 'design', owns: 'design' });
+    expect(spec('project.elaborate')).toMatchObject({ levels: ['L3'], gate: 'L3', selfApprove: true });
+    const selfApproving = registry.listActions().filter((a) => a.frontmatter.outpost.projectModel?.selfApprove).map((a) => a.name);
+    expect(selfApproving).toEqual(['project.elaborate']);
+    expect(spec('project.elaborate').writes).toEqual(expect.arrayContaining(['{folder}/mockups/*.html', '{folder}/DESIGN.md', '{folder}/tokens.json']));
   });
 });

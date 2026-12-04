@@ -41,7 +41,7 @@
         },
         "mockups": {
           "type": "array",
-          "items": { "type": "object", "properties": { "screen": { "type": "string" }, "path": { "type": "string" } } },
+          "items": { "type": "object", "properties": { "screen": { "type": "string" }, "path": { "type": "string" }, "states": { "type": "array", "items": { "type": "string" } } } },
           "description": "Approved mockups the screen is built to, under docs/projects/<slug>/mockups/."
         }
       }

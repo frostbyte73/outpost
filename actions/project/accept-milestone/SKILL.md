@@ -85,9 +85,11 @@ re-open, and `observed` is what it showed, tied to that step.
 - **A step that fails in the running app** leaves the feature false, with what you observed.
 - **A quality feature naming a mockup** passes only on a side-by-side: screenshot the built screen
   in each state the feature names, and the approved mockup at the same width and theme —
-  `outpost-screenshot "http://127.0.0.1:<port>/api/work/jobs/<job>/steps/<design.mockups step>/mockup/<S-id>.png?state=<s>&width=375&theme=dark"`
-  (the job and step are in this job's records) — and cite both. A difference a person would
-  notice in layout, hierarchy, a missing element, colour or type leaves it false, naming it.
+  `outpost-screenshot "http://127.0.0.1:<port>/api/work/jobs/<job>/steps/<mockup step>/mockup/<S-id>.png?state=<s>&width=375&theme=dark"`
+  (the step is the newest in this job's records whose output holds `mockups/<S-id>.html`: the
+  `project.design` step, a later `project.elaborate` that drew a state, or a legacy job's
+  `design.mockups`) — and cite both. Compare only the states the feature names. A difference a
+  person would notice in layout, hierarchy, a missing element, colour or type leaves it false, naming it.
 - **Every result carries a `status`.** `pass` has every step covered by evidence (and `passes: true`);
   `fail` is evidence it doesn't work; `unverified` is no evidence either way (and `passes: false`). A
   step that fails in the running app is `fail`; one you couldn't exercise is `unverified`. The

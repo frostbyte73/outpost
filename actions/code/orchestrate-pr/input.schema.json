@@ -28,8 +28,13 @@
     },
     "mockups": {
       "type": "array",
-      "items": { "type": "object", "required": ["screen", "path"], "properties": { "screen": { "type": "string" }, "path": { "type": "string" } } },
-      "description": "Approved mockups a project screen is built to, as [{screen, path}] with path under docs/projects/<slug>/mockups/. Passed to code.review-visual for its reference pass."
+      "items": { "type": "object", "required": ["screen", "path"], "properties": { "screen": { "type": "string" }, "path": { "type": "string" }, "states": { "type": "array", "items": { "type": "string" }, "description": "The data-state sections this milestone builds; the rest are out of scope." } } },
+      "description": "Approved mockups a project screen is built to, as [{screen, path, states?}] with path under docs/projects/<slug>/mockups/. Passed to code.review-visual for its reference pass."
+    },
+    "projectLanding": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "On a project landing only: the project's slug. When this step's PR merges, the daemon appends the project's next milestone wave from the merged folder."
     }
   }
 }

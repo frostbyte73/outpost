@@ -22,7 +22,7 @@ throwaway: it never leaves this machine. Never commit, push, open a PR, merge or
 `submit_write_draft`, and never ask for any of them. The worktree and its branch are deleted
 when the job completes. Code worth keeping is rebuilt properly by a later `code.orchestrate-pr`
 step that reads your answer. The answer itself outlives the job in `spikes/<id>.md`, and
-`project.structure` cites it in the ADR it bears on.
+`project.plan` cites it in the ADR it bears on.
 
 ## Step 1 — Read
 
@@ -50,9 +50,8 @@ ToolSearch({ query: "select:mcp__outpost__submit_step_output,mcp__outpost__query
 
 Read `brief.md` and `architecture.md` under `docs/projects/<slug>/`, and `decisions/*.md` when
 present, each with `query_project_map {query: "file", path}`; `query_project_map {query: "entity", id: "<risk>"}` shows the risk. A spike usually
-runs before `project.structure`, so there is no stack decision yet: the question is what it will
-be decided on, and you pick whatever prototype answers it fastest. When an accepted ADR does
-exist, it constrains the prototype unless the question is about that ADR.
+runs after `project.plan`, so the stack ADR exists and constrains the prototype unless the
+question is about that ADR. With no accepted ADR yet, pick whatever prototype answers it fastest.
 
 ## Step 2 — Frame
 

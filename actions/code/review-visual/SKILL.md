@@ -34,7 +34,7 @@ If the envelope is unset or the read fails, load `mcp__outpost__submit_step_fail
 | `matrix` | yes | The manifest `npm run --silent ui:matrix -- --surface <key> --json` printed (`code.implement-ui` keeps it as its `uiMatrix` artifact): `{surface, detail, head, worktree, cells[], markdown}`. Each cell is `{id, state, width, scheme, shot?, error?, probes?}`. |
 | `previousBest` | no | The best earlier pass: `{pass, total, scores, matrix}`. |
 | `context` | no | `{goal, spec, uiPlan}`: what the screen was meant to be. |
-| `mockups` | no | `[{screen, path}]`: approved mockups the screen was built to (`docs/projects/<slug>/mockups/<S-id>.html` under `worktreePath`). Each adds a reference pass (step 6). |
+| `mockups` | no | `[{screen, path, states?}]`: approved mockups the screen was built to (`docs/projects/<slug>/mockups/<S-id>.html` under `worktreePath`). Each adds a reference pass (step 6). `states` lists the sections this milestone builds; the mockup's other states are out of scope, not missing. |
 | `pass` | no | This pass's number. Echo it back. |
 
 You don't capture screenshots. `ui:matrix` serves the worktree's app, which a read-only session can't do, so the implementer runs it and the controller hands you the result. Judge what's in the matrix.
