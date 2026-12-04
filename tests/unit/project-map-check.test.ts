@@ -128,12 +128,14 @@ describe('L2 gate', () => {
 });
 
 function elaboratedM1(): { map: ProjectMap; files: Record<string, string> } {
-  const map = apply(structuredMap(), elaborate('M1'), [
+  const structured = apply(structuredMap(), STRUCTURE, [
+    { op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['empty', 'populated'] } },
+    { op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: ['loading', 'populated'] } },
+  ]);
+  const map = apply(structured, elaborate('M1'), [
     { op: 'upsert', kind: 'feature', id: 'F-001', fields: { steps: ['Open the app', 'Three books are listed'] } },
     { op: 'upsert', kind: 'feature', id: 'F-002', fields: { steps: ['Tap a book', 'Page 1 shows'] } },
     { op: 'upsert', kind: 'feature', id: 'F-005', fields: { steps: ['Compare each state to its mockup at 375 and 1440 px'] } },
-    { op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['empty', 'populated'] } },
-    { op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: ['loading', 'populated'] } },
     { op: 'concern', id: 'tokens', state: 'decided', ref: 'tokens.json' },
     { op: 'concern', id: 'look-direction', state: 'decided', ref: 'spikes/look.md', upstream: { reason: 'explore picked B' } },
   ]);
@@ -171,7 +173,7 @@ describe('L3 gate', () => {
 
   it('needs states on every touched screen', () => {
     const { map, files } = elaboratedM1();
-    const m = apply(map, elaborate('M1'), [{ op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: null } }]);
+    const m = apply(map, STRUCTURE, [{ op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: null } }]);
     expect(check(m, { level: 'L3', milestone: 'M1' }, folder(files))).toEqual(['S-reader lists no states']);
   });
 

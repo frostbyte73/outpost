@@ -45,6 +45,8 @@ describe('writeAllowed', () => {
 describe('parseProjectModelSpec', () => {
   it('accepts a valid spec and refuses bad ones', () => {
     expect(parseProjectModelSpec({ levels: ['L2'], gate: 'L2' }, ['{folder}/a.md'])).toEqual({ levels: ['L2'], gate: 'L2', writes: ['{folder}/a.md'] });
+    expect(parseProjectModelSpec({ levels: ['L2'], gate: 'L2', owns: 'design' }, ['x']).owns).toBe('design');
+    expect(() => parseProjectModelSpec({ levels: ['L2'], gate: 'L2', owns: 'code' }, ['x'])).toThrow(/owns must be "design"/);
     expect(() => parseProjectModelSpec({ levels: ['L5'], gate: 'L2' }, ['x'])).toThrow(/levels/);
     expect(() => parseProjectModelSpec({ levels: [], gate: 'L4' }, ['x'])).toThrow(/gate/);
     expect(() => parseProjectModelSpec({ levels: [], gate: 'none' }, undefined)).toThrow(/writes/);

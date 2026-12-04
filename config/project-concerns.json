@@ -16,9 +16,9 @@
     { "id": "assets-content-sourcing", "title": "Assets and content", "level": "L1", "profiles": ["*"], "decides": "where art, audio, copy and seed data come from — generated, user-supplied, stock or procedural" },
     { "id": "existing-system", "title": "Existing system", "level": "L1", "profiles": ["*"], "decides": "what already exists and must be kept, changed or replaced (n/a for a new repo)" },
     { "id": "experience-goals", "title": "Experience goals", "level": "L1", "profiles": ["ui", "game"], "decides": "3-5 adjectives it should feel like, 2-3 it must not, and 2-3 reference products" },
-    { "id": "look-direction", "title": "Look direction", "level": "L1", "profiles": ["ui", "game"], "decides": "the visual direction the user chose from rendered options", "refPattern": "^spikes/" },
+    { "id": "look-direction", "owner": "design", "title": "Look direction", "level": "L1", "profiles": ["ui", "game"], "decides": "the visual direction the user chose from rendered options", "refPattern": "^(spikes/|DESIGN\\.md)" },
     { "id": "core-loop", "title": "Core loop", "level": "L1", "profiles": ["game"], "decides": "what the player does over and over, and the reward that brings them back" },
-    { "id": "feel-target", "title": "Feel target", "level": "L1", "profiles": ["game"], "decides": "how input should feel — response time, weight, juice — judged on a prototype", "refPattern": "^spikes/" },
+    { "id": "feel-target", "owner": "design", "title": "Feel target", "level": "L1", "profiles": ["game"], "decides": "how input should feel — response time, weight, juice — judged on a prototype", "refPattern": "^spikes/" },
     { "id": "consumers", "title": "Consumers", "level": "L1", "profiles": ["service"], "decides": "who calls the service and what they need from it" },
 
     { "id": "data-model", "title": "Data model", "level": "L2", "profiles": ["*"], "decides": "the main entities, their relations and where each is stored" },
@@ -31,7 +31,7 @@
     { "id": "cost", "title": "Cost", "level": "L2", "profiles": ["*"], "decides": "running cost per month at the expected scale, and the ceiling" },
     { "id": "migration-versioning", "title": "Migration and versioning", "level": "L2", "profiles": ["*"], "decides": "how stored data and interfaces change without breaking what is already out" },
     { "id": "navigation", "title": "Navigation", "level": "L2", "profiles": ["ui", "game"], "decides": "how each screen is reached and where back or close goes" },
-    { "id": "design-principles", "title": "Design principles", "level": "L2", "profiles": ["ui", "game"], "decides": "3-5 checkable principles and the banned defaults" },
+    { "id": "design-principles", "owner": "design", "title": "Design principles", "level": "L2", "profiles": ["ui", "game"], "decides": "3-5 checkable principles and the banned defaults" },
     { "id": "states-policy", "title": "States policy", "level": "L2", "profiles": ["ui"], "decides": "how empty, loading, error and long-content states look and behave across screens" },
     { "id": "onboarding", "title": "Onboarding", "level": "L2", "profiles": ["ui", "game"], "decides": "what a first-time user sees and does before the main loop" },
     { "id": "copy-tone", "title": "Copy tone", "level": "L2", "profiles": ["ui", "game"], "decides": "the voice of every string, with examples" },
@@ -48,6 +48,6 @@
     { "id": "abuse-limits", "title": "Abuse limits", "level": "L2", "profiles": ["service"], "decides": "rate limits, quotas and what happens when they are hit" },
     { "id": "slo", "title": "Service level objectives", "level": "L2", "profiles": ["service"], "decides": "availability and latency targets with their measurement" },
 
-    { "id": "tokens", "title": "Design tokens and component kit", "level": "L3", "profiles": ["ui", "game"], "decides": "tokens.json and mockups/_kit.html, approved in design.language" }
+    { "id": "tokens", "owner": "design", "title": "Design tokens and component kit", "level": "L3", "profiles": ["ui", "game"], "decides": "tokens.json and mockups/_kit.html, approved in design.language" }
   ]
 }

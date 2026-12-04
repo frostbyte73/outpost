@@ -119,6 +119,22 @@ describe('applyOps: level ownership', () => {
   });
 });
 
+describe('applyOps: screen states', () => {
+  it('screen states are L2', () => {
+    const r = run(structuredMap(), STRUCTURE, [{ op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['empty'] } }]);
+    expect('error' in r).toBe(false);
+  });
+
+  it('screenStates refs are checked', () => {
+    const map = apply(structuredMap(), STRUCTURE, [{ op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['empty'] } }]);
+    const on = (screenStates: string[]) => errorOf(map, elaborate('M1'), [{ op: 'upsert', kind: 'feature', id: 'F-001', fields: { screenStates } }]);
+    expect(on(['S-library#empty'])).toBeUndefined();
+    expect(on(['S-library#nope'])).toMatch(/S-library has no state "nope"/);
+    expect(on(['S-reader#empty'])).toMatch(/S-reader/);
+    expect(on(['S-library'])).toMatch(/<S-id>#<state>/);
+  });
+});
+
 describe('applyOps: L3 is for the next milestone only', () => {
   it('writes steps only on the milestone being specified', () => {
     const map = structuredMap();
@@ -126,14 +142,6 @@ describe('applyOps: L3 is for the next milestone only', () => {
       .features[0]!.steps).toEqual(['Open the app', 'See three books']);
     expect(errorOf(map, elaborate('M1'), [{ op: 'upsert', kind: 'feature', id: 'F-003', fields: { steps: ['x'] } }])).toMatch(/F-003 is in M3; this step specifies M1 only/);
     expect(errorOf(map, { levels: ['L3'] }, [{ op: 'upsert', kind: 'feature', id: 'F-001', fields: { steps: ['x'] } }])).toMatch(/specifying one milestone/);
-  });
-
-  it('writes screen states only for screens the milestone uses', () => {
-    let map = structuredMap();
-    map = apply(map, STRUCTURE, [{ op: 'upsert', kind: 'screen', id: 'S-stats', fields: { name: 'Stats' }, upstream: { reason: 'new screen' } }]);
-    expect(errorOf(map, elaborate('M1'), [{ op: 'upsert', kind: 'screen', id: 'S-stats', fields: { states: ['empty'] } }])).toMatch(/no feature of M1 uses S-stats/);
-    expect(apply(map, elaborate('M1'), [{ op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: ['loading', 'populated'] } }])
-      .screens.find((s) => s.id === 'S-reader')!.states).toEqual(['loading', 'populated']);
   });
 });
 
@@ -184,13 +192,25 @@ describe('applyOps: concerns', () => {
 
   it('settles look-direction only from a spike', () => {
     const map = framedMap();
-    expect(errorOf(map, FRAME, [{ op: 'concern', id: 'look-direction', state: 'decided', ref: 'experience.md' }])).toMatch(/\^spikes\//);
+    expect(errorOf(map, FRAME, [{ op: 'concern', id: 'look-direction', state: 'decided', ref: 'experience.md' }])).toMatch(/\^\(spikes\//);
     expect(errorOf(map, FRAME, [{ op: 'concern', id: 'look-direction', state: 'decided', ref: 'spikes/look.md' }])).toBeUndefined();
   });
 
   it('lets a step settle a deeper concern early, but a shallower one only upstream', () => {
     expect(errorOf(framedMap(), FRAME, [{ op: 'concern', id: 'data-model', state: 'decided', ref: 'architecture.md' }])).toBeUndefined();
     expect(errorOf(structuredMap(), STRUCTURE, [{ op: 'concern', id: 'stack', state: 'decided', ref: 'decisions/0002.md' }])).toMatch(/upstream/);
+  });
+
+  it('design-owned concern needs no upstream from a design step', () => {
+    const ctx: OpContext = { levels: ['L2', 'L3'], owns: 'design' };
+    const op: Op = { op: 'concern', id: 'look-direction', state: 'decided', ref: 'DESIGN.md#direction' };
+    const r = run(structuredMap(), ctx, [op]);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.upstream).toEqual([]);
+  });
+
+  it('design-owned concern from a non-design L2 step still needs upstream', () => {
+    expect(errorOf(structuredMap(), { levels: ['L2'] }, [{ op: 'concern', id: 'look-direction', state: 'decided', ref: 'DESIGN.md#direction' }])).toMatch(/mark the op upstream/);
   });
 
   it('replaces a concern in place', () => {

@@ -68,7 +68,7 @@ describe('renderMap / parseMap', () => {
 describe('concern catalog', () => {
   it('loads the shipped catalog', () => {
     expect(CONCERNS.size).toBeGreaterThan(40);
-    expect(CONCERNS.get('look-direction')).toMatchObject({ level: 'L1', refPattern: '^spikes/' });
+    expect(CONCERNS.get('look-direction')).toMatchObject({ level: 'L1', owner: 'design', refPattern: '^(spikes/|DESIGN\\.md)' });
   });
 
   it('picks concerns by profile, with * applying to all', () => {

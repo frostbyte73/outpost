@@ -62,7 +62,7 @@ export const KINDS: Record<Kind, KindSpec> = {
       name: s('L1', true), purpose: s('L1'),
       entry: { type: { t: 'boolean' }, level: 'L2' },
       reachedFrom: refs('screen', 'L2'), components: refs('component', 'L2'),
-      states: ss('L3'),
+      states: ss('L2'),
     },
   },
   component: {
@@ -86,7 +86,7 @@ export const KINDS: Record<Kind, KindSpec> = {
       activity: ref('activity', 'L2', true), slice: ref('milestone', 'L2'), summary: s('L2', true),
       screens: refs('screen', 'L2'), interfaces: refs('interface', 'L2'),
       quality: { type: { t: 'boolean' }, level: 'L2' },
-      steps: ss('L3'),
+      steps: ss('L3'), screenStates: ss('L3'),
     },
   },
   risk: {

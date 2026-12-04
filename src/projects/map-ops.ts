@@ -14,6 +14,8 @@ export interface OpContext {
   levels: Level[];
   // The milestone an L3 step specifies: L3 fields may only be written for it.
   milestone?: string;
+  // A design step settles the concerns catalogued `owner: 'design'` at any level, upstream or not.
+  owns?: 'design';
 }
 
 export interface Upstream { reason: string }
@@ -72,7 +74,7 @@ function applyOne(map: ProjectMap, op: Op, ctx: OpContext, catalog: ConcernCatal
       else upsertEntity(map, op, ctx, gate, ids);
       break;
     case 'drop': dropEntity(map, op, gate); break;
-    case 'concern': setConcern(map, op, gate, catalog); break;
+    case 'concern': setConcern(map, op, gate, catalog, ctx); break;
     default: throw new OpError(`unknown op ${String((op as { op?: unknown }).op)}; use upsert, drop or concern`);
   }
   if (up && !gate.wentUp) throw new OpError('upstream is set but the op changes nothing above this step\'s level');
@@ -194,6 +196,7 @@ function upsertEntity(
   for (const [field, f] of Object.entries(spec.fields)) {
     if (f.required && next[field] === undefined) throw new OpError(`a ${kind} needs ${field}`);
   }
+  if (kind === 'feature') checkScreenStates(map, next);
   for (const field of l3Writes) checkL3Scope(map, kind, next, field, ctx);
 
   if (creating) {
@@ -215,16 +218,26 @@ function resolveTempIds(t: string, raw: unknown, ids: Record<string, string>): u
   return raw;
 }
 
+function checkScreenStates(map: ProjectMap, feature: Entity): void {
+  const entries = feature.screenStates as string[] | undefined;
+  if (!entries) return;
+  const used = (feature.screens as string[] | undefined) ?? [];
+  for (const e of entries) {
+    const [sid, state, ...extra] = e.split('#');
+    if (!sid || !state || extra.length) throw new OpError(`screenStates entry "${e}" must be "<S-id>#<state>"`);
+    if (!used.includes(sid)) throw new OpError(`screenStates: ${sid} is not in ${feature.id}'s screens`);
+    const screen = findEntity(map, 'screen', sid);
+    if (!screen || !live(screen)) throw new OpError(`screenStates: ${sid} doesn't exist or is dropped`);
+    if (!((screen.states as string[] | undefined) ?? []).includes(state)) throw new OpError(`screenStates: ${sid} has no state "${state}"`);
+  }
+}
+
 // L3 is written for the next milestone only — the rolling-wave rule, made mechanical.
 function checkL3Scope(map: ProjectMap, kind: Kind, entity: Entity, field: string, ctx: OpContext): void {
   const m = ctx.milestone;
   if (!m) throw new OpError(`${kind}.${field} is L3, written only by a step specifying one milestone`);
   if (kind === 'feature' && entity.slice !== m) throw new OpError(`${entity.id} is in ${String(entity.slice ?? 'no slice')}; this step specifies ${m} only`);
   if (kind === 'milestone' && entity.id !== m) throw new OpError(`this step specifies ${m}, not ${entity.id}`);
-  if (kind === 'screen') {
-    const touched = map.features.some((f) => live(f) && f.slice === m && ((f.screens as string[] | undefined) ?? []).includes(entity.id));
-    if (!touched) throw new OpError(`no feature of ${m} uses ${entity.id}; name it in a feature's screens first`);
-  }
 }
 
 function nextId(map: ProjectMap, kind: Kind): string {
@@ -250,7 +263,7 @@ function dropEntity(map: ProjectMap, op: Extract<Op, { op: 'drop' }>, gate: Owne
   list[list.indexOf(target)] = { ...target, dropped: true, dropReason: op.reason };
 }
 
-function setConcern(map: ProjectMap, op: Extract<Op, { op: 'concern' }>, gate: Ownership, catalog: ConcernCatalog): void {
+function setConcern(map: ProjectMap, op: Extract<Op, { op: 'concern' }>, gate: Ownership, catalog: ConcernCatalog, ctx: OpContext): void {
   const def = typeof op.id === 'string' ? catalog.get(op.id) : undefined;
   if (!def) throw new OpError(`unknown concern ${String(op.id)}`);
   const entry: ConcernEntry = { id: op.id, state: op.state };
@@ -260,7 +273,7 @@ function setConcern(map: ProjectMap, op: Extract<Op, { op: 'concern' }>, gate: O
   const err = concernEntryError(entry);
   if (err) throw new OpError(err);
   // Settling a deeper concern early is fine; only revisiting a shallower one is an upstream change.
-  gate.check(def.level, `concern ${def.id}`, { deeper: true });
+  if (!(def.owner === 'design' && ctx.owns === 'design')) gate.check(def.level, `concern ${def.id}`, { deeper: true });
   if (entry.state === 'decided' && def.refPattern && !new RegExp(def.refPattern).test(entry.ref!)) {
     throw new OpError(`concern ${def.id} is settled only by evidence matching ${def.refPattern} — ${def.decides}`);
   }

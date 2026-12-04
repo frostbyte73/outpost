@@ -12,6 +12,8 @@ export interface ConcernDef {
   decides: string;
   // A concern only a particular kind of evidence may settle (look-direction: a spike the user judged).
   refPattern?: string;
+  // A concern only a design step settles: it may do so without marking the op upstream.
+  owner?: 'design';
 }
 
 export type ConcernCatalog = ReadonlyMap<string, ConcernDef>;
@@ -29,6 +31,7 @@ export function parseCatalog(raw: unknown): ConcernCatalog {
       throw new Error(`project-concerns: ${c.id} has bad profiles`);
     }
     if (typeof c.decides !== 'string' || !c.decides) throw new Error(`project-concerns: ${c.id} needs decides`);
+    if (c.owner !== undefined && c.owner !== 'design') throw new Error(`project-concerns: ${c.id} has bad owner ${String(c.owner)}`);
     if (c.refPattern !== undefined) new RegExp(c.refPattern);
     out.set(c.id, c);
   }

@@ -4,7 +4,7 @@ import { checkGate } from '../../src/projects/map-check.js';
 import { inlineTokens, literalProblems, mockupStates, stateHtml, tokensCss } from '../../src/projects/mockups.js';
 import { applyProjectDraft } from '../../src/projects/project-draft.js';
 import { renderMap } from '../../src/projects/map-model.js';
-import { apply, elaborate, folder, structuredMap } from './helpers/project-map.js';
+import { STRUCTURE, apply, elaborate, folder, structuredMap } from './helpers/project-map.js';
 
 const TOKENS = JSON.stringify({
   color: {
@@ -88,7 +88,7 @@ describe('tokens in project drafts', () => {
 
 describe('mockups gate: literals', () => {
   it('blocks a mockup or kit that styles outside the tokens', () => {
-    const map = apply(structuredMap(), elaborate('M1'), [
+    const map = apply(structuredMap(), STRUCTURE, [
       { op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['populated'] } },
       { op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: ['populated'] } },
     ]);
