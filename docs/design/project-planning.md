@@ -1,6 +1,6 @@
 # Project planning: breadth first, refined by level
 
-**Status: built.** This replaces the shaping chain that [conversational-steps.md](conversational-steps.md) D6–D7 describe; the project-folder contract is `actions/SHARED-project-folder.md`. Where the build departed from the proposal, the section says so, and *As built* at the end lists the departures.
+**Status: built.** This replaces the shaping chain that [conversational-steps.md](conversational-steps.md) D6–D7 describe; the project-folder contract is `actions/SHARED-project-folder.md`. Where the build departed from the proposal, the section says so, and *As built* at the end lists the departures. D16 and the revisions marked *(autopilot)* come from [the autopilot spec](../superpowers/specs/2026-12-04-project-planning-autopilot-design.md): design once, pull the user in only when the daemon can name a reason.
 
 ## Why
 
@@ -127,10 +127,14 @@ There are two classes, and the split matters. A conversation that has just added
 
 | Approving | Must hold |
 |---|---|
-| **L1** (`frame`) | ≥1 goal, each with a measure; appetite set; ≥1 profile; 3–10 activities, each serving a goal; ≥1 container, each with a repo (or `new`) and data it owns; under `ui`/`game`, ≥1 screen; 3–8 milestones, each with an intent, the first `vertical-slice`; ≥1 risk; the L0 and L1 concerns (D4) not `open` |
-| **L2** (`structure`) | every activity has ≥1 feature; every feature that isn't dropped is in a live slice; every milestone that isn't dropped has ≥1 feature and a `sizeWeeks`; under `ui`/`game`, exactly one `entry` screen, every other screen has a `reachedFrom` and is reachable from the entry through them, every screen lists its components, and every non-quality feature names ≥1 screen; under `ui`, `experience.md` has a `## Flows` section; at least one ADR in `decisions/` (the stack); with >1 container, every container is in ≥1 interface; every `high` risk resolved; **no concern open at any level** (L3 ones are deferred to a milestone at the latest); sizes sum to ≤ the appetite — exceeding it takes an upstream edit to the appetite |
-| **L3 for M\<n\>** (`elaborate`) | every feature in M\<n\> has ≥1 step; under `ui`/`game`, every screen the slice touches is named by one of its `quality` features; every screen named by M\<n\>'s features has a `screens/` file and `states`; likewise every interface has `interfaces/<id>.*`; `milestones/M<n>.md` exists; every concern `deferred` to M\<n\> is now `decided` or `n/a`; every prerequisite `neededBy: M<n>` is listed in the brief |
-| **Mockups for M\<n\>** (`design.mockups`) | `mockups/_kit.html` exists; every screen named by M\<n\>'s features has `mockups/<id>.html` with a `data-state` section for every state the screen lists in the map; every component it uses is marked `data-component="<id>"` in the kit; neither the kit nor a mockup sets a literal colour, font family or font size; no placeholder text |
+| **L1** (`frame`; part of `plan`) | ≥1 goal, each with a measure; appetite set; ≥1 profile; 3–10 activities, each serving a goal; ≥1 container, each with a repo (or `new`) and data it owns; under `ui`/`game`, ≥1 screen; 3–8 milestones, each with an intent, the first `vertical-slice`; ≥1 risk; the L0 and L1 concerns (D4) not `open` |
+| **L2** (`structure`; part of `plan`) | every activity has ≥1 feature; every feature that isn't dropped is in a live slice; every milestone that isn't dropped has ≥1 feature and a `sizeWeeks`; under `ui`/`game`, exactly one `entry` screen, every other screen has a `reachedFrom` and is reachable from the entry through them, every screen lists its components, and every non-quality feature names ≥1 screen; under `ui`, `experience.md` has a `## Flows` section; at least one ADR in `decisions/` (the stack); with >1 container, every container is in ≥1 interface; every `high` risk resolved; **no concern open at any level** (L3 ones are deferred to a milestone at the latest); sizes sum to ≤ the appetite — exceeding it takes an upstream edit to the appetite |
+| **L3 for M\<n\>** (`elaborate`) | every feature in M\<n\> has ≥1 step; under `ui`/`game`, every screen the slice touches is named by one of its `quality` features; every `screenStates` entry *(autopilot)* names a state the screen lists and a `data-state` section in its approved mockup, and the screen has a `screens/` file; likewise every interface has `interfaces/<id>.*`; `milestones/M<n>.md` exists; every concern `deferred` to M\<n\> is now `decided` or `n/a`; every prerequisite `neededBy: M<n>` is listed in the brief |
+| **Plan** (`project.plan`) *(autopilot)* | L1 and L2 above, together, minus the concerns the design step owns (`owner: "design"` in the catalog: `look-direction`, `feel-target`, `design-principles`, `tokens`). Approving sets `approvedLevel: L2`. |
+| **Design** (`project.design`) *(autopilot)* | The next row applied to **every live screen**, plus the design-owned concerns `decided`. It replaces the per-milestone mockups row. |
+| **Mockups** (`checkMockups`) | `mockups/_kit.html` exists; every screen in scope has `mockups/<id>.html` with a `data-state` section for every state the screen lists in the map; every component it uses is marked `data-component="<id>"` in the kit; neither the kit nor a mockup sets a literal colour, font family or font size; no placeholder text |
+
+Screen `states` is an L2 field *(autopilot)*: the screen's full list, owned by the design step, never narrowed by a milestone. A concern op is checked against the concern's `owner`, not its `level`, so `project.design` can decide `look-direction` without an upstream change.
 
 Every gate also flags a concern deferred to a milestone that has landed or been dropped. These checks live in one module (`src/projects/map-check.ts`) so the engine, the draft pane and the plan review all apply the same rules. `project.check-readiness` is deleted. Every check it made was mechanical, and the remaining judgement — is this plan any good — belongs to the plan review each planning conversation runs on its own draft.
 
@@ -191,6 +195,8 @@ Op = { op: "upsert", kind, id?, tempId?, fields, upstream? }   // no id: the dae
 
 ## D6. The actions
 
+*(Autopilot)* **`project.plan`** (conversational, L0+L1+L2, gate `plan`) replaces `project.frame` and `project.structure`, and **`project.design`** (conversational, `ui`/`game`, levels `[L2, L3]`, gate `design`) replaces `project.explore` (look), `design.language` and `design.mockups`. Those five, and `project.review`, are `plannable: false` and stay installed until no job's plan holds them. `project.elaborate` is self-closing (D16) and may write `mockups/*.html`, `screens/*.md`, `DESIGN.md` and `tokens.json`, but only in a conversation, which trigger 6 guarantees. The rows below describe the actions as first built; where they conflict with this paragraph, this paragraph wins.
+
 `project.requirements`, `project.decompose`, `project.check-readiness`, `design.ux-flows`, `design.gameplay` and `arch.design` are **deleted**, and `project.shape`, `arch.spike` and `arch.review` are **replaced**. Their useful templates move to where the matching level is written: the state lists to `elaborate`'s screen files, the screen layout to `design.mockups`, the tuning-table rules to `elaborate` for games, the quality-entry rules to `elaborate`, and the ADR shape and fitness functions to `structure`.
 
 Every action lives in both `actions/` and `~/.outpost/actions/` as today. Type-specific guidance goes in `actions/SHARED-profile-{ui,game,service}.md`, and an action reads only the profiles in `map.profiles`. That replaces the planner's pick-the-design-steps-by-type logic and its step-review patching.
@@ -226,7 +232,8 @@ M1's brief also requires **final visual and interaction quality on its thin slic
 
 Because each level is written breadth-first, there is little below a change to go stale: when `structure` changes a goal, no L3 exists yet. So:
 
-- **Ask first, then draft.** Each planning conversation opens with 3-5 questions only the user can settle, most consequential first, each carrying the step's recommendation and why, so "yes" settles it; the first draft is written from the answers. The old chain drafted first on guesses, and the user spent each step undoing them. A step whose inputs already settle every such question drafts straight away and says so (`SHARED-project-folder.md`, *Conversational steps*).
+- **Draft first, ask only what the inputs don't settle** *(autopilot; this replaces the rule below)*. `project.plan` starts from the job text, every doc it names and the existing folder, and its first message is the draft. Questions go with it, only ones whose answer isn't in the inputs and would change the draft; zero is normal. A one-line idea is the exception: up to 3 questions come first, each with a recommendation. The step runs its own review and fixes every flag it can, showing the user only those needing their decision.
+- ~~**Ask first, then draft.**~~ Each planning conversation opens with 3-5 questions only the user can settle, most consequential first, each carrying the step's recommendation and why, so "yes" settles it; the first draft is written from the answers. The old chain drafted first on guesses, and the user spent each step undoing them. A step whose inputs already settle every such question drafts straight away and says so (`SHARED-project-folder.md`, *Conversational steps*).
 
 - **A planning conversation may edit any level at or above its own**, by marking the op `upstream: {reason}`. The draft pane lists upstream changes in their own section ahead of everything else ("This changes goal G2: …"). Approving the draft approves them.
 - **Nothing is ever re-run to apply a change.** The conversation applies the change itself, with the user present.
@@ -236,6 +243,25 @@ Because each level is written breadth-first, there is little below a change to g
 The chain-rerun rules in `meta.orchestrate` (*Replan requests* → "A request from a conversational authoring step") are deleted.
 
 ## D8. The plan
+
+*(Autopilot)* The flow is now plan, design, elaborate M1, land; per milestone the daemon appends the wave (D16). Its shape:
+
+```
+New project:
+  [project.survey]              existing repo only
+  project.plan                  approve L0+L1+L2
+  [project.spike × high risks]
+  [project.explore feel]        game only
+  project.design                ui/game: look, tokens, kit, every screen in every state
+  [Set up for M1]               one meta.session, only if prerequisites are todo
+  project.elaborate M1          self-closing, usually silent
+  land the folder               code.orchestrate-pr
+
+Per milestone, appended by wave.ts:
+  meta.job M<n>  ->  project.accept-milestone M<n>  ->  [Set up for M<n+1>]  ->  project.elaborate M<n+1>  ->  land M<n> acceptance + M<n+1> spec
+```
+
+The legacy shape, still what jobs planned before this ran:
 
 ```
 New project (or a folder without map.json):
@@ -264,10 +290,10 @@ After the last milestone:
 ```
 
 - **Up front, the approvals are frame, structure and design.language,** each at one level, plus the `explore` pick for a UI. Then, per milestone, `elaborate` and, when it touches screens, `design.mockups`.
-- **Step-review appends the next milestone's group when the previous landing merges.** The plan holds only the next wave, the same rolling-wave rule as the content.
+- **The daemon appends the next milestone's group when the previous landing merges** *(autopilot: `wave.ts`, not step-review; D16)*. The plan holds only the next wave, the same rolling-wave rule as the content.
 - **A FAIL is a mechanism, not a judgement:** a `structure` or `elaborate` can't be approved while D3 fails, so nothing unready reaches a `meta.job`. `readinessHalt` is removed.
 - **The review happens inside the conversation it reviews.** `frame`, `structure` and `elaborate` each run the fresh-context plan review on their draft before Approve and resolve every flag with the user — fixed, or accepted with a reason recorded as an `accepted` risk or a concern. A separate review step whose flags re-ran the conversation, then the review, looped: review → re-elaborate → re-review → re-elaborate, each a step the user waited on.
-- **Kill criteria are checked at every `elaborate`.** After M1 the conversation explicitly asks "continue, reshape, or stop?" against the brief's goals.
+- **Kill criteria are checked at every `elaborate`**, but it no longer asks "continue, reshape, or stop?" *(autopilot)*: a kill criterion the evidence trips is trigger 8, raised by the session.
 
 ## D9. Appetite
 
@@ -281,7 +307,7 @@ The appetite was set and never measured. Now:
 
 ## D10. What the user sees
 
-The draft pane gets three views for `projectModel` steps:
+The draft pane gets these views for `projectModel` steps. *(Autopilot)* When the daemon stored triggers on the step, a **"Why you're needed"** tab (a tab of the draft pane, `src/pwa/vm/author-draft.js`) lists each with its evidence, ahead of everything else; a **Steer** button on the job (`POST /api/jobs/:id/steer`) arms trigger 7.
 
 1. **Story map.** Activities as columns, milestones as rows, features as one-line cards (dropped ones struck through, specified ones marked), with the goal each activity serves in the header. This is how L2 is approved: look at its shape, not at 60 rows.
 2. **Changed since approved.** A diff between the draft and its base, grouped by level, with upstream changes first. Every pass after the first changes several files together, and the user reviews the change, not the whole folder again.
@@ -370,8 +396,8 @@ A style tile and ASCII wireframes let the user approve a palette and a layout, b
 
 **Approval.**
 
-- `design.language` approves the kit and the 2–3 key screens. That is the "is this the look?" decision, made on real screens.
-- `design.mockups` approves each slice's screens in every state.
+- *(Autopilot)* `project.design` approves the kit and **every live screen in every state, at full product scope**, once. A milestone builds part of an approved screen and is checked against it; nothing redraws a screen with less in it. Its features name the states they build in `screenStates` (`["S-cockpit#plan"]`), `milestones/M<n>.md` lists the full mockups under **Read** and the states to build under `## Screens`, and `meta.orchestrate`'s `inputs.mockups` carries `states` so `code.implement-ui` and `code.review-visual` treat the rest as out of scope, not missing. A state no mockup has is trigger 6, not a redraw.
+- Legacy: `design.language` approved the kit and the 2–3 key screens, and `design.mockups` approved each slice's screens in every state.
 - Approving is subject to D3's mockup row, so an approval can't skip a state or a width.
 
 **What the build does with them.**
@@ -384,6 +410,29 @@ A style tile and ASCII wireframes let the user approve a palette and a layout, b
 **Games.** The title, pause and end screens, menus and the HUD over a representative still of play are mockups like any other. In art-bible mode the kit holds the sprite and tile samples at their real scale. How the game *feels* in motion can't be mocked: `explore`'s playable prototype covers that, and the M1 vertical slice confirms it.
 
 **Why HTML rather than images or a design tool.** HTML renders in the same engine the product uses, can only use the real tokens, can be checked mechanically, diffs in git, and the implementer can reuse it. Generated images drift from the tokens, can't be checked, and can't be reused. A design tool like Figma needs an account and an API the agent can't drive reliably, and keeps the source of truth outside the repo. A user who has their own reference images or mockups hands them to `explore` or `design.mockups` as input, and the step matches them in HTML.
+
+## D16. Autopilot: a milestone spec approves itself, and the next wave appends itself
+
+**Self-approval.** `project.elaborate` drafts a milestone's L3 without asking, then calls `submit_draft_approval` and ends its turn (the mechanism is [conversational-steps.md](conversational-steps.md) D9). The daemon approves at the turn end, as a user Approve would (event `who: 'session'`), only when `computeTriggers` in `src/projects/triggers.ts` finds nothing. Otherwise the step stays a conversation that opens with the triggers and their evidence, and from then on only the user approves. The session can add reasons but never clear one. Gate warnings block either approval.
+
+| # | Trigger | Computed from |
+|---|---|---|
+| 1 | A feature **failed** acceptance | the latest earlier `acceptance/M<n>.json`: a result with `status: "fail"` |
+| 2 | **Unverified twice** | `unverified` in the two most recent acceptances for the same id |
+| 3 | **The build changed an approved entity** | `screens/`, `mockups/`, `interfaces/`, `DESIGN.md`, `tokens.json` at the fresh base differ from the landed copy (`project-base.ts`); only landed entity files are compared and acceptance is read from the base alone |
+| 4 | **Out of time** | weeks elapsed since `appetite.start` plus `sizeWeeks` of live, not-done milestones exceeds `appetite.weeks` |
+| 5 | **The draft changes the plan** | any `upstream` op |
+| 6 | **The draft changes the look** | the draft writes under `mockups/` (not `_tokens.css`), `screens/`, `DESIGN.md` or `tokens.json` |
+| 7 | **The user asked to steer** | `job.steerNext`, set by Steer |
+| 8 | **The session declared one** | a kill criterion the evidence trips, or a question no input answers |
+
+Triggers 1-7 are code. Trigger 8 is prose in `project.elaborate`'s skill: nothing in the daemon takes a session-declared reason, so the session raises it by not calling `submit_draft_approval` and putting the reason in the conversation. `results[]` in `acceptance/M<n>.json` carries a required `status: "pass" | "fail" | "unverified"` (`passes` stays `status === "pass"`; a result with only `passes` reads as `unverified` when false). An `unverified` feature that isn't trigger 2 yet goes under `## Re-walk` in the next brief and into the next accept step's `feature_ids`.
+
+**Waves.** When a project landing merges, `appendProjectWave` (`src/projects/wave-runner.ts`) holds the landing as `reviewingStepId`, fetches the remote base, reads the folder from `origin/<base>`, and `buildWave` (`wave.ts`) fills the template: the milestone's brief verbatim plus a repo line, accept, one batched "Set up for M<n>" session for every `todo` prerequisite due, elaborate, and the landing; or the closing check after the last milestone. The engine appends it with a `plan_posted` event (`who: 'orchestrator'`), marks the landing reviewed in the same write, and applies the landings' `proposedPreapprovals` clamped to the ceiling, as an `auto` plan's are. There is no amendment and no approval. A milestone `meta.job` step sets `childPlanReview: 'auto-initial'`: the child's first plan approves itself and every later one gates, so a mid-build failure or scope change still reaches the user. `auto-initial` covers a job's first plan only; a later wholesale replace is an amendment.
+
+Guards on the wave: the landing's PR must be merged (or the landing have none), and the plan must not already build that milestone, keyed on the accept step's `milestone` input (`meta.job`'s inputs are schema-closed). A job that left `executing` during the fetch is released without appending. `mark-done` waits while `reviewingStepId` is set (`src/jobs/lifecycle.ts`), so an appended wave can't race the job finishing.
+
+**Fallback.** A wave that can't be built (fetch failed, the base doesn't resolve, the next milestone isn't `specified`, an unmerged or failed landing) runs the ordinary LLM step-review. `meta.orchestrate`'s skill rebuilds the wave from `wave.ts`'s rules, or holds with a `meta.wait` when the landing isn't merged. Replan requests and failures still go through step-review, and their amendments still need the user.
 
 ## Deferred
 
@@ -403,6 +452,16 @@ Every step of the original implementation order landed. Where it departed from t
 - **Milestones close through `completes`**, a `project_model` flag `project.accept-milestone` carries: no op may set `done`, and the engine has no hook of its own.
 - **`project.elaborate` shows the acceptance step's screenshots** rather than capturing the running app itself: it is read-only and can't start the app.
 - **Legacy jobs.** Two live jobs were mid-way through the old chain when this landed. `legacySeed` (`src/projects/legacy.ts`) converts a folder's `features.json` and `roadmap.md` into a map the first time a planning step touches it, so no folder needs a hand migration. `arch.design`, `arch.review` and `project.decompose` stay, `plannable: false`, reading `SHARED-project-folder-legacy.md`, until no job's plan holds them; then delete them from `actions/` and `~/.outpost/actions/` together. `project.shape`, `project.requirements`, `design.ux-flows`, `design.gameplay`, `project.check-readiness` (and `readinessHalt`) and `arch.spike` are gone.
+- **Autopilot** ([spec](../superpowers/specs/2026-12-04-project-planning-autopilot-design.md)) landed as D16, and departed from it here:
+  - The wave event is `plan_posted` (`who: 'orchestrator'`), not the spec's `plan_extended` with `who: 'system'`; no new event kind was added.
+  - "Why you're needed" is a tab of the draft pane, not a section ahead of the upstream changes.
+  - Trigger 8 is skill prose, not code (no `needsUser` field on the draft).
+  - `planReview: 'auto-initial'` gates every plan after the job's first, not only amendments.
+  - A merged-or-no-PR check and an idempotency key on the accept step guard the wave, which the spec didn't have.
+  - A wave that can't be built falls back to an LLM step-review whose skill rebuilds it or holds with `meta.wait`.
+  - The landings' `proposedPreapprovals` are applied clamped on append, since no plan review shows them.
+  - `mark-done` holds while `reviewingStepId` is set (see `deferred.md` for the session that never clears it).
+  - Not migrated: Majula's job amends once by hand, per the spec.
 - **Not done yet**: the previous approved render beside a changed one in the matrix, binary mockup assets, and a literal-spacing check (see *Deferred*).
 
 ## Sources
