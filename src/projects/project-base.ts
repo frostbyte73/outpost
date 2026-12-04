@@ -64,3 +64,29 @@ function earlierOutput(st: Step): string | undefined {
   if (st.type !== 'action' || st.state !== 'resolved') return undefined;
   return st.output;
 }
+
+const ENTITY_PATH = /^(screens\/|interfaces\/|mockups\/(?!_tokens\.css$)|DESIGN\.md$|tokens\.json$)/;
+
+/** Entity files earlier steps of this job approved, folder-relative and latest wins. An acceptance run
+ *  writes only verdicts, so its output never counts as a change to the design. */
+export function approvedEntityFiles(job: JobRecord, selfId: string, slug: string): Map<string, string> {
+  const out = new Map<string, string>();
+  const prefix = folderPrefix(slug);
+  for (const st of job.steps) {
+    if (st.id === selfId) break;
+    if (st.type === 'action' && st.action === 'project.accept-milestone') continue;
+    const parsed = parseProjectOutput(earlierOutput(st));
+    if (!parsed || parsed.slug !== slug) continue;
+    for (const f of parsed.files) {
+      if (!f.path.startsWith(prefix)) continue;
+      const rel = f.path.slice(prefix.length);
+      if (ENTITY_PATH.test(rel)) out.set(rel, f.content);
+    }
+  }
+  return out;
+}
+
+/** Brings origin up to date so the base the triggers compare against is fresh; false when it can't. */
+export async function fetchBase(repoCwd: string): Promise<boolean> {
+  return (await git(repoCwd, ['fetch', 'origin', '--quiet'])) !== undefined;
+}
