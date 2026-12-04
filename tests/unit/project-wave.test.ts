@@ -273,8 +273,8 @@ describe('a merged project landing', () => {
   it('falls back when the plan already builds that milestone', async () => {
     const { clone } = gitRepo(M1_SPECIFIED());
     const existing = {
-      id: 'job-m1', type: 'action', title: 'M1 — Open and read one book', description: 'd', action: 'meta.job', goal: 'g',
-      inputs: { title: 'M1 — Open and read one book', brief: 'b' }, workspace: { kind: 'none' },
+      id: 'accept-m1', type: 'action', title: 'Judge the reading slice', description: 'd', action: 'project.accept-milestone', goal: 'g',
+      inputs: { slug: 'reader', milestone: 'M1' }, workspace: { kind: 'none' },
       state: 'resolved', reviewed: true, createdAt: 1, updatedAt: 1,
     };
     const { queue, jobId, tick } = engineWithLanding(clone, {}, {}, [existing]);
@@ -305,5 +305,35 @@ describe('a merged project landing', () => {
     const land = queue.get(jobId)!.steps[4] as OrchestratedStep;
     expect(land.title).toBe('Land M1 acceptance and M2 spec');
     expect(land.preapprovals).toEqual({ spec: 'auto', push: true, openPr: false });
+  });
+
+  it('keys "already planned" on the milestone id, not a title prefix', async () => {
+    const { clone } = gitRepo({
+      'map.json': mapWith((m) => { status(m, 'M1', 'specified'); m.milestones.find((x) => x.id === 'M1')!.title = 'Open and read one book'; }),
+      'milestones/M1.md': M1_BRIEF,
+    });
+    const other = {
+      id: 'job-x', type: 'action', title: 'Open and read one book', description: 'd', action: 'meta.job', goal: 'g',
+      inputs: { title: 'Open and read one book', brief: 'b' }, workspace: { kind: 'none' },
+      state: 'resolved', reviewed: true, createdAt: 1, updatedAt: 1,
+    };
+    const { queue, jobId, tick } = engineWithLanding(clone, {}, {}, [other]);
+    await tick();
+    await settle(() => queue.get(jobId)!.steps.length > 2);
+    expect(queue.get(jobId)!.steps.map((s) => s.title)).toContain('Accept M1');
+  });
+
+  it('appends nothing when the user marks the job done mid-fetch', async () => {
+    const { clone } = gitRepo(M1_SPECIFIED());
+    const { queue, engine, jobId, tick } = engineWithLanding(clone);
+    await tick();
+    expect(queue.get(jobId)!.reviewingStepId).toBe('land-1');
+    await engine.markJobDone(jobId);
+    await settle(() => !queue.get(jobId)!.reviewingStepId);
+    const j = queue.get(jobId)!;
+    expect(j.state).toBe('done');
+    expect(j.steps).toHaveLength(1);
+    expect(j.reviewingStepId).toBeUndefined();
+    expect(reviewed(queue, jobId)).toBe(false);
   });
 });

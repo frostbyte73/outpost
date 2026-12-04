@@ -3713,6 +3713,7 @@ export class WorkEngine {
         this.mutate(jobId, (jj) => ({ ...jj, reviewingStepId: undefined }));
         this.spawnStepReviewSession(jobId, landingId);
       },
+      release: () => { this.mutate(jobId, (jj) => ({ ...jj, reviewingStepId: undefined })); },
     }, landingId);
   }
 

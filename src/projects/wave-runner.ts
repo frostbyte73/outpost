@@ -20,6 +20,8 @@ export interface WaveHost {
   appendSteps(steps: ProposedStep[]): void;
   /** The ordinary step-review, for a wave that can't be built. */
   fallback(): void;
+  /** Drops the hold without appending or reviewing: the job left `executing` during the fetch. */
+  release(): void;
 }
 
 /** Runs with the landing already held as `reviewingStepId`; the host clears it on both outcomes. */
@@ -39,12 +41,11 @@ export async function appendProjectWave(host: WaveHost, landingId: string): Prom
     const wave = buildWave({ slug, repoCwd, repoName: await repoName(repoCwd), folder });
     if (!wave.ok) throw new Error(wave.reason);
     const milestone = waveMilestone(wave.steps);
-    if (!milestone || hasMilestoneJob(host.job()?.steps ?? [], milestone)) throw new Error(`the plan already builds ${milestone}`);
-    const job = host.job();
-    if (job?.reviewingStepId !== landingId || job.state === 'abandoned') return;
+    if (!milestone || plansMilestone(host.job()?.steps ?? [], milestone)) throw new Error(`the plan already builds ${milestone}`);
+    if (!held(host, landingId)) return;
     host.appendSteps(wave.steps);
   } catch (e) {
-    if (host.job()?.reviewingStepId !== landingId) return;
+    if (!held(host, landingId)) return;
     console.error(`[work] project wave after ${landingId}: ${(e as Error).message}; falling back to step-review`);
     host.fallback();
   }
@@ -56,9 +57,18 @@ function waveMilestone(steps: ProposedStep[]): string | undefined {
   return typeof m === 'string' ? m : undefined;
 }
 
-function hasMilestoneJob(steps: Step[], milestone: string): boolean {
-  const own = new RegExp(`^${milestone}(?!\\d)`);
-  return steps.some((s) => !s.cancelled && s.type === 'action' && s.action === 'meta.job' && own.test(String(s.inputs?.title ?? '')));
+// Keyed on the accept step: meta.job's inputs are schema-closed, and its title is free-form.
+function plansMilestone(steps: Step[], milestone: string): boolean {
+  return steps.some((s) => !s.cancelled && s.type === 'action' && s.action === 'project.accept-milestone' && s.inputs?.milestone === milestone);
+}
+
+// Still ours to finish, and the job still running: a job marked done or abandoned mid-fetch gets neither a wave nor a review.
+function held(host: WaveHost, landingId: string): boolean {
+  const job = host.job();
+  if (job?.reviewingStepId !== landingId) return false;
+  if (job.state === 'executing') return true;
+  host.release();
+  return false;
 }
 
 async function resolves(repoCwd: string, ref: string): Promise<boolean> {
