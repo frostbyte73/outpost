@@ -71,6 +71,7 @@ import { CONVERSATIONAL_OUTPUT_REFUSAL } from './author-draft.js';
 import { approvedEntityFiles, fetchBase, overlayEarlierOutputs, readFolderAtBase } from '../projects/project-base.js';
 import { computeTriggers, type Trigger } from '../projects/triggers.js';
 import { parseProjectOutput } from '../projects/project-draft.js';
+import { appendProjectWave, projectLandingSlug } from '../projects/wave-runner.js';
 import { legacySeed } from '../projects/legacy.js';
 import { headlessProjectOutput, projectTarget, queryProjectStep, type ProjectBase } from '../projects/project-step.js';
 import { parseMapQuery } from '../projects/map-query.js';
@@ -892,7 +893,9 @@ export class WorkEngine {
     // the orchestrator answers is a no-op here (owesStepReview requires executing).
     const reviewStepId = owesStepReview(j);
     if (reviewStepId) {
-      this.spawnStepReviewSession(jobId, reviewStepId);
+      const owed = j.steps.find((s) => s.id === reviewStepId);
+      if (owed && projectLandingSlug(owed)) this.startProjectWave(jobId, reviewStepId);
+      else this.spawnStepReviewSession(jobId, reviewStepId);
       return;
     }
 
@@ -3679,6 +3682,33 @@ export class WorkEngine {
       { kind: 'orchestrator_reviewed', who: 'orchestrator', body: `step-review after ${this.stepLabel(jobId, completedStepId)}` },
     ));
     void this.spawnOrchestratorSession(jobId, 'step-review', envelopePath, actionName);
+  }
+
+  // A merged project landing: the next wave is a template, appended with no planner and no
+  // approval. Holding reviewingStepId across the fetch keeps a second tick from re-entering.
+  private startProjectWave(jobId: string, landingId: string): void {
+    this.mutate(jobId, (jj) => ({ ...jj, reviewingStepId: landingId }));
+    void appendProjectWave({
+      job: () => this.opts.queue.get(jobId),
+      appendSteps: (proposed) => {
+        const j = this.opts.queue.get(jobId)!;
+        // materialize keeps only PROPOSABLE fields, which childPlanReview deliberately isn't.
+        const steps = proposed.map((p) => {
+          const s = this.materialize(p, j);
+          return p.type === 'action' && p.childPlanReview ? ({ ...s, childPlanReview: p.childPlanReview } as Step) : s;
+        });
+        this.mutate(jobId, (jj) => this.appendEvent({
+          ...jj,
+          reviewingStepId: undefined,
+          steps: [...jj.steps.map((s) => s.id === landingId ? ({ ...s, reviewed: true } as Step) : s), ...steps],
+        }, { kind: 'plan_posted', who: 'orchestrator', stepId: landingId, body: `wave appended: ${steps.map((s) => s.title).join(', ')}` }));
+        void this.tickOne(jobId);
+      },
+      fallback: () => {
+        this.mutate(jobId, (jj) => ({ ...jj, reviewingStepId: undefined }));
+        this.spawnStepReviewSession(jobId, landingId);
+      },
+    }, landingId);
   }
 
   // The orchestrator reviewed the settled group and decided the plan still holds.
