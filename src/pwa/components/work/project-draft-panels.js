@@ -32,6 +32,11 @@ export function storyMapHtml(m) {
   return `${head}<div class="pd-map-wrap"><table class="pd-map"><thead><tr><th class="pd-corner"></th>${cols}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
+export function triggersHtml(lines) {
+  return `<section class="pd-upstream"><div class="o-microhead">Why you're needed</div>
+    <ul class="pd-list">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul></section>`;
+}
+
 export function changesHtml(c) {
   const upstream = c.upstream.length ? `<section class="pd-upstream">
       <div class="o-microhead">Changes to earlier levels</div>

@@ -1364,7 +1364,7 @@ async function main() {
     if (!jobId) return;
     const owner = jobQueue.get(jobId);
     if (!owner) return;
-    try { notifyAll({ type: 'work_job_changed', jobId, job: serializeJob(owner, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job), (id) => interactive.isInteractive(id)) }); }
+    try { notifyAll({ type: 'work_job_changed', jobId, job: serializeJob(owner, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job), (id) => interactive.isInteractive(id), (id) => engine.hasProjectSteps(id)) }); }
     catch { /* notifyAll not in scope yet during startup */ }
   };
 
@@ -1598,7 +1598,7 @@ async function main() {
   // of whether Linear integration is configured.
   jobQueue.subscribe((ev) => {
     if (ev.kind === 'upsert') {
-      notifyAll({ type: 'work_job_changed', jobId: ev.jobId, job: serializeJob(ev.job, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job), (id) => interactive.isInteractive(id)) });
+      notifyAll({ type: 'work_job_changed', jobId: ev.jobId, job: serializeJob(ev.job, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job), (id) => interactive.isInteractive(id), (id) => engine.hasProjectSteps(id)) });
       const terminal = ev.job.state === 'done' || ev.job.state === 'failed' || ev.job.state === 'abandoned';
       // A schedule-spawned code.* job (createSpawnDeps.createJob) is a JobRecord like any
       // other — tag it with schedule context so it lands in the ledger as kind:'sched'

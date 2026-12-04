@@ -6,7 +6,7 @@ import { work } from '../../state/work.js';
 import { renderMarkdown } from '../../markdown.js';
 import { diagram } from './finding.js';
 import { escapeHtml } from '../../util.js';
-import { bindMockups, changesHtml, checklistHtml, mockupsHtml, storyMapHtml } from './project-draft-panels.js';
+import { bindMockups, changesHtml, checklistHtml, triggersHtml, mockupsHtml, storyMapHtml } from './project-draft-panels.js';
 
 // UI mode, not job state: which tab is open and the last refusal both outlive the repaint a
 // draft or a refetch triggers.
@@ -50,6 +50,7 @@ function panelHtml(tab, ids, counter) {
   if (tab.kind === 'features') return featuresHtml(tab.rows);
   if (tab.kind === 'image') return imagesHtml(tab.images ?? []);
   if (tab.kind === 'storymap') return storyMapHtml(tab.map);
+  if (tab.kind === 'triggers') return triggersHtml(tab.triggers);
   if (tab.kind === 'changes') return changesHtml(tab.changes);
   if (tab.kind === 'checklist') return checklistHtml(tab.checklist);
   if (tab.kind === 'mockups') return mockupsHtml(tab.mockups, ids);

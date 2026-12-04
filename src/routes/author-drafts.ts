@@ -36,7 +36,7 @@ export function registerAuthorDraftRoutes(server: Server, deps: AuthorDraftRoute
     if (!jobQueue.get(jobId)) { notFound(res); return; }
     const result = engine.approveAuthorDraft(jobId, stepId, body.version as number);
     if (!result.ok) { res.statusCode = result.status; res.end(result.reason); return; }
-    const job = serializeJob(jobQueue.get(jobId)!, (id) => engine.isSessionWorking(id), (j) => engine.launchStatusFor(j));
+    const job = serializeJob(jobQueue.get(jobId)!, (id) => engine.isSessionWorking(id), (j) => engine.launchStatusFor(j), undefined, (id) => engine.hasProjectSteps(id));
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ job }));

@@ -27,7 +27,7 @@ export interface JobLaunchStatus {
 // The job shape sent to the PWA: the persisted record plus derived, never-persisted
 // `live` (which sessions currently have a live subprocess) and `launchStatus` (the
 // token-launch-queue governor's running/queued/idle view) snapshots.
-export type JobWithLiveness = JobRecord & { live: JobLiveness; launchStatus: JobLaunchStatus };
+export type JobWithLiveness = JobRecord & { live: JobLiveness; launchStatus: JobLaunchStatus; hasProjectSteps?: boolean };
 
 // StopFailure errors that a fresh sign-in repairs. These resume on their own after re-auth; every
 // other stall waits for the user, since retrying into a rate limit or a billing error just stalls
@@ -93,6 +93,10 @@ export function serializeJob(
   isActive: (sessionId?: string) => boolean,
   launchStatusFor: (job: JobRecord) => JobLaunchStatus,
   isInteractive?: (sessionId?: string) => boolean,
+  hasProjectSteps?: (jobId: string) => boolean,
 ): JobWithLiveness {
-  return { ...withLiveness(job, isActive, isInteractive), launchStatus: launchStatusFor(job) };
+  return {
+    ...withLiveness(job, isActive, isInteractive), launchStatus: launchStatusFor(job),
+    ...(hasProjectSteps?.(job.id) ? { hasProjectSteps: true } : {}),
+  };
 }

@@ -120,7 +120,7 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
 
   const serialize = (j: JobRecord) =>
     serializeJob(j, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job),
-      (id) => interactive.isInteractive(id));
+      (id) => interactive.isInteractive(id), (id) => engine.hasProjectSteps(id));
 
   const engagedRoute = engagedRouter(server, engine);
 
@@ -355,6 +355,18 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ job: jobQueue.get(m[1]!) ?? null }));
   });
+
+  const steerRoute = (on: boolean) => (req: IncomingMessage, res: ServerResponse) => {
+    const id = (req.url ?? '').match(/^\/api\/work\/jobs\/([\w-][\w.-]*)\/steer$/)?.[1];
+    if (!id || !jobQueue.get(id)) { res.statusCode = 404; res.end('not found'); return; }
+    if (!engine.hasProjectSteps(id)) { res.statusCode = 409; res.end('job has no project steps'); return; }
+    engine.setSteer(id, on);
+    res.statusCode = 200;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ job: jobQueue.get(id) ?? null }));
+  };
+  server.route('POST', '/api/work/jobs/:id/steer', steerRoute(true));
+  server.route('DELETE', '/api/work/jobs/:id/steer', steerRoute(false));
 
   server.route('POST', '/api/work/jobs/:id/dismiss', (req, res) => {
     const m = (req.url ?? '').match(/^\/api\/work\/jobs\/([\w-][\w.-]*)\/dismiss$/);

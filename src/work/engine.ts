@@ -1132,6 +1132,22 @@ export class WorkEngine {
     if (value) this.opts.governor?.forceFireJob(jobId);
   }
 
+  hasProjectSteps(jobId: string): boolean {
+    const j = this.opts.queue.get(jobId);
+    return !!j?.steps.some((s) => s.type === 'action' && this.conversationalHost.projectSpec(s.action));
+  }
+
+  // Asks the next project spec step to pause for the user even when nothing else would stop it.
+  setSteer(jobId: string, on: boolean): boolean {
+    if (!this.opts.queue.get(jobId)) return false;
+    this.mutate(jobId, (j) => {
+      const next: JobRecord = { ...j };
+      if (on) next.steerNext = true; else delete next.steerNext;
+      return this.appendEvent(next, { kind: 'state_changed', who: 'user', body: on ? 'steer armed' : 'steer cleared' });
+    });
+    return true;
+  }
+
   // Launch-queue status for a job's orchestrator and each of its steps (PWA consumes this).
   // A step's own key covers a launch of the controller itself; a fan-out child is parked under
   // `${jobId}#${stepId}#${dispatchId}`, which nothing used to ask about — so the one step whose

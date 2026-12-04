@@ -1,6 +1,6 @@
 // View-model for a conversational step's latest draft. Pure: callers pass the step in.
 
-import { changesView, checklistView, isProjectDraft, mapFromDraft, mockupsView, storyMapView } from './project-draft.js';
+import { changesView, triggersView, checklistView, isProjectDraft, mapFromDraft, mockupsView, storyMapView } from './project-draft.js';
 
 const SHOT = /\/api\/screenshots\/[\w.-]+\.png/g;
 
@@ -75,14 +75,16 @@ export function authorDraftView(step, { working }) {
     summary: typeof parsed.summary === 'string' ? parsed.summary : '',
     approvable: !working && step.state === 'waiting' && !blockers,
     blockers,
-    tabs: project ? [...projectTabs(parsed), ...tabs.filter((t) => !t.path.endsWith('/map.json') && !/\/(?:mockups\/[^/]+\.(?:html|css)|spikes\/[^/]+\.html)$/.test(t.path))] : tabs,
+    tabs: project ? [...projectTabs(parsed, step), ...tabs.filter((t) => !t.path.endsWith('/map.json') && !/\/(?:mockups\/[^/]+\.(?:html|css)|spikes\/[^/]+\.html)$/.test(t.path))] : tabs,
   };
 }
 
 // A project draft leads with the views that show its shape and what blocks Approve; the raw
 // map.json is left out, since the story map and checklist are its readable form.
-function projectTabs(o) {
+function projectTabs(o, step) {
   const tabs = [];
+  const triggers = triggersView(step.triggers);
+  if (triggers.length) tabs.push({ path: '#triggers', name: "Why you're needed", kind: 'triggers', triggers });
   const map = storyMapView(mapFromDraft(o));
   if (map && (map.columns.length || map.rows.length)) tabs.push({ path: '#story-map', name: 'Story map', kind: 'storymap', map });
   const mockups = mockupsView(o);

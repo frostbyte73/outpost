@@ -98,3 +98,8 @@ export function mockupsView(o) {
     .map((f) => f.path.slice(protoPrefix.length, -'.html'.length)).sort();
   return screens.length || prototypes.length ? { screens, prototypes } : null;
 }
+
+// What pulled the user into a spec step that would otherwise have approved itself.
+export function triggersView(triggers) {
+  return (Array.isArray(triggers) ? triggers : []).map((t) => String(t?.detail ?? '')).filter(Boolean);
+}

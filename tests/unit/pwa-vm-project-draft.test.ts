@@ -9,7 +9,7 @@ import { authorDraftView } from '../../src/pwa/vm/author-draft.js';
 // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
 import { changesView, checklistView, mockupsView, storyMapView } from '../../src/pwa/vm/project-draft.js';
 // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
-import { bindMockups, changesHtml, checklistHtml, mockupsHtml, storyMapHtml } from '../../src/pwa/components/work/project-draft-panels.js';
+import { bindMockups, changesHtml, triggersHtml, checklistHtml, mockupsHtml, storyMapHtml } from '../../src/pwa/components/work/project-draft-panels.js';
 
 function draftOutput(): ProjectOutput {
   const base = new Map([['map.json', renderMap(structuredMap())], ['decisions/0001-stack.md', '# Stack'], ['experience.md', '## Flows\n### F1 — Read a book']]);
@@ -35,6 +35,16 @@ describe('project draft view-model', () => {
   it('leads with story map, changes and checklist, and drops the raw map.json tab', () => {
     const view = authorDraftView(step(draftOutput()), { working: false });
     expect(view.tabs.map((t: { name: string }) => t.name)).toEqual(['Story map', 'Changes', 'Checklist (2)', 'architecture.md']);
+  });
+
+  it('puts why-you-are-needed first when the step carries triggers', () => {
+    const triggers = [{ kind: 'steer', detail: 'You asked to steer this milestone' }, { kind: 'warnings', detail: '2 checks open' }];
+    const view = authorDraftView({ ...step(draftOutput()), triggers }, { working: false });
+    expect(view.tabs.map((t: { name: string }) => t.name)).toEqual(["Why you're needed", 'Story map', 'Changes', 'Checklist (2)', 'architecture.md']);
+    const html = triggersHtml(view.tabs[0].triggers);
+    expect(html).toContain('You asked to steer this milestone');
+    expect(html).toContain('2 checks open');
+    expect(authorDraftView({ ...step(draftOutput()), triggers: [] }, { working: false }).tabs[0].name).toBe('Story map');
   });
 
   it('is not approvable while the gate has blockers, whatever the turn state', () => {

@@ -99,6 +99,7 @@ function renderHeader(job) {
             <div class="tk-menu-body" hidden>
               <button type="button" class="tk-menu-item" data-job-action="rerun-latest">${job.steps?.some((s) => !s.cancelled && s.failure) ? 'Rerun failed step' : 'Rerun latest step'}</button>
               <button type="button" class="tk-menu-item danger" data-job-action="reset-job">Reset job</button>
+              ${job.hasProjectSteps && job.state !== 'abandoned' && job.state !== 'done' && job.state !== 'failed' ? `<button type="button" class="tk-menu-item" data-job-action="steer">${job.steerNext ? 'Stop steering' : 'Steer next milestone'}</button>` : ''}
               ${job.state !== 'abandoned' && job.state !== 'done' ? `<button type="button" class="tk-menu-item" data-job-action="mark-done">Mark done</button>` : ''}
               ${job.state !== 'abandoned' && job.state !== 'done' ? `<button type="button" class="tk-menu-item danger" data-job-action="abandon-job">Abandon</button>` : ''}
               ${job.source === 'manual' ? `<button type="button" class="tk-menu-item danger" data-job-action="delete-job">Delete</button>` : ''}
@@ -311,6 +312,9 @@ export function renderTrackedDetail(root, jobId) {
       else if (action === 'reset-job') {
         if (!confirm('Reset this job? Steps and plan will be wiped; back to planning. Any active sessions stay open — close them manually.')) return;
         void work.resetJob(job.id).catch((e) => alert(`Reset failed: ${e?.message ?? e}`));
+      }
+      else if (action === 'steer') {
+        void work.steer(job.id, !job.steerNext).catch((e) => alert(`Steer failed: ${e?.message ?? e}`));
       }
       else if (action === 'mark-done') {
         const linear = job.source === 'linear' ? ' The Linear ticket will be set to Done.' : '';

@@ -33,6 +33,7 @@ export const workApi = {
   reject(id, body)                 { return request(`${jobPath(id)}/reject`, { method: 'POST', body: JSON.stringify(body) }); },
   abandon(id)                      { return request(`${jobPath(id)}/abandon`, { method: 'POST', body: '{}' }); },
   markDone(id)                     { return request(`${jobPath(id)}/mark-done`, { method: 'POST', body: '{}' }); },
+  steer(id, on)                    { return request(`${jobPath(id)}/steer`, { method: on ? 'POST' : 'DELETE' }); },
   dismiss(id)                      { return request(`${jobPath(id)}/dismiss`, { method: 'POST', body: '{}' }); },
   deleteJob(id)                    { return request(jobPath(id), { method: 'DELETE' }); },
   launchOrchestrator(id, context)  { return request(`${jobPath(id)}/launch-orchestrator`, { method: 'POST', body: JSON.stringify(context ? { context } : {}) }); },
