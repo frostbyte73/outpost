@@ -201,6 +201,19 @@ describe('applyOps: concerns', () => {
     expect(errorOf(structuredMap(), STRUCTURE, [{ op: 'concern', id: 'stack', state: 'decided', ref: 'decisions/0002.md' }])).toMatch(/upstream/);
   });
 
+  it('an elaborate step settles a shallower concern deferred to its own milestone without upstream', () => {
+    const toM1 = apply(structuredMap(), STRUCTURE, [{ op: 'concern', id: 'data-model', state: 'deferred', by: 'M1' }]);
+    const settle: Op = { op: 'concern', id: 'data-model', state: 'decided', ref: 'architecture.md' };
+    const r = run(toM1, elaborate('M1'), [settle]);
+    if ('error' in r) throw new Error(r.error);
+    expect(r.upstream).toEqual([]);
+    expect(r.map.concerns.find((c) => c.id === 'data-model')).toMatchObject({ state: 'decided' });
+
+    const toM2 = apply(structuredMap(), STRUCTURE, [{ op: 'concern', id: 'data-model', state: 'deferred', by: 'M2' }]);
+    expect(errorOf(toM2, elaborate('M1'), [settle])).toMatch(/upstream/);
+    expect(errorOf(toM1, elaborate('M1'), [{ op: 'concern', id: 'data-model', state: 'deferred', by: 'M2' }])).toMatch(/upstream/);
+  });
+
   it('design-owned concern needs no upstream from a design step', () => {
     const ctx: OpContext = { levels: ['L2', 'L3'], owns: 'design' };
     const op: Op = { op: 'concern', id: 'look-direction', state: 'decided', ref: 'DESIGN.md#direction' };

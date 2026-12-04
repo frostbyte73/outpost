@@ -272,8 +272,11 @@ function setConcern(map: ProjectMap, op: Extract<Op, { op: 'concern' }>, gate: O
   if (op.reason !== undefined) entry.reason = op.reason;
   const err = concernEntryError(entry);
   if (err) throw new OpError(err);
-  // Settling a deeper concern early is fine; only revisiting a shallower one is an upstream change.
-  if (!(def.owner === 'design' && ctx.owns === 'design')) gate.check(def.level, `concern ${def.id}`, { deeper: true });
+  // Settling a deeper concern early is fine; only revisiting a shallower one is an upstream change. So is
+  // settling one the plan deferred to the very milestone this step specifies: that is the schedule kept.
+  const existing = map.concerns.find((c) => c.id === entry.id);
+  const scheduledHere = !!ctx.milestone && existing?.state === 'deferred' && existing.by === ctx.milestone && entry.state !== 'deferred';
+  if (!scheduledHere && !(def.owner === 'design' && ctx.owns === 'design')) gate.check(def.level, `concern ${def.id}`, { deeper: true });
   if (entry.state === 'decided' && def.refPattern && !new RegExp(def.refPattern).test(entry.ref!)) {
     throw new OpError(`concern ${def.id} is settled only by evidence matching ${def.refPattern} — ${def.decides}`);
   }
