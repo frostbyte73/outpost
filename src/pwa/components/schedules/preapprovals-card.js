@@ -16,7 +16,7 @@ export function renderPreapprovalsCard(schedule, editState, repaint, onSave) {
       </div>
       <div class="sched-form">
         <div class="sched-form-row"><span class="k">Writes</span><span>${escapeHtml(summaryLabel(schedule.preapprovals))}</span></div>
-        <div class="sched-form-row"><span class="k">Plan review</span><span>${planReview === 'auto' ? 'Pre-approved — runs without you' : 'Asks you to approve each plan'}</span></div>
+        <div class="sched-form-row"><span class="k">Plan review</span><span>${planReview === 'auto' ? 'Pre-approved — runs without you' : planReview === 'auto-initial' ? 'First plan pre-approved — asks you about changes' : 'Asks you to approve each plan'}</span></div>
       </div>`;
     card.querySelector('.sched-edit-link').addEventListener('click', () => { editState.preapprovals = true; repaint(); });
     return card;
@@ -30,6 +30,7 @@ export function renderPreapprovalsCard(schedule, editState, repaint, onSave) {
         <select class="p-plan-review">
           <option value="gate"${planReview === 'gate' ? ' selected' : ''}>Ask me to approve the plan</option>
           <option value="auto"${planReview === 'auto' ? ' selected' : ''}>Pre-approved — run it</option>
+          ${planReview === 'auto-initial' ? '<option value="auto-initial" selected>First plan pre-approved</option>' : ''}
         </select>
       </label>
       <div class="sched-form-error" hidden></div>

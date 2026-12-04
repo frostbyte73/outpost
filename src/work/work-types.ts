@@ -180,6 +180,8 @@ export interface ActionStep extends StepBase {
   inputs?: Record<string, unknown>;
   output?: string;
   forwardOutput?: boolean;
+  // A meta.job's child takes this in place of the parent's planReview. Daemon-set only: onPlanReady strips it from a posted plan.
+  childPlanReview?: 'auto-initial';
   // Stamped at spawn from the action's `outpost.conversational`, so the PWA need not read the catalog.
   conversational?: boolean;
   // 'waiting' is a builtin hold: a meta.session parked behind the user's session until they mark
@@ -412,6 +414,9 @@ type ProposedFields<S extends Step> = Omit<
   workspace?: S['workspace'];
 };
 
+// 'auto-initial' approves a job's first plan and still gates every amendment.
+export type PlanReviewMode = 'gate' | 'auto' | 'auto-initial';
+
 export type ProposedStep =
   | ({ type: 'action' }  & ProposedFields<ActionStep>)
   | ({ type: 'orchestrated' } & ProposedFields<OrchestratedStep>);
@@ -510,7 +515,7 @@ export interface JobRecord {
   // regardless of token headroom or the concurrency slot budget. Absent = normal.
   highPriority?: boolean;
   preapprovals?: Preapprovals;
-  planReview?: 'gate' | 'auto';
+  planReview?: PlanReviewMode;
   // The user asked to be in the next spec step rather than let it approve itself.
   steerNext?: boolean;
   // The harness for this job's sessions; an action's own `outpost.runtime` wins over it.

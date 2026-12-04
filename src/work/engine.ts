@@ -18,6 +18,7 @@ import type {
   JobRecord,
   OrchestratedStep,
   PlanIteration,
+  PlanReviewMode,
   PrFacts,
   Preapprovals,
   ProposedStep,
@@ -979,7 +980,7 @@ export class WorkEngine {
     autoPlan?: boolean;
     highPriority?: boolean;
     preapprovals?: Preapprovals;
-    planReview?: 'gate' | 'auto';
+    planReview?: PlanReviewMode;
     runtime?: RuntimeId;
     parentRef?: JobRecord['parentRef'];
   }): JobRecord {
@@ -1378,6 +1379,12 @@ export class WorkEngine {
     // Reject a malformed workspace here, where the throw becomes a JSON-RPC error the planner
     // can act on. Past the plan boundary it is unrecoverable: the step materializes, then fails
     // at provision on every dispatch and retry.
+    // Only daemon code sets childPlanReview; a plan from a session must not pick its child's review mode.
+    proposed = proposed.map((p) => {
+      if (p.type !== 'action' || p.childPlanReview === undefined) return p;
+      const { childPlanReview: _, ...rest } = p;
+      return rest;
+    });
     proposed.forEach((p, i) => {
       const err = workspaceError(p.workspace)
         ?? sessionWorkspaceError(p.type === 'action' ? p.action : undefined, p.workspace)
@@ -1408,7 +1415,7 @@ export class WorkEngine {
         },
         steps,
       }, { kind: 'plan_posted', who: 'orchestrator', body: `${steps.length} steps proposed` }));
-      if (j.planReview === 'auto') {
+      if (j.planReview === 'auto' || j.planReview === 'auto-initial') {
         this.mutate(jobId, (jj) => ({ ...jj, steps: jj.steps.map((s) => this.autoApprovedPreapprovals(jj, s)) }));
         this.onPlanApproved(jobId, undefined, 'system');
       }
@@ -1871,7 +1878,7 @@ export class WorkEngine {
         title: inputs.title, description: inputs.brief, autoPlan: true,
         parentRef: { jobId, stepId },
         ...(parent.runtime ? { runtime: parent.runtime } : {}),
-        ...(parent.planReview ? { planReview: parent.planReview } : {}),
+        ...((s.childPlanReview ?? parent.planReview) ? { planReview: s.childPlanReview ?? parent.planReview } : {}),
         ...(parent.highPriority ? { highPriority: true } : {}),
       });
     } else {

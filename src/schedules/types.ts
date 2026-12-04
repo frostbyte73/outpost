@@ -72,7 +72,7 @@ export interface ScheduleRecord {
   guards: Guard[];
   routing: Routing;
   preapprovals?: Preapprovals;
-  planReview?: 'gate' | 'auto';
+  planReview?: 'gate' | 'auto' | 'auto-initial';
   builtin?: boolean;
   createdAt: number;
   updatedAt: number;

@@ -1,5 +1,5 @@
 import { isPlainObject } from '../routes/util.js';
-import type { Landing, Preapprovals, SpecMode } from './work-types.js';
+import type { Landing, PlanReviewMode, Preapprovals, SpecMode } from './work-types.js';
 
 export interface EffectivePreapprovals {
   spec: SpecMode;
@@ -103,8 +103,8 @@ export function sessionGrantRefusal(args: Record<string, unknown>): string | und
   return 'a session cannot set preapprovals or planReview — only the user can, in the PWA';
 }
 
-export function parsePlanReview(raw: unknown): { ok: true; value: 'gate' | 'auto' | undefined } | { ok: false; error: string } {
+export function parsePlanReview(raw: unknown): { ok: true; value: PlanReviewMode | undefined } | { ok: false; error: string } {
   if (raw === undefined || raw === null) return { ok: true, value: undefined };
-  if (raw === 'gate' || raw === 'auto') return { ok: true, value: raw };
-  return { ok: false, error: 'planReview must be gate|auto' };
+  if (raw === 'gate' || raw === 'auto' || raw === 'auto-initial') return { ok: true, value: raw };
+  return { ok: false, error: 'planReview must be gate|auto|auto-initial' };
 }
