@@ -1472,6 +1472,43 @@ describe('code.implement grants the long tail its own SKILL.md and denial log ev
     )).toBe(false);
   });
 
+  // majula-apple's build round (job 9fc3508e, step 0fe19cbb) was denied its whole toolchain.
+  // buf's git input is what lets it generate from origin/main without touching a stale
+  // checkout. Output dirs come from the worktree's buf.gen.yaml, which the session can edit,
+  // so they aren't pinned here; swift's package plugins already run arbitrary code, the same
+  // as `npm run`.
+  it('runs the Swift toolchain and buf generate a Swift repo builds with', () => {
+    for (const tool of ['buf', 'swift', 'npm', 'node']) expect(allows(`${tool} --version`), tool).toBe(true);
+    expect(allows('xcodebuild -version')).toBe(true);
+    expect(allows(
+      'buf generate /Users/x/majula/proto --path /Users/x/majula/proto/majula/v1/majula.proto',
+    )).toBe(true);
+    expect(allows(
+      'buf generate "/Users/x/majula/.git#ref=a69a0d3,subdir=proto" --path majula/v1/majula.proto',
+    )).toBe(true);
+    expect(allows('swift build --package-path MajulaKit')).toBe(true);
+    expect(allows('swift test --package-path MajulaKit --filter JobRowTests')).toBe(true);
+    expect(allows(
+      "xcodebuild build -project Majula.xcodeproj -scheme Majula -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO",
+    )).toBe(true);
+    expect(allows('xcodebuild test -scheme MajulaKit -destination platform=macOS')).toBe(true);
+  });
+
+  // -allowProvisioningUpdates registers devices and profiles on the user's Apple account.
+  it('does not let buf, swift or xcodebuild pick their own template, output or provisioning', () => {
+    expect(allows('buf generate proto --template /tmp/evil.yaml')).toBe(false);
+    expect(allows('buf generate proto -o /Users/x/evil')).toBe(false);
+    expect(allows('buf push')).toBe(false);
+    expect(allows('swift build --scratch-path /Users/x/evil')).toBe(false);
+    expect(allows('swift package update')).toBe(false);
+    expect(allows('swift run')).toBe(false);
+    expect(allows(
+      'xcodebuild build -project Majula.xcodeproj -scheme Majula -allowProvisioningUpdates',
+    )).toBe(false);
+    expect(allows('xcodebuild build -scheme Majula -derivedDataPath /Users/x/evil')).toBe(false);
+    expect(allows('xcodebuild archive -scheme Majula')).toBe(false);
+  });
+
   it('prints an lkctl-rendered manifest but cannot reach any other lkctl subcommand', () => {
     expect(allows('lkctl jkube print clusters/staging/oashburn1a/kube/unified-testing.jsonnet')).toBe(true);
     expect(allows('lkctl jkube apply clusters/staging/oashburn1a/kube/unified-testing.jsonnet')).toBe(false);

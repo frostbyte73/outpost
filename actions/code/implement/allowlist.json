@@ -3,7 +3,12 @@
   "alwaysAllowBashPatterns": [
     "^protoc --version$",
     "^protoc(?:[ \\t]+--es_out(?:=|[ \\t])(?!/)[A-Za-z0-9._/-]+|[ \\t]+--es_opt(?:=|[ \\t])\\S+|[ \\t]+-I=(?!/)[A-Za-z0-9._/-]+|[ \\t]+--proto_path(?:=|[ \\t])(?!/)[A-Za-z0-9._/-]+)+[ \\t]+\\S+\\.proto$",
-    "^lkctl jkube print[ \\t]+[A-Za-z0-9._/-]+$"
+    "^lkctl jkube print[ \\t]+[A-Za-z0-9._/-]+$",
+    "^(?:buf|swift|npm|node) --version$",
+    "^xcodebuild -version$",
+    "^buf generate[ \\t]+\"?(?!-)[A-Za-z0-9._/~-]+(?:#[A-Za-z0-9._/=,-]+)?\"?(?:[ \\t]+--path[ \\t]+(?!-)[A-Za-z0-9._/~-]+\\.proto)*$",
+    "^swift (?:build|test)(?:[ \\t]+(?:--package-path[ \\t]+(?![/~$])[A-Za-z0-9._/-]+|--filter[ \\t]+[A-Za-z0-9._/:-]+|-c[ \\t]+(?:debug|release)|--parallel|-q|-v))*$",
+    "^xcodebuild (?:build|test|build-for-testing)(?:[ \\t]+(?:-project[ \\t]+(?![/~$])[A-Za-z0-9._/-]+\\.xcodeproj|-scheme[ \\t]+[A-Za-z0-9._-]+|-destination[ \\t]+'?platform=macOS(?:,arch=(?:arm64|x86_64))?'?|-configuration[ \\t]+(?:Debug|Release)|-quiet|CODE_SIGNING_ALLOWED=NO|-only-testing:[A-Za-z0-9._/-]+))*$"
   ],
   "alwaysAllowMcpPatterns": [],
   "alwaysAllowPathPatterns": []
