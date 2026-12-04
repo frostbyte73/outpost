@@ -78,7 +78,7 @@ export function approvedEntityFiles(job: JobRecord, selfId: string, slug: string
     const st = job.steps[i]!;
     if (st.type === 'orchestrated' && st.state === 'resolved') landed = i;
   }
-  for (const st of job.steps.slice(0, landed)) {
+  for (const st of landed < 0 ? [] : job.steps.slice(0, landed)) {
     if (st.type === 'action' && st.action === 'project.accept-milestone') continue;
     const parsed = parseProjectOutput(earlierOutput(st));
     if (!parsed || parsed.slug !== slug) continue;
