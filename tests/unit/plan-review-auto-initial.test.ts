@@ -37,6 +37,25 @@ describe('planReview auto-initial', () => {
     expect((j.events ?? []).some((e) => e.kind === 'plan_approved' && e.who === 'system')).toBe(true);
   });
 
+  it('clamps an orchestrated step\'s proposed preapprovals to the ceiling', () => {
+    const { queue, engine } = setup();
+    const job = engine.createJob({ source: 'manual', title: 't', description: 'd', planReview: 'auto-initial' });
+    engine.onPlanReady(job.id, 'initial', [{ type: 'orchestrated', title: 'o', description: 'd', controller: 'code.orchestrate-pr', goal: 'g', proposedPreapprovals: { push: true, merge: true } } as ProposedStep]);
+    const s = queue.get(job.id)!.steps[0] as { preapprovals?: Record<string, unknown> };
+    expect(s.preapprovals?.push).toBeFalsy();
+    expect(s.preapprovals?.merge).toBeFalsy();
+  });
+
+  it.each([['mode initial', 'initial' as const], ['mode omitted', undefined]])('does not auto-approve a wholesale plan on an approved job (%s)', (_n, mode) => {
+    const { queue, engine } = setup();
+    const job = engine.createJob({ source: 'manual', title: 't', description: 'd', planReview: 'auto-initial' });
+    engine.onPlanReady(job.id, 'initial', [step('a')]);
+    expect(queue.get(job.id)!.state).toBe('executing');
+    // The daemon entry points default an omitted mode to 'initial'.
+    engine.onPlanReady(job.id, mode ?? 'initial', [step('b')]);
+    expect(queue.get(job.id)!.state).toBe('plan_pending_review');
+  });
+
   it('still gates an amendment', () => {
     const { queue, engine } = setup();
     const job = engine.createJob({ source: 'manual', title: 't', description: 'd', planReview: 'auto-initial' });

@@ -1415,7 +1415,9 @@ export class WorkEngine {
         },
         steps,
       }, { kind: 'plan_posted', who: 'orchestrator', body: `${steps.length} steps proposed` }));
-      if (j.planReview === 'auto' || j.planReview === 'auto-initial') {
+      // 'auto-initial' covers only a job's first plan: a wholesale replace later (mode omitted, or every step cancelled) is an amendment.
+      const neverApproved = !(j.events ?? []).some((e) => e.kind === 'plan_approved' || e.kind === 'plan_reconciled');
+      if (j.planReview === 'auto' || (j.planReview === 'auto-initial' && neverApproved)) {
         this.mutate(jobId, (jj) => ({ ...jj, steps: jj.steps.map((s) => this.autoApprovedPreapprovals(jj, s)) }));
         this.onPlanApproved(jobId, undefined, 'system');
       }
@@ -1871,6 +1873,7 @@ export class WorkEngine {
       this.mutate(childId, (c) => ({ ...c, parentRef: { jobId, stepId } }));
     } else if (typeof inputs.title === 'string' && typeof inputs.brief === 'string') {
       // A retry after an abandoned or deleted child gets a fresh id; the old one stays taken.
+      const planReview = s.childPlanReview ?? parent.planReview;
       childId = `${jobId}-${stepId}`;
       for (let n = 2; this.opts.queue.get(childId); n++) childId = `${jobId}-${stepId}-${n}`;
       this.createJob({
@@ -1878,7 +1881,7 @@ export class WorkEngine {
         title: inputs.title, description: inputs.brief, autoPlan: true,
         parentRef: { jobId, stepId },
         ...(parent.runtime ? { runtime: parent.runtime } : {}),
-        ...((s.childPlanReview ?? parent.planReview) ? { planReview: s.childPlanReview ?? parent.planReview } : {}),
+        ...(planReview ? { planReview } : {}),
         ...(parent.highPriority ? { highPriority: true } : {}),
       });
     } else {
