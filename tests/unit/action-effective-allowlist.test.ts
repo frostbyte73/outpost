@@ -1488,6 +1488,7 @@ describe('code.implement grants the long tail its own SKILL.md and denial log ev
     )).toBe(true);
     expect(allows('swift build --package-path MajulaKit')).toBe(true);
     expect(allows('swift test --package-path MajulaKit --filter JobRowTests')).toBe(true);
+    expect(allows('swift test --package-path MajulaKit --skip WatchWorkspaceTests --skip JobStreamTests')).toBe(true);
     expect(allows(
       "xcodebuild build -project Majula.xcodeproj -scheme Majula -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO",
     )).toBe(true);
