@@ -3,7 +3,8 @@
 import type { ActionStep, Step, StepAttempt } from '../work/work-types.js';
 import { isTerminalStep } from './index.js';
 import { approveVersionRefusal, draftDiagramRefusal, parseAuthorDraft } from '../work/author-draft.js';
-import type { DraftInput, ProjectModelSpec } from '../projects/project-draft.js';
+import { parseProjectOutput, type DraftInput, type ProjectModelSpec } from '../projects/project-draft.js';
+import type { Trigger } from '../projects/triggers.js';
 import { approvedProjectOutput, buildProjectDraft, draftToRevise, projectTarget, type ProjectBase } from '../projects/project-step.js';
 
 export interface ConversationalHost {
@@ -14,11 +15,15 @@ export interface ConversationalHost {
   mutateStep(jobId: string, stepId: string, fn: (s: Step) => Step): void;
   now(): number;
   isSessionWorking(sessionId: string | undefined): boolean;
-  resolve(jobId: string, stepId: string, output: string): void;
+  resolve(jobId: string, stepId: string, output: string, who: 'user' | 'session'): void;
   closeSession(sessionId: string): void;
   projectSpec(action: string): ProjectModelSpec | undefined;
   // The newest approved copy of the step's project folder, and what it starts with beyond it (project-base.ts).
   projectBase(jobId: string, stepId: string, slug: string): Promise<ProjectBase>;
+  // What needs the user before the step's newest draft may approve itself (projects/triggers.ts).
+  selfApproveTriggers(jobId: string, stepId: string): Promise<Trigger[]>;
+  // A step whose action may approve itself has resolved: the job's steer is spent either way.
+  specSettled(jobId: string, stepId: string, selfApproved: boolean): void;
 }
 
 // What submit_step_draft takes: a whole `output` for a plain conversational action, or a delta
@@ -28,6 +33,8 @@ export interface DraftSubmission extends DraftInput { output?: unknown }
 export interface DraftReceipt { version: number; warnings?: string[]; ids?: Record<string, string>; files?: string[] }
 
 export type ApproveResult = { ok: true } | { ok: false; status: 404 | 409; reason: string };
+
+export type SelfApprovalResult = { ok: true } | { ok: false; reason: string; triggers?: Trigger[] };
 
 // A spawned step carries the stamp its spawn wrote; only one that hasn't spawned yet asks the registry.
 export function isConversational(host: ConversationalHost, step: Step | undefined): step is ActionStep {
@@ -44,12 +51,95 @@ export function conversationalStepFor(host: ConversationalHost, sessionId: strin
   return isConversational(host, step) ? { jobId: role.jobId, step } : undefined;
 }
 
-// running → waiting when Claude's turn ends; waiting → running when the user replies.
+// running → waiting when Claude's turn ends; waiting → running when the user replies. A step
+// that has waited on the user is theirs to approve from then on.
 export function flipConversationalState(host: ConversationalHost, sessionId: string, from: ActionStep['state'], to: ActionStep['state']): boolean {
   const hit = conversationalStepFor(host, sessionId);
   if (hit?.step.state !== from) return false;
-  host.mutateStep(hit.jobId, hit.step.id, (s) => s.state === from ? { ...s, state: to, updatedAt: host.now() } as Step : s);
+  host.mutateStep(hit.jobId, hit.step.id, (s) => {
+    if (s.state !== from || s.type !== 'action') return s;
+    const next: ActionStep = { ...s, state: to, updatedAt: host.now() };
+    if (to === 'waiting') { next.userEngaged = true; delete next.selfApprove; }
+    return next;
+  });
   return true;
+}
+
+// A self-approval the session asked for that its turn end should apply.
+function pendingSelfApproval(step: ActionStep): boolean {
+  return step.state === 'running' && !step.userEngaged && step.selfApprove !== undefined && step.selfApprove === step.authorDraft?.version;
+}
+
+// Claude's turn ended on a conversational step: hand it to the user, or apply the self-approval
+// the session asked for. True when the step is ours. Only a caller that passes `needsYou` can
+// wait for the triggers (git, so async): the step stays `running` meanwhile and `needsYou` fires
+// if it does flip. Without one — a crash, an API error — a pending self-approval is dropped.
+export function conversationalTurnEnded(host: ConversationalHost, sessionId: string, needsYou?: () => void): boolean {
+  const hit = conversationalStepFor(host, sessionId);
+  if (needsYou && hit && pendingSelfApproval(hit.step)) {
+    void finishSelfApproval(host, hit.jobId, hit.step.id, sessionId, needsYou);
+    return true;
+  }
+  const flipped = flipConversationalState(host, sessionId, 'running', 'waiting');
+  if (flipped) needsYou?.();
+  return flipped;
+}
+
+// Everything is re-checked here, not trusted from the request: a newer draft, a steer or a
+// build merged since then each puts the user back in the loop.
+async function finishSelfApproval(host: ConversationalHost, jobId: string, stepId: string, sessionId: string, needsYou: () => void): Promise<void> {
+  let triggers: Trigger[] | undefined;
+  try {
+    triggers = await host.selfApproveTriggers(jobId, stepId);
+  } catch (e) {
+    console.warn(`[work] self-approval triggers for ${jobId}/${stepId} failed; handing the step to the user: ${(e as Error).message}`);
+  }
+  const step = host.step(jobId, stepId);
+  if (step?.type !== 'action' || isTerminalStep(step) || step.sessionId !== sessionId) return;
+  // A reply that started another turn meanwhile: the user is in, and that turn's end flips it.
+  const working = host.isSessionWorking(sessionId);
+  if (triggers && !triggers.length && !working && pendingSelfApproval(step)) {
+    const r = approveAuthorDraft(host, jobId, stepId, step.selfApprove!, { who: 'session', atTurnEnd: true, selfApproved: true });
+    if (r.ok) return;
+    console.warn(`[work] self-approval of ${jobId}/${stepId} refused: ${r.reason}`);
+  }
+  host.mutateStep(jobId, stepId, (s) => {
+    if (s.type !== 'action') return s;
+    const next: ActionStep = { ...s };
+    delete next.selfApprove;
+    if (triggers?.length) next.triggers = triggers;
+    if (working) next.userEngaged = true;
+    return next;
+  });
+  if (!working && flipConversationalState(host, sessionId, 'running', 'waiting')) needsYou();
+}
+
+// The session's ask to approve its own newest draft. It only records the version: the approval
+// itself waits for the turn end, since approveAuthorDraft refuses while the session is working.
+export async function requestSelfApproval(host: ConversationalHost, jobId: string, stepId: string, version: number): Promise<SelfApprovalResult> {
+  const step = host.step(jobId, stepId);
+  if (!step || !isConversational(host, step)) return { ok: false, reason: 'not a conversational step' };
+  if (isTerminalStep(step)) return { ok: false, reason: 'the step has already settled' };
+  if (!host.projectSpec(step.action)?.selfApprove) return { ok: false, reason: `${step.action} never approves its own drafts — the user approves them` };
+  if (step.userEngaged) return { ok: false, reason: 'the user has been in this step — only they approve it now' };
+  const stale = approveVersionRefusal(step.authorDraft, version);
+  if (stale) return { ok: false, reason: stale };
+  const target = projectTarget(step);
+  if (typeof target === 'string') return { ok: false, reason: target };
+  if (!target.milestone) return { ok: false, reason: 'a step without inputs.milestone can\'t approve itself' };
+  const draft = parseProjectOutput(step.authorDraft!.output);
+  if (!draft) return { ok: false, reason: 'the draft is not a project draft' };
+  if (draft.warnings.length) return { ok: false, reason: `the ${draft.gate} gate isn't met: ${draft.warnings.join('; ')}` };
+  const triggers = await host.selfApproveTriggers(jobId, stepId);
+  let moved = false;
+  host.mutateStep(jobId, stepId, (s) => {
+    if (s.type !== 'action' || isTerminalStep(s) || s.userEngaged || s.authorDraft?.version !== version) { moved = true; return s; }
+    const next: ActionStep = { ...s, updatedAt: host.now() };
+    if (triggers.length) { next.triggers = triggers; delete next.selfApprove; } else { next.selfApprove = version; delete next.triggers; }
+    return next;
+  });
+  if (moved) return { ok: false, reason: 'the step moved on while its triggers were computed — check its newest draft' };
+  return triggers.length ? { ok: false, reason: 'this draft needs the user — open the conversation with these triggers', triggers } : { ok: true };
 }
 
 export async function submitAuthorDraft(host: ConversationalHost, jobId: string, stepId: string, sub: DraftSubmission): Promise<DraftReceipt> {
@@ -99,21 +189,25 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
   return { version, ...receipt };
 }
 
-export function approveAuthorDraft(host: ConversationalHost, jobId: string, stepId: string, version: number): ApproveResult {
+export function approveAuthorDraft(
+  host: ConversationalHost, jobId: string, stepId: string, version: number,
+  opts: { who?: 'user' | 'session'; atTurnEnd?: boolean; selfApproved?: boolean } = {},
+): ApproveResult {
   const step = host.step(jobId, stepId);
   if (!step) return { ok: false, status: 404, reason: 'unknown step' };
   if (!isConversational(host, step)) return { ok: false, status: 409, reason: 'not a conversational step' };
   if (isTerminalStep(step)) return { ok: false, status: 409, reason: 'the step has already settled' };
   const refusal = approveVersionRefusal(step.authorDraft, version);
   if (refusal) return { ok: false, status: 409, reason: refusal };
-  if (host.isSessionWorking(step.sessionId)) return { ok: false, status: 409, reason: 'wait for Claude to finish this turn' };
+  if (!opts.atTurnEnd && host.isSessionWorking(step.sessionId)) return { ok: false, status: 409, reason: 'wait for Claude to finish this turn' };
   let output = step.authorDraft!.output;
   if (host.projectSpec(step.action)) {
     const approved = approvedProjectOutput(step, output);
     if ('refusal' in approved) return { ok: false, status: 409, reason: approved.refusal };
     output = approved.output;
   }
-  host.resolve(jobId, stepId, output);
+  host.resolve(jobId, stepId, output, opts.who ?? 'user');
+  if (host.projectSpec(step.action)?.selfApprove) host.specSettled(jobId, stepId, !!opts.selfApproved);
   // The transcript stays as history; only the live session goes.
   if (step.sessionId) host.closeSession(step.sessionId);
   return { ok: true };

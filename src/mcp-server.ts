@@ -236,6 +236,20 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'submit_draft_approval',
+    description: 'Project steps whose skill allows it: approve your own newest draft. Applies when your turn ends, only if '
+      + 'nothing needs the user; otherwise returns the triggers — open the conversation with them.',
+    inputSchema: {
+      type: 'object',
+      required: ['jobId', 'stepId', 'version'],
+      properties: {
+        jobId: { type: 'string' },
+        stepId: { type: 'string' },
+        version: { type: 'integer', description: 'The draft version submit_step_draft returned.' },
+      },
+    },
+  },
+  {
     name: 'query_project_map',
     description: 'Read the project map of a project-planning step: your newest draft over the folder\'s newest approved '
       + 'copy. Ask for what you need rather than reading map.json whole. query: "summary" (counts, milestones, concern '

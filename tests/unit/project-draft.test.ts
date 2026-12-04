@@ -47,6 +47,8 @@ describe('parseProjectModelSpec', () => {
     expect(parseProjectModelSpec({ levels: ['L2'], gate: 'L2' }, ['{folder}/a.md'])).toEqual({ levels: ['L2'], gate: 'L2', writes: ['{folder}/a.md'] });
     expect(parseProjectModelSpec({ levels: ['L2'], gate: 'L2', owns: 'design' }, ['x']).owns).toBe('design');
     expect(() => parseProjectModelSpec({ levels: ['L2'], gate: 'L2', owns: 'code' }, ['x'])).toThrow(/owns must be "design"/);
+    expect(parseProjectModelSpec({ levels: ['L3'], gate: 'L3', self_approve: true }, ['x']).selfApprove).toBe(true);
+    expect(() => parseProjectModelSpec({ levels: ['L3'], gate: 'L3', self_approve: 'yes' }, ['x'])).toThrow(/self_approve must be a boolean/);
     expect(() => parseProjectModelSpec({ levels: ['L5'], gate: 'L2' }, ['x'])).toThrow(/levels/);
     expect(() => parseProjectModelSpec({ levels: [], gate: 'L4' }, ['x'])).toThrow(/gate/);
     expect(() => parseProjectModelSpec({ levels: [], gate: 'none' }, undefined)).toThrow(/writes/);

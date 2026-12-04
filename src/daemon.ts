@@ -965,6 +965,14 @@ async function main() {
         });
         return { ok: true, ...receipt };
       },
+      submit_draft_approval: async (a) => {
+        checkWorkLaunch(credential, a.jobId as string, a.stepId as string);
+        const refusal = engine.interactiveRefusal(a.jobId as string, a.stepId as string);
+        if (refusal) throw new Error(refusal);
+        if (!Number.isInteger(a.version)) throw new Error('version (integer) required');
+        // A refusal is an answer, not an error: the session opens its conversation with the triggers.
+        return engine.requestSelfApproval(a.jobId as string, a.stepId as string, a.version as number);
+      },
       query_project_map: async (a) => {
         checkWorkLaunch(credential, a.jobId as string, a.stepId as string);
         return engine.queryProjectMap(a.jobId as string, a.stepId as string, a);

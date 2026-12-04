@@ -67,14 +67,17 @@ import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
 import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
 import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
 import { CONVERSATIONAL_OUTPUT_REFUSAL } from './author-draft.js';
-import { overlayEarlierOutputs, readFolderAtBase } from '../projects/project-base.js';
+import { approvedEntityFiles, fetchBase, overlayEarlierOutputs, readFolderAtBase } from '../projects/project-base.js';
+import { computeTriggers, type Trigger } from '../projects/triggers.js';
+import { parseProjectOutput } from '../projects/project-draft.js';
 import { legacySeed } from '../projects/legacy.js';
 import { headlessProjectOutput, projectTarget, queryProjectStep, type ProjectBase } from '../projects/project-step.js';
 import { parseMapQuery } from '../projects/map-query.js';
 import {
-  approveAuthorDraft, attemptsCarryingDraft, conversationalStepFor, flipConversationalState, isConversational, submitAuthorDraft,
+  approveAuthorDraft, attemptsCarryingDraft, conversationalStepFor, conversationalTurnEnded, flipConversationalState, isConversational,
+  requestSelfApproval, submitAuthorDraft,
   type DraftReceipt, type DraftSubmission,
-  type ApproveResult, type ConversationalHost,
+  type ApproveResult, type ConversationalHost, type SelfApprovalResult,
 } from '../steps/conversational.js';
 import { takeUiSnapshot } from './ui-snapshots.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
@@ -724,7 +727,12 @@ export class WorkEngine {
         // Same spirit as a driven step below: the conversation is the state, and the user's next
         // message resumes it through sendOrResume.
         if (s.sessionId && s.state === 'running' && this.isConversationalStep(j.id, s.id)) {
-          this.mutateStep(j.id, s.id, (st) => ({ ...st, state: 'waiting', updatedAt: this.ctx.now() }));
+          // Waiting on the user makes it theirs: a self-approval the lost turn end never applied is dropped.
+          this.mutateStep(j.id, s.id, (st) => {
+            const next = { ...st, state: 'waiting', updatedAt: this.ctx.now(), userEngaged: true } as ActionStep;
+            delete next.selfApprove;
+            return next;
+          });
           continue;
         }
         // Clear the dead session BEFORE settling any dispatch below: a settle that delivers to
@@ -1660,7 +1668,7 @@ export class WorkEngine {
   // A session POSTs /work/step-resolved (or calls submit_step_output). `payload.output` is
   // captured as the step's stored output; agent steps with `forwardOutput` will then thread it
   // into downstream steps' `previousSteps`.
-  onStepResolved(jobId: string, stepId: string, payload?: { output?: string }): void {
+  onStepResolved(jobId: string, stepId: string, payload?: { output?: string; who?: 'user' | 'session' }): void {
     // A dispatch child submits through the same tool as any other action step, using its
     // own dispatch id as `stepId` (see spawnDispatchSession's envelope). Route it to the
     // dispatch record — its parent orchestrated step resolves only via a NextMove.resolve.
@@ -1686,11 +1694,11 @@ export class WorkEngine {
       didResolve = true;
       const next: Step = { ...s, state: 'resolved', updatedAt: this.ctx.now() };
       if (payload?.output && next.type === 'action') next.output = payload.output;
-      return this.appendStepEvent(next, 'resolved', 'session');
+      return this.appendStepEvent(next, 'resolved', payload?.who ?? 'session');
     });
     if (didResolve) {
       this.mutate(jobId, (j) => this.appendEvent(j, {
-        kind: 'step_resolved', who: 'session', stepId, body: this.stepLabel(jobId, stepId),
+        kind: 'step_resolved', who: payload?.who ?? 'session', stepId, body: this.stepLabel(jobId, stepId),
       }));
     }
     void this.tickOne(jobId);
@@ -1710,11 +1718,44 @@ export class WorkEngine {
     mutateStep: (jobId, stepId, fn) => this.mutateStep(jobId, stepId, fn),
     now: () => this.ctx.now(),
     isSessionWorking: (sessionId) => this.isSessionWorking(sessionId),
-    resolve: (jobId, stepId, output) => this.onStepResolved(jobId, stepId, { output }),
+    resolve: (jobId, stepId, output, who) => this.onStepResolved(jobId, stepId, { output, who }),
     closeSession: (sessionId) => { void this.closeSessions([sessionId]); },
     projectSpec: (action) => this.opts.actionRegistry?.getAction(action)?.frontmatter.outpost.projectModel,
     projectBase: (jobId, stepId, slug) => this.projectBase(jobId, stepId, slug),
+    selfApproveTriggers: (jobId, stepId) => this.selfApproveTriggers(jobId, stepId),
+    specSettled: (jobId, stepId, selfApproved) => this.mutate(jobId, (j) => {
+      const next: JobRecord = { ...j };
+      delete next.steerNext;
+      if (!selfApproved) return next;
+      const title = j.steps.find((x) => x.id === stepId)?.title ?? stepId;
+      return this.appendEvent(next, { kind: 'step_self_approved', who: 'session', stepId, body: `${title}: specified with no changes to plan or design` });
+    }),
   };
+
+  // Against the folder on the fresh base alone: an earlier step's unlanded output isn't a change the
+  // build made, and the draft already carries what this step builds on.
+  private async selfApproveTriggers(jobId: string, stepId: string): Promise<Trigger[]> {
+    const job = this.opts.queue.get(jobId);
+    const step = job?.steps.find((x) => x.id === stepId);
+    if (!job || step?.type !== 'action') throw new Error(`unknown step ${stepId}`);
+    const target = projectTarget(step);
+    if (typeof target === 'string') throw new Error(target);
+    if (!target.milestone) throw new Error('a step without inputs.milestone can\'t approve itself');
+    const output = parseProjectOutput(step.authorDraft?.output);
+    if (!output) throw new Error('the draft is not a project draft');
+    const ws = step.workspace;
+    let base = new Map<string, string>();
+    if (ws && ws.kind !== 'none') {
+      await fetchBase(ws.repoCwd);
+      base = await readFolderAtBase(ws.repoCwd, ws.kind === 'readonly' ? ws.ref : undefined, target.slug);
+    }
+    // Re-read past the git awaits: a Steer pressed meanwhile must count, not be cleared by the approval.
+    const fresh = this.opts.queue.get(jobId) ?? job;
+    return computeTriggers({
+      output, milestone: target.milestone, base,
+      approvedEntities: approvedEntityFiles(fresh, stepId, target.slug), now: this.ctx.now(), steer: !!fresh.steerNext,
+    });
+  }
 
   private async projectBase(jobId: string, stepId: string, slug: string): Promise<ProjectBase> {
     const job = this.opts.queue.get(jobId);
@@ -1761,8 +1802,9 @@ export class WorkEngine {
     return conversationalStepFor(this.conversationalHost, sessionId);
   }
 
-  onConversationalTurnEnded(sessionId: string): boolean {
-    return flipConversationalState(this.conversationalHost, sessionId, 'running', 'waiting');
+  // `needsYou` fires whenever the step comes to wait on the user, which may be after this returns.
+  onConversationalTurnEnded(sessionId: string, needsYou?: () => void): boolean {
+    return conversationalTurnEnded(this.conversationalHost, sessionId, needsYou);
   }
 
   onConversationalUserMessage(sessionId: string): void {
@@ -1782,7 +1824,11 @@ export class WorkEngine {
   }
 
   approveAuthorDraft(jobId: string, stepId: string, version: number): ApproveResult {
-    return approveAuthorDraft(this.conversationalHost, jobId, stepId, version);
+    return approveAuthorDraft(this.conversationalHost, jobId, stepId, version, { who: 'user' });
+  }
+
+  requestSelfApproval(jobId: string, stepId: string, version: number): Promise<SelfApprovalResult> {
+    return requestSelfApproval(this.conversationalHost, jobId, stepId, version);
   }
 
   // ─────────────────────────────────────────────────────────

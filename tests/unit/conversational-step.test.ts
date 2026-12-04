@@ -15,7 +15,7 @@ const actionRegistry = {
   listActions: () => [],
 } as never;
 
-function makeEngine() {
+function makeEngine(registry: unknown = actionRegistry) {
   const dir = mkdtempSync(join(tmpdir(), 'conversational-step-'));
   const queue = new JobQueue(dir);
   const closed: string[] = [];
@@ -32,7 +32,7 @@ function makeEngine() {
     worktreeManager: { get: () => undefined, provision: async () => ({ path: null }) } as never,
     linearWriter: { setState: async () => undefined } as never,
     actionsStore: {} as never,
-    actionRegistry,
+    actionRegistry: registry as never,
     jobsDir: join(dir, 'jobs'),
     newId: (() => { let n = 0; return () => `id-${++n}`; })(),
     now: () => 1000,
@@ -367,5 +367,166 @@ describe('submit_step_draft tool', () => {
     expect(schema.properties.output!.type).toBe('string');
     expect(Object.keys(schema.properties)).toEqual(['jobId', 'stepId', 'output', 'ops', 'files', 'removeFiles', 'summary']);
     expect(tool.description).toMatch(/submit_step_output/);
+  });
+});
+
+describe('self-approval', () => {
+  const SLUG = 'space-game';
+  const specFor = (selfApprove: boolean) => ({
+    levels: ['L3'], gate: 'none', writes: ['{folder}/milestones/*.md'], ...(selfApprove ? { selfApprove: true } : {}),
+  });
+  const registry = {
+    getAction(name: string) {
+      const project = name === 'project.elaborate' || name === 'project.requirements';
+      return { frontmatter: { outpost: {
+        runner: 'claude',
+        ...(project ? { conversational: true, projectModel: specFor(name === 'project.elaborate') } : {}),
+      } } };
+    },
+    listActions: () => [],
+  };
+  const specDraft = (version: number, warnings: string[] = []) => ({
+    version, at: 1000,
+    output: JSON.stringify({
+      slug: SLUG, files: [{ path: `docs/projects/${SLUG}/milestones/M2.md`, content: `# M2 v${version}` }],
+      summary: 's', gate: 'none', ops: [], upstream: [], warnings,
+    }),
+  });
+  function setup(extra: Partial<ActionStep> = {}) {
+    const h = makeEngine(registry);
+    const jobId = seed(h.queue, h.engine, shapeStep({
+      action: 'project.elaborate', title: 'Specify M2', conversational: true,
+      inputs: { slug: SLUG, milestone: 'M2' }, authorDraft: specDraft(1), ...extra,
+    }));
+    h.engine.rehydrateSessionBindings();
+    const pushes: string[] = [];
+    const endTurn = async () => {
+      const handled = h.engine.onConversationalTurnEnded('sess-1', () => pushes.push('needs-you'));
+      await new Promise((r) => setTimeout(r, 0));
+      return handled;
+    };
+    return { ...h, jobId, pushes, endTurn };
+  }
+
+  it('self-approves at turn end with no triggers', async () => {
+    const { engine, queue, jobId, pushes, endTurn, closed } = setup();
+    queue.mutate(jobId, (j): JobRecord => ({ ...j, steerNext: false }));
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toEqual({ ok: true });
+    expect(stepOf(queue, jobId).selfApprove).toBe(1);
+    expect(await endTurn()).toBe(true);
+    const step = stepOf(queue, jobId);
+    expect(step.state).toBe('resolved');
+    expect(step.userEngaged).toBeUndefined();
+    expect(pushes).toEqual([]);
+    expect(closed).toContain('sess-1');
+    const events = queue.get(jobId)!.events ?? [];
+    expect(events.find((e) => e.kind === 'step_self_approved')).toMatchObject({
+      who: 'session', stepId: 's', body: 'Specify M2: specified with no changes to plan or design',
+    });
+    expect(events.find((e) => e.kind === 'step_resolved')).toMatchObject({ who: 'session' });
+    expect(queue.get(jobId)!.steerNext).toBeFalsy();
+  });
+
+  it('refuses for an action without self_approve', async () => {
+    const { engine, queue, jobId } = setup({ action: 'project.requirements' });
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toMatchObject({ ok: false });
+    expect(stepOf(queue, jobId).selfApprove).toBeUndefined();
+  });
+
+  it('refuses a step without inputs.milestone', async () => {
+    const { engine, jobId } = setup({ inputs: { slug: SLUG } });
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toMatchObject({ ok: false, reason: expect.stringMatching(/milestone/) });
+  });
+
+  it('refuses with gate warnings', async () => {
+    const { engine, queue, jobId } = setup({ authorDraft: specDraft(1, ['F3 has no steps']) });
+    const r = await engine.requestSelfApproval(jobId, 's', 1);
+    expect(r).toMatchObject({ ok: false, reason: expect.stringMatching(/F3 has no steps/) });
+    expect(stepOf(queue, jobId).selfApprove).toBeUndefined();
+  });
+
+  it('refuses a version that is not the newest', async () => {
+    const { engine, jobId } = setup({ authorDraft: specDraft(2) });
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toMatchObject({ ok: false });
+  });
+
+  it('refuses once the user has been in the step', async () => {
+    const { engine, queue, jobId, endTurn, pushes } = setup();
+    expect(await endTurn()).toBe(true);
+    expect(stepOf(queue, jobId)).toMatchObject({ state: 'waiting', userEngaged: true });
+    expect(pushes).toEqual(['needs-you']);
+    engine.onConversationalUserMessage('sess-1');
+    expect(stepOf(queue, jobId).state).toBe('running');
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toMatchObject({ ok: false });
+    expect(stepOf(queue, jobId).selfApprove).toBeUndefined();
+  });
+
+  it('does not self-approve when a newer draft landed', async () => {
+    const { engine, queue, jobId, endTurn, pushes } = setup();
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toEqual({ ok: true });
+    const v2 = await engine.onAuthorDraft(jobId, 's', { files: [{ path: `docs/projects/${SLUG}/milestones/M2.md`, content: '# M2 v2' }], summary: 'v2' });
+    expect(v2.version).toBe(2);
+    expect(await endTurn()).toBe(true);
+    const step = stepOf(queue, jobId);
+    expect(step.state).toBe('waiting');
+    expect(step.selfApprove).toBeUndefined();
+    expect(step.userEngaged).toBe(true);
+    expect(pushes).toEqual(['needs-you']);
+  });
+
+  it('recomputes triggers at turn end', async () => {
+    const { engine, queue, jobId, endTurn, pushes } = setup();
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toEqual({ ok: true });
+    queue.mutate(jobId, (j): JobRecord => ({ ...j, steerNext: true }));
+    expect(await endTurn()).toBe(true);
+    const step = stepOf(queue, jobId);
+    expect(step.state).toBe('waiting');
+    expect(step.selfApprove).toBeUndefined();
+    expect(step.triggers).toEqual([expect.objectContaining({ kind: 'steer' })]);
+    expect(pushes).toEqual(['needs-you']);
+    expect(queue.get(jobId)!.steerNext).toBe(true);
+  });
+
+  it('returns triggers on refusal', async () => {
+    const { engine, queue, jobId } = setup();
+    queue.mutate(jobId, (j): JobRecord => ({ ...j, steerNext: true }));
+    const r = await engine.requestSelfApproval(jobId, 's', 1);
+    expect(r).toMatchObject({ ok: false, triggers: [expect.objectContaining({ kind: 'steer' })] });
+    const step = stepOf(queue, jobId);
+    expect(step.triggers).toEqual([expect.objectContaining({ kind: 'steer' })]);
+    expect(step.selfApprove).toBeUndefined();
+  });
+
+  it("a turn end the caller can't wait on drops a pending self-approval and hands the step to the user", () => {
+    const { engine, queue, jobId } = setup({ selfApprove: 1 });
+    expect(engine.onConversationalTurnEnded('sess-1')).toBe(true);
+    expect(stepOf(queue, jobId)).toMatchObject({ state: 'waiting', userEngaged: true });
+    expect(stepOf(queue, jobId).selfApprove).toBeUndefined();
+  });
+
+  it('a restart mid-turn drops a pending self-approval and hands the step to the user', () => {
+    const { engine, queue, jobId } = setup({ selfApprove: 1 });
+    engine.reconcileInterruptedSteps();
+    expect(stepOf(queue, jobId)).toMatchObject({ state: 'waiting', userEngaged: true });
+    expect(stepOf(queue, jobId).selfApprove).toBeUndefined();
+  });
+
+  it("a user Approve of a self-approving step clears the job's steer", async () => {
+    const { engine, queue, jobId, endTurn } = setup();
+    queue.mutate(jobId, (j): JobRecord => ({ ...j, steerNext: true }));
+    await endTurn();
+    expect(engine.approveAuthorDraft(jobId, 's', 1)).toEqual({ ok: true });
+    expect(queue.get(jobId)!.steerNext).toBeFalsy();
+    expect(queue.get(jobId)!.events!.find((e) => e.kind === 'step_resolved')).toMatchObject({ who: 'user' });
+  });
+});
+
+describe('submit_draft_approval tool', () => {
+  it('takes jobId, stepId and version', () => {
+    const tool = OUTPOST_MCP_TOOLS.find((t) => t.name === 'submit_draft_approval')!;
+    const schema = tool.inputSchema as { properties: Record<string, { type: string }>; required: string[] };
+    expect(schema.required).toEqual(['jobId', 'stepId', 'version']);
+    expect(tool.description).toBe('Project steps whose skill allows it: approve your own newest draft. Applies when your turn ends, '
+      + 'only if nothing needs the user; otherwise returns the triggers — open the conversation with them.');
   });
 });

@@ -24,6 +24,8 @@ export interface ProjectModelSpec {
   completes?: boolean;
   // A design step: settles the design-owned concerns without an upstream mark.
   owns?: 'design';
+  // Its session may approve its own draft when nothing needs the user (submit_draft_approval).
+  selfApprove?: boolean;
 }
 
 export interface DraftFile { path: string; content: string }
@@ -68,7 +70,7 @@ export function folderView(folder: Folder): FolderView {
 export const GATES: readonly GateName[] = ['L1', 'L2', 'plan', 'design', 'L3', 'mockups', 'none'];
 
 export function parseProjectModelSpec(raw: unknown, writes: unknown): ProjectModelSpec {
-  const r = raw as { levels?: unknown; gate?: unknown; completes?: unknown; owns?: unknown } | null;
+  const r = raw as { levels?: unknown; gate?: unknown; completes?: unknown; owns?: unknown; self_approve?: unknown } | null;
   if (!r || typeof r !== 'object' || Array.isArray(r)) throw new Error('outpost.project_model must be {levels, gate}');
   if (!Array.isArray(r.levels) || !r.levels.every((l) => LEVELS.includes(l as Level))) throw new Error(`outpost.project_model.levels must be a list of ${LEVELS.join(', ')}`);
   if (!GATES.includes(r.gate as GateName)) throw new Error(`outpost.project_model.gate must be one of ${GATES.join(', ')}`);
@@ -76,7 +78,11 @@ export function parseProjectModelSpec(raw: unknown, writes: unknown): ProjectMod
   if ((writes as string[]).some((w) => w.endsWith('map.json'))) throw new Error('outpost.writes must not name map.json — the daemon writes it from ops');
   if (r.completes !== undefined && typeof r.completes !== 'boolean') throw new Error('outpost.project_model.completes must be a boolean');
   if (r.owns !== undefined && r.owns !== 'design') throw new Error('outpost.project_model.owns must be "design"');
-  return { levels: r.levels as Level[], gate: r.gate as GateName, writes: writes as string[], ...(r.completes ? { completes: true } : {}), ...(r.owns ? { owns: 'design' as const } : {}) };
+  if (r.self_approve !== undefined && typeof r.self_approve !== 'boolean') throw new Error('outpost.project_model.self_approve must be a boolean');
+  return {
+    levels: r.levels as Level[], gate: r.gate as GateName, writes: writes as string[],
+    ...(r.completes ? { completes: true } : {}), ...(r.owns ? { owns: 'design' as const } : {}), ...(r.self_approve ? { selfApprove: true } : {}),
+  };
 }
 
 function safePath(path: string): boolean {

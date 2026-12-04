@@ -3,13 +3,17 @@ import { createRuntimeHost } from '../../src/runtime/daemon-host.js';
 
 // A conversational turn ending is Claude handing the conversation back: one "needs you" push,
 // never the generic "Claude finished" one too, and no unresolved-step failure armed.
-function host(opts: { conversational: boolean; draftVersion?: number; shouldNotify?: boolean }) {
+function host(opts: { conversational: boolean; draftVersion?: number; shouldNotify?: boolean; selfApproving?: boolean }) {
   const pushes: Array<Record<string, unknown>> = [];
   const armed: string[] = [];
   const engine = {
     clearStall() {},
     consumeStaleTurnStop: () => false,
-    onConversationalTurnEnded: () => opts.conversational,
+    // A step approving itself is handled without waiting on the user, so needsYou never fires.
+    onConversationalTurnEnded: (_id: string, needsYou?: () => void) => {
+      if (opts.conversational && !opts.selfApproving) needsYou?.();
+      return opts.conversational;
+    },
     conversationalStepFor: () => opts.conversational
       ? { jobId: 'j', step: { title: 'Shape the brief', authorDraft: opts.draftVersion ? { version: opts.draftVersion } : undefined } }
       : undefined,
@@ -39,6 +43,12 @@ describe('onTurnEnded on a conversational step', () => {
     const { pushes } = host({ conversational: true, shouldNotify: true });
     expect(pushes).toHaveLength(1);
     expect(pushes[0]).toMatchObject({ body: 'Claude is waiting for your answer.' });
+  });
+
+  it('pushes nothing for a step that approves itself at its turn end', () => {
+    const { pushes, armed } = host({ conversational: true, draftVersion: 2, shouldNotify: true, selfApproving: true });
+    expect(pushes).toEqual([]);
+    expect(armed).toEqual([]);
   });
 
   it('leaves other sessions on the generic path', () => {

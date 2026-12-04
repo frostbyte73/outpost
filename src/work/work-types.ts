@@ -1,6 +1,7 @@
 import type { WriteDraft } from './write-draft.js';
 import type { RuntimeId } from '../runtime/types.js';
 import type { AuthorDraft } from './author-draft.js';
+import type { Trigger } from '../projects/triggers.js';
 
 export type JobState =
   | 'planning'
@@ -203,6 +204,12 @@ export interface ActionStep extends StepBase {
   childJobId?: string;
   // A conversational step's newest draft. Not `drafts`, which are write drafts.
   authorDraft?: AuthorDraft;
+  // The draft version the session asked to approve itself; applied when its turn ends.
+  selfApprove?: number;
+  // Set when the step first waits on the user; from then on only the user approves it.
+  userEngaged?: boolean;
+  // Why the last self-approval was refused, for the draft pane.
+  triggers?: Trigger[];
 }
 
 export interface Dispatch {
@@ -379,6 +386,7 @@ export type JobEventKind =
   | 'step_merged'
   | 'step_retried'
   | 'step_replan_requested'
+  | 'step_self_approved'
   | 'session_stalled'
   | 'session_resumed'
   | 'linear_state_written'
@@ -503,6 +511,8 @@ export interface JobRecord {
   highPriority?: boolean;
   preapprovals?: Preapprovals;
   planReview?: 'gate' | 'auto';
+  // The user asked to be in the next spec step rather than let it approve itself.
+  steerNext?: boolean;
   // The harness for this job's sessions; an action's own `outpost.runtime` wins over it.
   runtime?: RuntimeId;
   specGateMigrated?: true;
