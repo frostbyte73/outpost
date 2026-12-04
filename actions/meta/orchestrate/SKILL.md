@@ -85,6 +85,7 @@ step's findings.
 - A `project.plan` resolved → read its map (the `map.json` entry in its output's `files[]`) and replan, keeping every step, when the plan doesn't fit it:
   - `profiles` has `ui` or `game` and no `project.design` is planned after it → insert one before the set-up session (or `project.elaborate M1`); `game` and no `feel` explore → insert one before the design. Neither profile → drop pending `project.explore` and `project.design` steps.
   - a risk whose question only a prototype answers, with no `project.spike` planned for it → insert one per risk after the plan, `inputs.risk` set.
+  - prerequisites `neededBy` M1 still `todo` and no "Set up for M1" `meta.session` planned → insert one before `project.elaborate` M1, shaped as the initial chain's step 6. A new project had no map when you planned, so the chain couldn't include it.
 
   It fits → step 2.
 - A project landing merged → normally the daemon appends the next wave itself, from the merged folder, when a landing with `inputs.projectLanding` merges, and you never see it. When its step-review reaches you, the daemon couldn't build one (its fetch failed, `origin/<base>` didn't resolve, the PR isn't merged yet, the plan already builds that milestone, no live milestone is `specified` with its brief merged), or the landing was planned before `inputs.projectLanding`. Read the merged map from the fresh base:
