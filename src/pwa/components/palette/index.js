@@ -23,13 +23,13 @@
 import { sessions } from '../../state/sessions.js';
 import { nav } from '../../state/nav.js';
 import { work } from '../../state/work.js';
-import { usage } from '../../state/usage.js';
 import { actions } from '../../state/actions.js';
 import { keymap } from '../../state/keymap.js';
 import { settings } from '../../state/settings.js';
 import { startSession } from '../../session-launch.js';
 import { loadRuntimeOptions } from '../../net/sessions.js';
 import { startScheduleDraft } from '../schedules/draft.js';
+import { cancelFileSearch, computeAutocompleteToken, debouncedFileSearch, skillItems } from './autocomplete-sources.js';
 import { hasSessionWs, reconnectAndSend } from '../session-view/session-ws.js';
 import { PALETTE_DRAFT, discardAttachments, hasReadyAttachments, rememberSent, restoreRefused, wireAttachments } from '../session-view/attachments.js';
 import { wireAttachment } from '../../utils/attachments.js';
@@ -81,8 +81,6 @@ let branchesLoading = false;
 let modelIndex = 0;
 let autocomplete = null; // { kind: 'skill'|'file', start, query, items, loading } | null
 let acIndex = 0;
-let fileFetchToken = 0;
-let fileDebounceTimer = null;
 let attachments = null; // the step-2 tray's { busy, refuse, take }, rewired on every renderStep2
 
 let installed = false;
@@ -169,7 +167,7 @@ export function closePalette() {
   unregisterPaletteBack = null;
   document.removeEventListener('keydown', onOverlayKeydown, true);
   window.visualViewport?.removeEventListener('resize', onViewportResize);
-  clearTimeout(fileDebounceTimer);
+  cancelFileSearch();
   // Up to 30 MB of encoded files has no business outliving the palette
   discardAttachments(PALETTE_DRAFT);
   attachments = null;
@@ -713,69 +711,6 @@ function onPromptKeydown(e) {
     e.preventDefault();
     goToStep1();
   }
-}
-
-// `/` or `@` triggers autocomplete only when it's the first character of the
-// token the caret is currently inside (i.e. right after whitespace/newline or
-// at the very start of the text) — typing an email or a path with an `@`
-// deeper in a word doesn't pop the panel.
-function computeAutocompleteToken(text, caret) {
-  let start = caret;
-  while (start > 0 && !/\s/.test(text[start - 1])) start--;
-  const token = text.slice(start, caret);
-  if (token.startsWith('/')) return { kind: 'skill', start, query: token.slice(1) };
-  if (token.startsWith('@')) return { kind: 'file', start, query: token.slice(1) };
-  return null;
-}
-
-// Merges native slash commands (usage.slashCommands, already loaded at boot
-// via /api/info) with the action catalog (state/actions.js — lazily loaded
-// on step-2 entry) so `/` surfaces both Claude's built-in commands and every
-// Outpost skill by name.
-function skillItems(query) {
-  const q = query.toLowerCase();
-  const seen = new Set();
-  const out = [];
-  for (const c of usage.get().slashCommands ?? []) {
-    if (!c?.name) continue;
-    const name = c.name.startsWith('/') ? c.name : `/${c.name}`;
-    const bare = name.slice(1).toLowerCase();
-    if (q && !bare.includes(q)) continue;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    out.push({ name, description: c.description ?? '' });
-  }
-  for (const a of actions.get().catalog ?? []) {
-    if (!a?.name) continue;
-    const name = `/${a.name}`;
-    if (seen.has(name)) continue;
-    const bare = a.name.toLowerCase();
-    if (q && !bare.includes(q)) continue;
-    seen.add(name);
-    out.push({ name, description: a.description ?? a.category ?? '' });
-  }
-  out.sort((x, y) => {
-    const xs = x.name.slice(1).toLowerCase().startsWith(q) ? 0 : 1;
-    const ys = y.name.slice(1).toLowerCase().startsWith(q) ? 0 : 1;
-    return xs !== ys ? xs - ys : x.name.localeCompare(y.name);
-  });
-  return out.slice(0, 20);
-}
-
-function debouncedFileSearch(cwd, q, cb) {
-  const token = ++fileFetchToken;
-  clearTimeout(fileDebounceTimer);
-  fileDebounceTimer = setTimeout(async () => {
-    try {
-      const r = await fetch(`/api/files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(q)}&limit=20`);
-      if (token !== fileFetchToken) return;
-      if (!r.ok) { cb([]); return; }
-      const data = await r.json();
-      cb(Array.isArray(data.files) ? data.files : []);
-    } catch {
-      if (token === fileFetchToken) cb([]);
-    }
-  }, 180);
 }
 
 function renderAutocomplete() {

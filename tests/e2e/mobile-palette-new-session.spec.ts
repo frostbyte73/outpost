@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect, DEFAULT_FIXTURE } from './harness/browser.js';
@@ -6,6 +7,8 @@ import type { Page } from '@playwright/test';
 import type { DaemonHandle } from './harness/daemon.js';
 
 const TEST_CWD = '/tmp/outpost-e2e-mobile-palette';
+// `@` search lists git-tracked files, so it needs a repo
+const GIT_CWD = '/tmp/outpost-e2e-mobile-palette-git';
 const STDIN_LOG = join(mkdtempSync(join(tmpdir(), 'outpost-e2e-palette-stdin-')), 'stdin.jsonl');
 
 // The ⌘K palette is the ONLY way to start a session on mobile (the FAB opens it),
@@ -20,17 +23,21 @@ test.use({
 
 test.beforeAll(() => {
   mkdirSync(TEST_CWD, { recursive: true });
+  mkdirSync(GIT_CWD, { recursive: true });
+  writeFileSync(join(GIT_CWD, 'autocomplete-target.md'), 'x');
+  execFileSync('git', ['init', '-q'], { cwd: GIT_CWD });
+  execFileSync('git', ['add', 'autocomplete-target.md'], { cwd: GIT_CWD });
 });
 
-async function openPaletteAtCwd(outpostPage: Page, daemon: DaemonHandle): Promise<void> {
-  const res = await outpostPage.request.post(`${daemon.baseUrl}/api/projects`, { data: { cwd: TEST_CWD } });
+async function openPaletteAtCwd(outpostPage: Page, daemon: DaemonHandle, cwd = TEST_CWD): Promise<void> {
+  const res = await outpostPage.request.post(`${daemon.baseUrl}/api/projects`, { data: { cwd } });
   if (!res.ok()) throw new Error(`POST /api/projects failed: ${res.status()}`);
   await outpostPage.evaluate(async () => {
     // @ts-expect-error — globalThis helper from app.js test instrumentation
     await globalThis.__outpostRefreshSessions?.();
   });
   await outpostPage.locator('#m-fab').click();
-  await outpostPage.locator('.search-row', { hasText: TEST_CWD }).first().click();
+  await outpostPage.locator('.search-row', { hasText: cwd }).first().click();
 }
 
 async function waitConnected(outpostPage: Page): Promise<void> {
@@ -136,4 +143,21 @@ test('closing the palette drops what was attached', async ({ daemon, outpostPage
   await outpostPage.locator('#m-fab').click();
   await outpostPage.locator('.search-row', { hasText: TEST_CWD }).first().click();
   await expect(outpostPage.locator('.p-attachments')).toBeHidden();
+});
+
+test('the prompt autocompletes / commands and @ files', async ({ daemon, outpostPage }) => {
+  await openPaletteAtCwd(outpostPage, daemon, GIT_CWD);
+  const prompt = outpostPage.locator('#p-prompt');
+  const panel = outpostPage.locator('#p-autocomplete');
+
+  await prompt.pressSequentially('/');
+  await expect(panel.locator('.ac-item').first()).toBeVisible();
+
+  await prompt.fill('');
+  await prompt.pressSequentially('read @autocomplete-tar');
+  const hit = panel.locator('.ac-item', { hasText: 'autocomplete-target.md' });
+  await expect(hit).toBeVisible();
+  await hit.dispatchEvent('mousedown');
+  await expect(prompt).toHaveValue(/^read @\S*autocomplete-target\.md/);
+  await expect(panel).toBeHidden();
 });
