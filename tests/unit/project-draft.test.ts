@@ -147,6 +147,16 @@ describe('finalizeProjectOutput', () => {
     expect(mapOf(r3.output).milestones.find((m) => m.id === 'M1')!.status).toBe('specified');
   });
 
+  it('the plan gate sets L2, the design gate changes no level', () => {
+    const out = { slug: 'reader', files: [{ path: `${P}map.json`, content: renderMap(framedMap()) }], summary: '', gate: 'plan' as const, ops: [], upstream: [], warnings: [] };
+    const r = finalizeProjectOutput(out, undefined);
+    if ('refusal' in r) throw new Error(r.refusal);
+    expect(mapOf(r.output).approvedLevel).toBe('L2');
+    const d = finalizeProjectOutput({ ...out, gate: 'design' as const }, undefined);
+    if ('refusal' in d) throw new Error(d.refusal);
+    expect(mapOf(d.output).approvedLevel).toBeNull();
+  });
+
   it('never lowers the approved level', () => {
     const map = structuredMap();
     map.approvedLevel = 'L2';

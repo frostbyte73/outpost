@@ -9,7 +9,7 @@ import { applyOps, type Op } from './map-ops.js';
 // ops on map.json and whole-file writes of small prose files — and the daemon keeps the materialised
 // result as the step's output, in the {slug, files} shape the landing step already writes byte for byte.
 
-export type GateName = 'L1' | 'L2' | 'L3' | 'mockups' | 'none';
+export type GateName = 'L1' | 'L2' | 'plan' | 'design' | 'L3' | 'mockups' | 'none';
 
 export interface ProjectModelSpec {
   // The levels the action writes (map-ops ownership); empty for a step that only resolves risks.
@@ -65,7 +65,7 @@ export function folderView(folder: Folder): FolderView {
   };
 }
 
-export const GATES: readonly GateName[] = ['L1', 'L2', 'L3', 'mockups', 'none'];
+export const GATES: readonly GateName[] = ['L1', 'L2', 'plan', 'design', 'L3', 'mockups', 'none'];
 
 export function parseProjectModelSpec(raw: unknown, writes: unknown): ProjectModelSpec {
   const r = raw as { levels?: unknown; gate?: unknown; completes?: unknown; owns?: unknown } | null;
@@ -258,7 +258,7 @@ function isDraftFile(f: unknown): f is DraftFile {
 function gateWarnings(gate: GateName, map: ProjectMap, milestone: string | undefined, folder: Folder, catalog: ConcernCatalog): string[] {
   if (gate === 'none') return [];
   let g: Gate;
-  if (gate === 'L1' || gate === 'L2') g = { level: gate };
+  if (gate === 'L1' || gate === 'L2' || gate === 'plan' || gate === 'design') g = { level: gate };
   else if (!milestone) return [`this ${gate} step has no inputs.milestone to check`];
   else g = { level: gate, milestone };
   return checkGate(map, g, folderView(folder), catalog);
@@ -281,6 +281,7 @@ export function finalizeProjectOutput(output: ProjectOutput, milestone: string |
   if ((output.gate === 'L1' || output.gate === 'L2') && (map.approvedLevel === null || levelRank(map.approvedLevel) < levelRank(output.gate))) {
     map.approvedLevel = output.gate;
   }
+  if (output.gate === 'plan' && (map.approvedLevel === null || levelRank(map.approvedLevel) < levelRank('L2'))) map.approvedLevel = 'L2';
   if (output.gate === 'L3' && milestone) {
     const m = map.milestones.find((x) => x.id === milestone);
     if (m && m.status !== 'done') m.status = 'specified';

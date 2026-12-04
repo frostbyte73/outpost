@@ -9,6 +9,8 @@ import { literalProblems } from './mockups.js';
 export type Gate =
   | { level: 'L1' }
   | { level: 'L2' }
+  | { level: 'plan' }
+  | { level: 'design' }
   | { level: 'L3'; milestone: string }
   | { level: 'mockups'; milestone: string };
 
@@ -26,6 +28,8 @@ export function checkGate(map: ProjectMap, gate: Gate, folder: FolderView, catal
   switch (gate.level) {
     case 'L1': problems.push(...checkL1(map, catalog)); break;
     case 'L2': problems.push(...checkL2(map, catalog, folder)); break;
+    case 'plan': problems.push(...checkPlan(map, catalog, folder)); break;
+    case 'design': problems.push(...checkDesign(map, folder, catalog)); break;
     case 'L3': problems.push(...checkL3(map, gate.milestone, folder)); break;
     case 'mockups': problems.push(...checkMockups(map, gate.milestone, folder)); break;
   }
@@ -36,9 +40,10 @@ const liveOf = (list: Entity[]) => list.filter(live);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? (v as string[]) : []);
 const visual = (map: ProjectMap) => map.profiles.includes('ui') || map.profiles.includes('game');
 
-function unsettledConcerns(map: ProjectMap, catalog: ConcernCatalog, upTo: Level): string[] {
+function unsettledConcerns(map: ProjectMap, catalog: ConcernCatalog, upTo: Level, skipDesign = false): string[] {
   const out: string[] = [];
   for (const def of applicableConcerns(catalog, map.profiles)) {
+    if (skipDesign && def.owner === 'design') continue;
     if (levelRank(def.level) > levelRank(upTo)) continue;
     const entry = map.concerns.find((c) => c.id === def.id);
     if (!entry || entry.state === 'open') out.push(`concern ${def.id} (${def.level}) is open — decide it, defer it to a milestone, or mark it n/a: ${def.decides}`);
@@ -57,7 +62,7 @@ function overdueConcerns(map: ProjectMap): string[] {
   return out;
 }
 
-function checkL1(map: ProjectMap, catalog: ConcernCatalog): string[] {
+function checkL1(map: ProjectMap, catalog: ConcernCatalog, skipDesign = false): string[] {
   const out: string[] = [];
   const goals = liveOf(map.goals);
   if (!goals.length) out.push('no goals — add at least one, with a measure');
@@ -83,7 +88,7 @@ function checkL1(map: ProjectMap, catalog: ConcernCatalog): string[] {
   if (first && first.kind !== 'vertical-slice') out.push(`${first.id} must be the vertical slice (kind: vertical-slice)`);
 
   if (!liveOf(map.risks).length) out.push('no risks — name the top unknowns');
-  out.push(...unsettledConcerns(map, catalog, 'L1'));
+  out.push(...unsettledConcerns(map, catalog, 'L1', skipDesign));
   return out;
 }
 
@@ -91,7 +96,7 @@ function byNumericId(a: Entity, b: Entity): number {
   return Number(a.id.replace(/\D/g, '')) - Number(b.id.replace(/\D/g, ''));
 }
 
-function checkL2(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView): string[] {
+function checkL2(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView, skipDesign = false): string[] {
   const out: string[] = [];
   const features = liveOf(map.features);
   const milestones = liveOf(map.milestones);
@@ -152,7 +157,30 @@ function checkL2(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView): 
     if (total > map.appetite.weeks) out.push(`milestones total ${total} weeks against an appetite of ${map.appetite.weeks} — cut scope, or change the appetite upstream`);
   }
 
-  out.push(...unsettledConcerns(map, catalog, 'L3'));
+  out.push(...unsettledConcerns(map, catalog, 'L3', skipDesign));
+  return out;
+}
+
+// The design step settles the design-owned concerns, so the plan gate leaves them alone.
+function checkPlan(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView): string[] {
+  return [...checkL1(map, catalog, true), ...checkL2(map, catalog, folder, true)];
+}
+
+function checkDesign(map: ProjectMap, folder: FolderView, catalog: ConcernCatalog): string[] {
+  if (!visual(map)) return [];
+  const out: string[] = [];
+  const kit = folder.read('mockups/_kit.html');
+  if (kit === undefined) out.push('mockups/_kit.html is missing');
+  else for (const l of literalProblems(kit)) out.push(`mockups/_kit.html sets ${l} — use a token`);
+  for (const s of liveOf(map.screens)) {
+    if (!strs(s.states).length) out.push(`${s.id} lists no states`);
+    out.push(...checkScreenMockup(map, s.id, kit, folder));
+  }
+  for (const def of applicableConcerns(catalog, map.profiles)) {
+    if (def.owner !== 'design') continue;
+    const state = map.concerns.find((c) => c.id === def.id)?.state;
+    if (state !== 'decided' && state !== 'n/a') out.push(`concern ${def.id} (${def.level}) isn't decided — settle it in the design step: ${def.decides}`);
+  }
   return out;
 }
 
@@ -193,9 +221,17 @@ function checkL3(map: ProjectMap, milestone: string, folder: FolderView): string
       if (!covered.has(id)) out.push(`${id} has no quality feature in ${milestone} checking it against its mockup`);
     }
   }
-  for (const id of touchedScreens(map, milestone)) {
-    if (folder.read(`screens/${id}.md`) === undefined) out.push(`screens/${id}.md is missing`);
-    if (!strs(findEntity(map, 'screen', id)?.states).length) out.push(`${id} lists no states`);
+  const drawn = visual(map) && features.some((f) => strs(f.screenStates).length);
+  if (drawn) {
+    for (const ref of [...new Set(features.flatMap((f) => strs(f.screenStates)))]) {
+      const [id = '', state = ''] = ref.split('#');
+      if (!folder.read(`mockups/${id}.html`)?.includes(`data-state="${state}"`)) out.push(`"${ref}" has no section in mockups/${id}.html — draw it in a conversation`);
+    }
+  } else {
+    for (const id of touchedScreens(map, milestone)) {
+      if (folder.read(`screens/${id}.md`) === undefined) out.push(`screens/${id}.md is missing`);
+      if (!strs(findEntity(map, 'screen', id)?.states).length) out.push(`${id} lists no states`);
+    }
   }
   const contracts = folder.list('interfaces');
   for (const id of touchedInterfaces(map, milestone)) {
@@ -221,21 +257,25 @@ function checkMockups(map: ProjectMap, milestone: string, folder: FolderView): s
   const kit = folder.read('mockups/_kit.html');
   if (kit === undefined) out.push('mockups/_kit.html is missing');
   else for (const l of literalProblems(kit)) out.push(`mockups/_kit.html sets ${l} — use a token`);
-  for (const id of touchedScreens(map, milestone)) {
-    const screen = findEntity(map, 'screen', id);
-    const html = folder.read(`mockups/${id}.html`);
-    if (html === undefined) { out.push(`mockups/${id}.html is missing`); continue; }
-    for (const state of strs(screen?.states)) {
-      if (!html.includes(`data-state="${state}"`)) out.push(`mockups/${id}.html has no data-state="${state}" section`);
-    }
-    if (kit !== undefined) {
-      for (const k of strs(screen?.components)) {
-        if (!kit.includes(`data-component="${k}"`)) out.push(`${k}, used on ${id}, isn't in mockups/_kit.html`);
-      }
-    }
-    for (const l of literalProblems(html)) out.push(`mockups/${id}.html sets ${l} — use a token`);
-    const ph = html.match(PLACEHOLDER);
-    if (ph) out.push(`mockups/${id}.html has placeholder text ("${ph[0]}") — use real copy`);
+  for (const id of touchedScreens(map, milestone)) out.push(...checkScreenMockup(map, id, kit, folder));
+  return out;
+}
+
+export function checkScreenMockup(map: ProjectMap, id: string, kit: string | undefined, folder: FolderView): string[] {
+  const out: string[] = [];
+  const screen = findEntity(map, 'screen', id);
+  const html = folder.read(`mockups/${id}.html`);
+  if (html === undefined) return [`mockups/${id}.html is missing`];
+  for (const state of strs(screen?.states)) {
+    if (!html.includes(`data-state="${state}"`)) out.push(`mockups/${id}.html has no data-state="${state}" section`);
   }
+  if (kit !== undefined) {
+    for (const k of strs(screen?.components)) {
+      if (!kit.includes(`data-component="${k}"`)) out.push(`${k}, used on ${id}, isn't in mockups/_kit.html`);
+    }
+  }
+  for (const l of literalProblems(html)) out.push(`mockups/${id}.html sets ${l} — use a token`);
+  const ph = html.match(PLACEHOLDER);
+  if (ph) out.push(`mockups/${id}.html has placeholder text ("${ph[0]}") — use real copy`);
   return out;
 }

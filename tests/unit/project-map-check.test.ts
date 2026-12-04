@@ -6,7 +6,7 @@ import { FRAME, STRUCTURE, apply, elaborate, folder, framedMap, structuredMap } 
 
 const none = folder({});
 const structured = folder({ 'decisions/0001-stack.md': '# Stack', 'experience.md': '## Flows\n### F1 — Read a book' });
-const check = (map: ProjectMap, gate: Gate, files = gate.level === 'L2' ? structured : none) => checkGate(map, gate, files, CONCERNS);
+const check = (map: ProjectMap, gate: Gate, files = gate.level === 'L2' || gate.level === 'plan' ? structured : none) => checkGate(map, gate, files, CONCERNS);
 
 describe('L1 gate', () => {
   it('passes a framed map', () => {
@@ -240,5 +240,54 @@ describe('overdue concerns', () => {
       'concern cost is deferred to M3, which is dropped — defer it to a live milestone',
       'concern tokens was due by M1, which is done — settle it now',
     ]);
+  });
+});
+
+describe('plan and design gates', () => {
+  const kit = '<div data-component="K-book-row"></div><div data-component="K-page"></div>';
+  const mock = (states: string[]) => states.map((s) => `<section data-state="${s}">Pride and Prejudice</section>`).join('');
+  const withStates = () => apply(structuredMap(), STRUCTURE, [
+    { op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['populated'] } },
+    { op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: ['populated'] } },
+  ]);
+
+  it('plan gate = L1 + L2 minus design concerns', () => {
+    const map = structuredMap();
+    map.concerns = map.concerns.map((c) => (c.id === 'look-direction' ? { id: 'look-direction', state: 'open' } : c));
+    expect(check(map, { level: 'plan' }).join()).not.toMatch(/look-direction/);
+    map.concerns = map.concerns.map((c) => (c.id === 'stack' ? { id: 'stack', state: 'open' } : c));
+    expect(check(map, { level: 'plan' }).join()).toMatch(/concern stack/);
+  });
+
+  it('design gate covers every live screen', () => {
+    const map = withStates();
+    map.concerns = map.concerns.map((c) => (c.id === 'tokens' ? { id: 'tokens', state: 'decided', ref: 'tokens.json' } : c));
+    const files = { 'mockups/_kit.html': kit, 'mockups/S-library.html': mock(['populated']) };
+    expect(check(map, { level: 'design' }, folder(files))).toContain('mockups/S-reader.html is missing');
+    const dropped = apply(map, STRUCTURE, [{ op: 'drop', kind: 'screen', id: 'S-reader', reason: 'cut', upstream: { reason: 'cut' } }]);
+    expect(check(dropped, { level: 'design' }, folder(files)).join()).not.toMatch(/S-reader\.html/);
+  });
+
+  it('design gate needs design concerns decided and every screen to have states', () => {
+    const map = withStates();
+    const files = folder({ 'mockups/_kit.html': kit, 'mockups/S-library.html': mock(['populated']), 'mockups/S-reader.html': mock(['populated']) });
+    map.concerns = map.concerns.map((c) => (c.id === 'tokens' ? { id: 'tokens', state: 'open' } : c));
+    expect(check(map, { level: 'design' }, files).join()).toMatch(/concern tokens/);
+    const noStates = apply(map, STRUCTURE, [{ op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: null } }]);
+    expect(check(noStates, { level: 'design' }, files)).toContain('S-reader lists no states');
+  });
+
+  it('L3 checks screenStates against the mockup', () => {
+    const { map, files } = elaboratedM1();
+    const m = apply(map, elaborate('M1'), [{ op: 'upsert', kind: 'feature', id: 'F-001', fields: { screenStates: ['S-library#empty'] } }]);
+    const noScreens = Object.fromEntries(Object.entries(files).filter(([k]) => !k.startsWith('screens/')));
+    const bad = check(m, { level: 'L3', milestone: 'M1' }, folder({ ...noScreens, 'mockups/S-library.html': mock(['populated']) }));
+    expect(bad).toEqual(['"S-library#empty" has no section in mockups/S-library.html — draw it in a conversation']);
+    expect(check(m, { level: 'L3', milestone: 'M1' }, folder({ ...noScreens, 'mockups/S-library.html': mock(['empty']) }))).toEqual([]);
+  });
+
+  it('legacy gates still check', () => {
+    const { map } = elaboratedM1();
+    expect(check(map, { level: 'mockups', milestone: 'M1' }, none)).toContain('mockups/S-library.html is missing');
   });
 });
