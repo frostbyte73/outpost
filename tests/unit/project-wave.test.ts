@@ -23,7 +23,7 @@ function mapWith(edit: (m: ProjectMap) => void): string {
 const status = (m: ProjectMap, id: string, s: string) => { m.milestones.find((x) => x.id === id)!.status = s; };
 
 function ctx(files: Record<string, string>): WaveContext {
-  return { slug: 'reader', repoCwd: '/src/reader', repoName: 'acme/reader', folder: new Map(Object.entries(files)), landingId: 'land-1' };
+  return { slug: 'reader', repoCwd: '/src/reader', repoName: 'acme/reader', folder: new Map(Object.entries(files)) };
 }
 
 function wave(files: Record<string, string>): ProposedStep[] {
@@ -152,23 +152,28 @@ describe('buildWave', () => {
   });
 });
 
-function gitRepo(files: Record<string, string>): string {
-  const origin = mkdtempSync(join(tmpdir(), 'wave-origin-'));
-  const g = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' });
-  execFileSync('git', ['init', '-q', '-b', 'main', origin]);
-  g(origin, 'config', 'user.email', 't@e'); g(origin, 'config', 'user.name', 'T');
+const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-C', cwd, ...a], { encoding: 'utf8' });
+
+function commitFolder(repo: string, files: Record<string, string>, msg: string): void {
   for (const [p, c] of Object.entries(files)) {
-    const abs = join(origin, 'docs/projects/reader', p);
+    const abs = join(repo, 'docs/projects/reader', p);
     mkdirSync(join(abs, '..'), { recursive: true });
     writeFileSync(abs, c);
   }
-  g(origin, 'add', '.'); g(origin, 'commit', '-q', '-m', 'seed');
-  const clone = mkdtempSync(join(tmpdir(), 'wave-clone-'));
-  execFileSync('git', ['clone', '-q', origin, clone]);
-  return clone;
+  git(repo, 'add', '.'); git(repo, 'commit', '-q', '-m', msg);
 }
 
-function engineWithLanding(repoCwd: string) {
+function gitRepo(files: Record<string, string>): { origin: string; clone: string } {
+  const origin = mkdtempSync(join(tmpdir(), 'wave-origin-'));
+  execFileSync('git', ['init', '-q', '-b', 'main', origin]);
+  git(origin, 'config', 'user.email', 't@e'); git(origin, 'config', 'user.name', 'T');
+  commitFolder(origin, files, 'seed');
+  const clone = mkdtempSync(join(tmpdir(), 'wave-clone-'));
+  execFileSync('git', ['clone', '-q', origin, clone]);
+  return { origin, clone };
+}
+
+function engineWithLanding(repoCwd: string, landingExtra: Record<string, unknown> = {}, jobExtra: Record<string, unknown> = {}, before: Record<string, unknown>[] = []) {
   const dir = mkdtempSync(join(tmpdir(), 'wave-engine-'));
   const queue = new JobQueue(dir);
   const engine = new WorkEngine({
@@ -186,10 +191,12 @@ function engineWithLanding(repoCwd: string) {
   const landing = {
     id: 'land-1', type: 'orchestrated', title: 'Land docs/projects/reader/', description: 'd', controller: 'code.orchestrate-pr',
     goal: 'g', inputs: { approach: 'a', projectLanding: 'reader' },
-    workspace: { kind: 'writable', repoCwd, branch: 'docs/project-reader' },
+    workspace: { kind: 'writable', repoCwd, branch: 'docs/project-reader' }, baseBranch: 'main',
+    pr: { prUrl: 'https://github.com/acme/reader/pull/1', prState: 'merged' },
     state: 'resolved', dispatches: [], inbox: [], roundsSpent: 0, consecutiveSelfRounds: 0, createdAt: 1, updatedAt: 1,
+    ...landingExtra,
   } as unknown as OrchestratedStep;
-  queue.mutate(job.id, (j) => ({ ...j, state: 'executing', steps: [landing] }));
+  queue.mutate(job.id, (j) => ({ ...j, ...jobExtra, state: 'executing', steps: [...(before as never[]), landing] }));
   const tick = () => (engine as unknown as { tickOne(id: string): Promise<void> }).tickOne(job.id);
   return { queue, engine, jobId: job.id, tick };
 }
@@ -200,7 +207,7 @@ async function settle(cond: () => boolean): Promise<void> {
 
 describe('a merged project landing', () => {
   it('appends the next wave with no plan review', async () => {
-    const repo = gitRepo({ 'map.json': mapWith((m) => status(m, 'M1', 'specified')), 'milestones/M1.md': M1_BRIEF });
+    const { clone: repo } = gitRepo({ 'map.json': mapWith((m) => status(m, 'M1', 'specified')), 'milestones/M1.md': M1_BRIEF });
     const { queue, jobId, tick } = engineWithLanding(repo);
     await tick();
     await settle(() => queue.get(jobId)!.steps.length > 1);
@@ -220,7 +227,7 @@ describe('a merged project landing', () => {
   });
 
   it('falls back to step-review when the brief is missing at base', async () => {
-    const repo = gitRepo({ 'map.json': mapWith((m) => status(m, 'M1', 'specified')) });
+    const { clone: repo } = gitRepo({ 'map.json': mapWith((m) => status(m, 'M1', 'specified')) });
     const { queue, jobId, tick } = engineWithLanding(repo);
     await tick();
     await settle(() => (queue.get(jobId)!.events ?? []).some((e) => e.kind === 'orchestrator_reviewed'));
@@ -228,5 +235,75 @@ describe('a merged project landing', () => {
     expect(j.steps).toHaveLength(1);
     expect(j.reviewingStepId).toBe('land-1');
     expect((j.events ?? []).some((e) => e.kind === 'orchestrator_reviewed')).toBe(true);
+  });
+
+  const M1_SPECIFIED = () => ({ 'map.json': mapWith((m) => status(m, 'M1', 'specified')), 'milestones/M1.md': M1_BRIEF });
+  const reviewed = (q: JobQueue, id: string) => (q.get(id)!.events ?? []).some((e) => e.kind === 'orchestrator_reviewed');
+
+  it('falls back to step-review while the landing\'s PR is approved but unmerged', async () => {
+    const { clone } = gitRepo(M1_SPECIFIED());
+    const { queue, jobId, tick } = engineWithLanding(clone, { pr: { prUrl: 'https://github.com/acme/reader/pull/1', prState: 'open' } });
+    await tick();
+    await settle(() => reviewed(queue, jobId));
+    expect(reviewed(queue, jobId)).toBe(true);
+    expect(queue.get(jobId)!.steps).toHaveLength(1);
+  });
+
+  it('builds for a direct landing that never opened a PR', async () => {
+    const { clone } = gitRepo(M1_SPECIFIED());
+    const { queue, jobId, tick } = engineWithLanding(clone, { pr: undefined });
+    await tick();
+    await settle(() => queue.get(jobId)!.steps.length > 1);
+    expect(queue.get(jobId)!.steps).toHaveLength(5);
+  });
+
+  it('reads origin/<base branch>, not an unpulled local HEAD', async () => {
+    const { origin, clone } = gitRepo(M1_SPECIFIED());
+    git(clone, 'remote', 'set-head', 'origin', '-d');
+    commitFolder(origin, {
+      'map.json': mapWith((m) => { status(m, 'M1', 'done'); status(m, 'M2', 'specified'); }),
+      'milestones/M2.md': M2_BRIEF,
+    }, 'land M1');
+    const { queue, jobId, tick } = engineWithLanding(clone);
+    await tick();
+    await settle(() => queue.get(jobId)!.steps.length > 1);
+    expect(queue.get(jobId)!.steps[1]!.title).toBe('M2 — Library');
+  });
+
+  it('falls back when the plan already builds that milestone', async () => {
+    const { clone } = gitRepo(M1_SPECIFIED());
+    const existing = {
+      id: 'job-m1', type: 'action', title: 'M1 — Open and read one book', description: 'd', action: 'meta.job', goal: 'g',
+      inputs: { title: 'M1 — Open and read one book', brief: 'b' }, workspace: { kind: 'none' },
+      state: 'resolved', reviewed: true, createdAt: 1, updatedAt: 1,
+    };
+    const { queue, jobId, tick } = engineWithLanding(clone, {}, {}, [existing]);
+    await tick();
+    await settle(() => reviewed(queue, jobId));
+    expect(reviewed(queue, jobId)).toBe(true);
+    expect(queue.get(jobId)!.steps).toHaveLength(2);
+  });
+
+  it('keeps the job executing when a second tick lands mid-fetch', async () => {
+    const { clone } = gitRepo(M1_SPECIFIED());
+    const { queue, jobId, tick } = engineWithLanding(clone);
+    await tick();
+    await tick();
+    expect(queue.get(jobId)!.state).toBe('executing');
+    await settle(() => queue.get(jobId)!.steps.length > 1);
+    const j = queue.get(jobId)!;
+    expect(j.state).toBe('executing');
+    expect(j.steps).toHaveLength(5);
+    expect(j.reviewingStepId).toBeUndefined();
+  });
+
+  it('applies the landing\'s proposed preapprovals, clamped to the job\'s ceiling', async () => {
+    const { clone } = gitRepo(M1_SPECIFIED());
+    const { queue, jobId, tick } = engineWithLanding(clone, {}, { preapprovals: { spec: 'auto', push: true } });
+    await tick();
+    await settle(() => queue.get(jobId)!.steps.length > 1);
+    const land = queue.get(jobId)!.steps[4] as OrchestratedStep;
+    expect(land.title).toBe('Land M1 acceptance and M2 spec');
+    expect(land.preapprovals).toEqual({ spec: 'auto', push: true, openPr: false });
   });
 });

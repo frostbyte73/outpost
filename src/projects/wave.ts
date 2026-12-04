@@ -5,7 +5,7 @@ import type { ProposedStep } from '../work/work-types.js';
 // The next milestone's wave, built from the merged folder when a project landing merges (spec D-F).
 // It is a template, so the daemon appends it without a planner or an approval.
 
-export interface WaveContext { slug: string; repoCwd: string; repoName: string; folder: Folder; landingId: string }
+export interface WaveContext { slug: string; repoCwd: string; repoName: string; folder: Folder }
 
 export type WaveResult = { ok: true; steps: ProposedStep[] } | { ok: false; reason: string };
 

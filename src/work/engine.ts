@@ -3697,10 +3697,15 @@ export class WorkEngine {
           const s = this.materialize(p, j);
           return p.type === 'action' && p.childPlanReview ? ({ ...s, childPlanReview: p.childPlanReview } as Step) : s;
         });
+        // No plan review shows the landings' proposals, so they apply as an auto plan's do: clamped to the ceiling.
         this.mutate(jobId, (jj) => this.appendEvent({
           ...jj,
+          state: 'executing',
           reviewingStepId: undefined,
-          steps: [...jj.steps.map((s) => s.id === landingId ? ({ ...s, reviewed: true } as Step) : s), ...steps],
+          steps: [
+            ...jj.steps.map((s) => s.id === landingId ? ({ ...s, reviewed: true } as Step) : s),
+            ...steps.map((s) => this.autoApprovedPreapprovals(jj, s)),
+          ],
         }, { kind: 'plan_posted', who: 'orchestrator', stepId: landingId, body: `wave appended: ${steps.map((s) => s.title).join(', ')}` }));
         void this.tickOne(jobId);
       },

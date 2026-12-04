@@ -108,7 +108,8 @@ function stateTransitions(j: JobRecord): JobTransition[] {
     return [{ kind: 'mark-failed' }];
   }
 
-  if (j.state === 'executing' && allStepsResolved(j)) {
+  // A review in flight may still append steps; done waits for it.
+  if (j.state === 'executing' && allStepsResolved(j) && !j.reviewingStepId) {
     out.push({ kind: 'mark-done' });
     if (linearReady(j) && !j.linearStateMarked?.done) {
       out.push({ kind: 'mark-linear-state', state: 'done' });
