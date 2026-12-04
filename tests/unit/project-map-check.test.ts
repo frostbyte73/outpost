@@ -259,6 +259,21 @@ describe('plan and design gates', () => {
     expect(check(map, { level: 'plan' }).join()).toMatch(/concern stack/);
   });
 
+  it('plan gate warns once for an open L1 concern', () => {
+    const map = structuredMap();
+    map.concerns = map.concerns.map((c) => (c.id === 'stack' ? { id: 'stack', state: 'open' } : c));
+    expect(check(map, { level: 'plan' }).filter((p) => p.startsWith('concern stack'))).toHaveLength(1);
+  });
+
+  it('design gate accepts an n/a design concern and warns on a deferred one', () => {
+    const map = withStates();
+    const files = folder({ 'mockups/_kit.html': kit, 'mockups/S-library.html': mock(['populated']), 'mockups/S-reader.html': mock(['populated']) });
+    map.concerns = map.concerns.map((c) => (c.id === 'tokens' ? { id: 'tokens', state: 'n/a', reason: 'r' } : c));
+    expect(check(map, { level: 'design' }, files).join()).not.toMatch(/concern tokens/);
+    map.concerns = map.concerns.map((c) => (c.id === 'tokens' ? { id: 'tokens', state: 'deferred', by: 'M1' } : c));
+    expect(check(map, { level: 'design' }, files).join()).toMatch(/concern tokens/);
+  });
+
   it('design gate covers every live screen', () => {
     const map = withStates();
     map.concerns = map.concerns.map((c) => (c.id === 'tokens' ? { id: 'tokens', state: 'decided', ref: 'tokens.json' } : c));

@@ -163,7 +163,7 @@ function checkL2(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView, s
 
 // The design step settles the design-owned concerns, so the plan gate leaves them alone.
 function checkPlan(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView): string[] {
-  return [...checkL1(map, catalog, true), ...checkL2(map, catalog, folder, true)];
+  return [...new Set([...checkL1(map, catalog, true), ...checkL2(map, catalog, folder, true)])];
 }
 
 function checkDesign(map: ProjectMap, folder: FolderView, catalog: ConcernCatalog): string[] {
