@@ -65,6 +65,19 @@ export function flipConversationalState(host: ConversationalHost, sessionId: str
   return true;
 }
 
+// The user wrote to the step, mid-turn or not: from now on only they approve it.
+export function conversationalUserMessage(host: ConversationalHost, sessionId: string): void {
+  const hit = conversationalStepFor(host, sessionId);
+  if (!hit) return;
+  host.mutateStep(hit.jobId, hit.step.id, (s) => {
+    if (s.type !== 'action' || isTerminalStep(s)) return s;
+    const next: ActionStep = { ...s, userEngaged: true };
+    delete next.selfApprove;
+    if (s.state === 'waiting') { next.state = 'running'; next.updatedAt = host.now(); }
+    return next;
+  });
+}
+
 // A self-approval the session asked for that its turn end should apply.
 function pendingSelfApproval(step: ActionStep): boolean {
   return step.state === 'running' && !step.userEngaged && step.selfApprove !== undefined && step.selfApprove === step.authorDraft?.version;
@@ -77,7 +90,17 @@ function pendingSelfApproval(step: ActionStep): boolean {
 export function conversationalTurnEnded(host: ConversationalHost, sessionId: string, needsYou?: () => void): boolean {
   const hit = conversationalStepFor(host, sessionId);
   if (needsYou && hit && pendingSelfApproval(hit.step)) {
-    void finishSelfApproval(host, hit.jobId, hit.step.id, sessionId, needsYou);
+    const { jobId, step } = hit;
+    void finishSelfApproval(host, jobId, step.id, sessionId, needsYou).catch((e) => {
+      console.warn(`[work] self-approval of ${jobId}/${step.id} threw; handing the step to the user: ${(e as Error).stack ?? e}`);
+      host.mutateStep(jobId, step.id, (s) => {
+        if (s.type !== 'action') return s;
+        const next: ActionStep = { ...s };
+        delete next.selfApprove;
+        return next;
+      });
+      if (flipConversationalState(host, sessionId, 'running', 'waiting')) needsYou();
+    });
     return true;
   }
   const flipped = flipConversationalState(host, sessionId, 'running', 'waiting');

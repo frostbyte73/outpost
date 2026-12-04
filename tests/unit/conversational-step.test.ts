@@ -511,6 +511,48 @@ describe('self-approval', () => {
     expect(stepOf(queue, jobId).selfApprove).toBeUndefined();
   });
 
+  it('a reply during the trigger check keeps the step from approving itself', async () => {
+    const { engine, queue, jobId, pushes } = setup();
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toEqual({ ok: true });
+    const needsYou = () => pushes.push('needs-you');
+    expect(engine.onConversationalTurnEnded('sess-1', needsYou)).toBe(true);
+    engine.onConversationalUserMessage('sess-1');
+    expect(engine.onConversationalTurnEnded('sess-1', needsYou)).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    const step = stepOf(queue, jobId);
+    expect(step.state).toBe('waiting');
+    expect(step.userEngaged).toBe(true);
+    expect(step.selfApprove).toBeUndefined();
+    expect(pushes).toEqual(['needs-you']);
+    expect(queue.get(jobId)!.events?.some((e) => e.kind === 'step_self_approved')).toBe(false);
+  });
+
+  it('a reply mid-turn, after the request, keeps the step from approving itself', async () => {
+    const { engine, queue, jobId, endTurn } = setup();
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toEqual({ ok: true });
+    engine.onConversationalUserMessage('sess-1');
+    await endTurn();
+    expect(stepOf(queue, jobId)).toMatchObject({ state: 'waiting', userEngaged: true });
+  });
+
+  it('a step left waiting before userEngaged existed refuses after the user replies', async () => {
+    const { engine, queue, jobId } = setup({ state: 'waiting' });
+    engine.onConversationalUserMessage('sess-1');
+    expect(stepOf(queue, jobId)).toMatchObject({ state: 'running', userEngaged: true });
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toMatchObject({ ok: false });
+  });
+
+  it('a self-approval that throws hands the step to the user instead of crashing', async () => {
+    const { engine, queue, jobId, endTurn, pushes } = setup();
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toEqual({ ok: true });
+    (engine as unknown as { onStepResolved: () => void }).onStepResolved = () => { throw new Error('boom'); };
+    expect(await endTurn()).toBe(true);
+    const step = stepOf(queue, jobId);
+    expect(step).toMatchObject({ state: 'waiting', userEngaged: true });
+    expect(step.selfApprove).toBeUndefined();
+    expect(pushes).toEqual(['needs-you']);
+  });
+
   it("a user Approve of a self-approving step clears the job's steer", async () => {
     const { engine, queue, jobId, endTurn } = setup();
     queue.mutate(jobId, (j): JobRecord => ({ ...j, steerNext: true }));

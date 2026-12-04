@@ -74,7 +74,7 @@ import { legacySeed } from '../projects/legacy.js';
 import { headlessProjectOutput, projectTarget, queryProjectStep, type ProjectBase } from '../projects/project-step.js';
 import { parseMapQuery } from '../projects/map-query.js';
 import {
-  approveAuthorDraft, attemptsCarryingDraft, conversationalStepFor, conversationalTurnEnded, flipConversationalState, isConversational,
+  approveAuthorDraft, attemptsCarryingDraft, conversationalStepFor, conversationalTurnEnded, conversationalUserMessage, isConversational,
   requestSelfApproval, submitAuthorDraft,
   type DraftReceipt, type DraftSubmission,
   type ApproveResult, type ConversationalHost, type SelfApprovalResult,
@@ -1808,7 +1808,7 @@ export class WorkEngine {
   }
 
   onConversationalUserMessage(sessionId: string): void {
-    flipConversationalState(this.conversationalHost, sessionId, 'waiting', 'running');
+    conversationalUserMessage(this.conversationalHost, sessionId);
   }
 
   // Taking the wheel drops the action binding and refuses every submit_*, so the step could
