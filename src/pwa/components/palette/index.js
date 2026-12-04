@@ -81,7 +81,7 @@ let branchesLoading = false;
 let modelIndex = 0;
 let autocomplete = null; // { kind: 'skill'|'file', start, query, items, loading } | null
 let acIndex = 0;
-let attachments = null; // the step-2 tray's { busy, refuse, take }, rewired on every renderStep2
+let attachments = null; // the step-2 tray, rewired on every renderStep2
 
 let installed = false;
 // Guards launchSession/launchTrack/launchSchedule against re-entrant firing
@@ -170,6 +170,7 @@ export function closePalette() {
   cancelFileSearch();
   // Up to 30 MB of encoded files has no business outliving the palette
   discardAttachments(PALETTE_DRAFT);
+  attachments?.unwire();
   attachments = null;
   overlayEl.remove();
   overlayEl = null;
@@ -556,6 +557,7 @@ function renderStep2() {
   bindMobileBar(modalEl);
   bindCwdBar(modalEl.querySelector('#p-cwd-bar'));
   bindPromptArea();
+  attachments?.unwire();
   attachments = wireAttachments({
     attach: modalEl.querySelector('.p-attach'),
     attachInput: modalEl.querySelector('.p-attach-input'),
@@ -841,8 +843,7 @@ async function launchSession() {
   }
 }
 
-// Waits only for the new view to open the WS: queueing before then would reconnect without
-// the spawn hints and lose the cwd. Once queued, it flushes whenever the socket opens.
+// Waits for the new view to open the WS: queueing before then would reconnect without the cwd
 function queueFirstMessage(id, text, wire, clientId, attempt = 0) {
   if (hasSessionWs(id)) { reconnectAndSend(id, text, wire, clientId); return; }
   if (attempt < 100) { setTimeout(() => queueFirstMessage(id, text, wire, clientId, attempt + 1), 150); return; }

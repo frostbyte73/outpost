@@ -278,7 +278,6 @@ html[data-layout="desktop"] .o-palette {
   display: flex;
   gap: 12px;
 }
-/* The tray's chip styles come from session-view.css's .sv-attachment*; this only re-seats it under the textarea. */
 /* Scoped under .prompt-area: palette.css loads before session-view.css, so a lone class loses. */
 .prompt-area .p-attachments { padding: var(--gap-2) 0 0; border-top: 0; }
 .p-attach { margin-top: var(--gap-2); }

@@ -1,5 +1,4 @@
-// The composer's pending photos and files, per session like composerDraft so tab churn keeps them.
-// The new-session palette keeps its own under PALETTE_DRAFT, since its session has no id yet.
+// The composer's pending photos and files per session; the palette's sit under PALETTE_DRAFT
 import { escapeHtml } from '../../util.js';
 import { MAX_ATTACHMENTS, MAX_MESSAGE_ATTACHMENT_BYTES, attachmentBytes, prepareAttachment } from '../../utils/attachments.js';
 
@@ -7,9 +6,10 @@ const pendingBySession = new Map();
 const errorBySession = new Map();
 // The last few sends per session, so one the daemon refuses can go back in the composer
 const sentBySession = new Map();
-// Each mounted tray's hooks, per session. A photo still downscaling when its tray remounts
-// reports here, so it lands in the tray on screen rather than the one torn down.
+// Per session, so a photo still downscaling when its tray remounts lands in the live one
 const mounts = new Map();
+// A refused message's text with no composer mounted to take it, held for the next mount
+const restoredTextBySession = new Map();
 let nextId = 0;
 
 export const PALETTE_DRAFT = 'palette';
@@ -60,7 +60,9 @@ export function restoreRefused(sessionId, clientId) {
     pendingBySession.set(sessionId, [...sent.items, ...listOf(sessionId)].slice(0, MAX_ATTACHMENTS));
   }
   errorBySession.delete(sessionId);
-  for (const m of mountsOf(sessionId)) { m.render(); m.onRestoreText(sent.text); m.onChange(); }
+  const live = mountsOf(sessionId);
+  if (!live.length && sent.text) restoredTextBySession.set(sessionId, sent.text);
+  for (const m of live) { m.render(); m.onRestoreText(sent.text); m.onChange(); }
   return true;
 }
 
@@ -106,9 +108,7 @@ function addFiles(key, files) {
   }
 }
 
-// `onChange` repaints Send/Stop when the list changes; `onRestoreText` puts a refused message's
-// text back. Every listener sits on mount-owned DOM, so it goes away with the mount.
-// `dom.composer` may be a contenteditable or a textarea.
+// Wires one tray to a composer, a contenteditable or a textarea; call `unwire` when it unmounts
 export function wireAttachments(dom, sessionId, onChange, onRestoreText) {
   const render = () => {
     const list = listOf(sessionId);
@@ -116,10 +116,8 @@ export function wireAttachments(dom, sessionId, onChange, onRestoreText) {
     dom.attachments.innerHTML = trayHtml(list, error);
     dom.attachments.hidden = list.length === 0 && !error;
   };
-  // No unmount call to hang cleanup on, so trays already gone from the document drop out here.
-  // Pruning only now, not per repaint: a cockpit drag detaches a live body for a moment.
-  const kept = mountsOf(sessionId).filter((m) => m.el.isConnected);
-  mounts.set(sessionId, [...kept, { el: dom.attachments, render, onChange, onRestoreText }]);
+  const mount = { render, onChange, onRestoreText };
+  mounts.set(sessionId, [...mountsOf(sessionId), mount]);
 
   const onPick = () => {
     addFiles(sessionId, [...dom.attachInput.files]);
@@ -157,8 +155,19 @@ export function wireAttachments(dom, sessionId, onChange, onRestoreText) {
   dom.composerWrap.addEventListener('dragover', onDragOver);
   dom.composerWrap.addEventListener('drop', onDrop);
   render();
+  const restored = restoredTextBySession.get(sessionId);
+  if (restored) {
+    restoredTextBySession.delete(sessionId);
+    onRestoreText(restored);
+    onChange();
+  }
 
   return {
+    unwire: () => {
+      const rest = mountsOf(sessionId).filter((m) => m !== mount);
+      if (rest.length) mounts.set(sessionId, rest);
+      else mounts.delete(sessionId);
+    },
     // Still decoding/downscaling — sending now would drop it.
     busy: () => listOf(sessionId).some((a) => a.preparing),
     // Says why a send can't take the tray as it is; cleared by the next add or remove.

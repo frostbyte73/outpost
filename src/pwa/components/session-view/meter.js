@@ -31,8 +31,7 @@ function cellHtml(label, pct, hasValue, ariaLabel) {
   </div>`;
 }
 
-// Writes the hint in place; a repaint mid-feedback just swaps in a fresh "tap to copy".
-// Over plain http there is no clipboard API at all, which should read as a failure too.
+// Over plain http there is no clipboard API at all, which should read as a failure too
 let copyHintTimer = null;
 function copySessionId(hint, sessionId) {
   const show = (text) => {

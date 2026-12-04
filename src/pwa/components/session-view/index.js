@@ -673,7 +673,7 @@ function wireComposer(dom, sessionId, paletteState) {
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
   });
 
-  if (!paletteState) return () => {};
+  if (!paletteState) return attachments.unwire;
   // Outside-tap closes the palette. Scoped + torn down per mount (unlike the
   // legacy singleton's document-level listener installed once for the app's
   // whole lifetime) since a fresh one gets wired on every mount.
@@ -687,7 +687,10 @@ function wireComposer(dom, sessionId, paletteState) {
     repaintPalette();
   };
   document.addEventListener('pointerdown', onOutsideClick, true);
-  return () => document.removeEventListener('pointerdown', onOutsideClick, true);
+  return () => {
+    document.removeEventListener('pointerdown', onOutsideClick, true);
+    attachments.unwire();
+  };
 }
 
 // The cockpit mounts several session views at once; a document-level ⌘⇧E must hit one of them.
