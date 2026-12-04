@@ -28,6 +28,21 @@ async function baseRef(cwd: string, ref: string | undefined): Promise<string | u
   return undefined;
 }
 
+export async function refResolves(cwd: string, ref: string): Promise<boolean> {
+  return !!(await git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]))?.trim();
+}
+
+/** `ref` when given, else origin's default branch — only if it resolves. Undefined rather than a local
+ *  HEAD that may be unpulled: a caller comparing against the base must treat it as unknown. */
+export async function remoteBaseRef(repoCwd: string, ref: string | undefined): Promise<string | undefined> {
+  if (ref) return (await refResolves(repoCwd, ref)) ? ref : undefined;
+  if (await refResolves(repoCwd, 'origin/HEAD')) return 'origin/HEAD';
+  // A clone without refs/remotes/origin/HEAD (git init + remote add): ask origin which branch it serves.
+  const head = (await git(repoCwd, ['remote', 'show', 'origin']))?.match(/HEAD branch: (\S+)/)?.[1];
+  if (!head || head === '(unknown)') return undefined;
+  return (await refResolves(repoCwd, `origin/${head}`)) ? `origin/${head}` : undefined;
+}
+
 /** The folder's files at the repo's base ref, keyed by folder-relative path. */
 export async function readFolderAtBase(repoCwd: string, ref: string | undefined, slug: string): Promise<Map<string, string>> {
   const out = new Map<string, string>();

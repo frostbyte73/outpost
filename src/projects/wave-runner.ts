@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
 import type { JobRecord, ProposedStep, Step } from '../work/work-types.js';
-import { fetchBase, readFolderAtBase } from './project-base.js';
+import { fetchBase, readFolderAtBase, refResolves } from './project-base.js';
 import { buildWave } from './wave.js';
 
 const execFileP = promisify(execFile);
@@ -36,7 +36,7 @@ export async function appendProjectWave(host: WaveHost, landingId: string): Prom
     if (!(await fetchBase(repoCwd))) throw new Error('fetch failed');
     // Pinned to the remote branch: readFolderAtBase would otherwise fall back to an unpulled local HEAD.
     const ref = `origin/${landing.baseBranch ?? 'HEAD'}`;
-    if (!(await resolves(repoCwd, ref))) throw new Error(`${ref} does not resolve`);
+    if (!(await refResolves(repoCwd, ref))) throw new Error(`${ref} does not resolve`);
     const folder = await readFolderAtBase(repoCwd, ref, slug);
     const wave = buildWave({ slug, repoCwd, repoName: await repoName(repoCwd), folder });
     if (!wave.ok) throw new Error(wave.reason);
@@ -71,14 +71,6 @@ function held(host: WaveHost, landingId: string): boolean {
   return false;
 }
 
-async function resolves(repoCwd: string, ref: string): Promise<boolean> {
-  try {
-    await execFileP('git', ['-C', repoCwd, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 async function repoName(repoCwd: string): Promise<string> {
   try {

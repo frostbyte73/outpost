@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkEngine } from '../../src/work/engine.js';
@@ -551,6 +552,60 @@ describe('self-approval', () => {
     expect(step).toMatchObject({ state: 'waiting', userEngaged: true });
     expect(step.selfApprove).toBeUndefined();
     expect(pushes).toEqual(['needs-you']);
+  });
+
+  const projectOut = (files: Record<string, string>) => JSON.stringify({
+    slug: SLUG, files: Object.entries(files).map(([p, content]) => ({ path: `docs/projects/${SLUG}/${p}`, content })),
+    summary: 's', gate: 'none', ops: [], upstream: [], warnings: [],
+  });
+  const acceptance = (milestone: string, results: Array<Record<string, unknown>>) => JSON.stringify({ milestone, results });
+  const earlierStep = (id: string, action: string, output: string, milestone = 'M1'): ActionStep => ({
+    id, type: 'action', title: id, description: '', goal: 'g', action, inputs: { slug: SLUG, milestone },
+    state: 'resolved', output, workspace: { kind: 'none' }, createdAt: 1000, updatedAt: 1000,
+  });
+  const landing = (id: string) => ({ id, type: 'orchestrated', state: 'resolved', inputs: {}, workspace: { kind: 'none' } }) as never;
+  const prepend = (queue: JobQueue, jobId: string, earlier: unknown[]) =>
+    queue.mutate(jobId, (j): JobRecord => ({ ...j, steps: [...(earlier as JobRecord['steps']), ...j.steps] }));
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { stdio: 'pipe' }).toString();
+  function repoWith(files: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), 'self-approve-repo-'));
+    execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+    for (const [p, content] of Object.entries(files)) {
+      const full = join(dir, 'docs/projects', SLUG, p);
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, content);
+    }
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'base');
+    return dir;
+  }
+
+  it('reads an unlanded accept step\'s failure, not just the landed base', async () => {
+    const { engine, queue, jobId } = setup();
+    prepend(queue, jobId, [earlierStep('acc1', 'project.accept-milestone', projectOut({ 'acceptance/M1.json': acceptance('M1', [{ id: 'F-001', status: 'fail' }]) }))]);
+    const r = await engine.requestSelfApproval(jobId, 's', 1);
+    expect(r).toMatchObject({ ok: false, triggers: [expect.objectContaining({ kind: 'acceptance-failed' })] });
+  });
+
+  it('unverified-twice across a landed acceptance file and an unlanded one', async () => {
+    const src = repoWith({ 'acceptance/M1.json': acceptance('M1', [{ id: 'F-001', status: 'unverified' }]) });
+    const work = mkdtempSync(join(tmpdir(), 'self-approve-clone-'));
+    execFileSync('git', ['clone', '-q', src, work]);
+    // A local commit origin doesn't have: the base is origin's, not this HEAD.
+    writeFileSync(join(work, 'docs/projects', SLUG, 'acceptance/M1.json'), acceptance('M1', [{ id: 'F-001', status: 'pass' }]));
+    git(work, 'commit', '-qam', 'local');
+    const { engine, queue, jobId } = setup({ inputs: { slug: SLUG, milestone: 'M3' }, workspace: { kind: 'readonly', repoCwd: work } });
+    prepend(queue, jobId, [earlierStep('acc2', 'project.accept-milestone', projectOut({ 'acceptance/M2.json': acceptance('M2', [{ id: 'F-001', status: 'unverified' }]) }), 'M2')]);
+    const r = await engine.requestSelfApproval(jobId, 's', 1);
+    expect(r).toMatchObject({ ok: false, triggers: [expect.objectContaining({ kind: 'unverified-twice' })] });
+  });
+
+  it('a base with no remote ref is unknown, so no entity-changed from a stale local HEAD', async () => {
+    const repo = repoWith({ 'screens/S-1.md': 'old' });
+    const { engine, queue, jobId } = setup({ workspace: { kind: 'readonly', repoCwd: repo } });
+    prepend(queue, jobId, [earlierStep('design', 'project.design', projectOut({ 'screens/S-1.md': 'new' })), landing('land')]);
+    expect(await engine.requestSelfApproval(jobId, 's', 1)).toEqual({ ok: true });
   });
 
   it("a user Approve of a self-approving step clears the job's steer", async () => {

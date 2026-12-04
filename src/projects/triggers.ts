@@ -9,6 +9,9 @@ export interface TriggerInput {
   output: ProjectOutput;
   milestone: string;
   base: Folder;
+  // The base overlaid with earlier steps' unlanded output: elaborate M<n+1> runs before the landing
+  // that carries acceptance/M<n>.json and M<n>'s done status, so the base alone is a milestone behind.
+  acceptance: Folder;
   approvedEntities: Folder;
   now: number;
   steer: boolean;
@@ -58,8 +61,8 @@ function draftFolder(output: ProjectOutput, base: Folder): Map<string, string> {
 
 export function computeTriggers(i: TriggerInput): Trigger[] {
   const out: Trigger[] = [];
-  const draft = draftFolder(i.output, i.base);
-  const [latest, previous] = earlierAcceptance(i.base, i.milestone);
+  const draft = draftFolder(i.output, i.acceptance);
+  const [latest, previous] = earlierAcceptance(i.acceptance, i.milestone);
 
   const failed = latest?.results.filter((r) => r.status === 'fail').map((r) => r.id) ?? [];
   if (latest && failed.length) out.push({ kind: 'acceptance-failed', detail: `${latest.path} records a failed feature: ${failed.join(', ')}.` });
@@ -94,10 +97,13 @@ function overAppetite(folder: Folder, now: number): string | undefined {
   if (Number.isNaN(start)) return undefined;
   const elapsed = (now - start) / WEEK_MS;
   const milestones: any[] = Array.isArray(map.milestones) ? map.milestones : [];
-  const remaining = milestones
-    .filter((m) => m && m.dropped !== true && m.status !== 'done')
+  const live = milestones.filter((m) => m && m.dropped !== true);
+  // Before any milestone is done, elapsed time is planning, not a build running late.
+  if (!live.some((m) => m.status === 'done')) return undefined;
+  const remaining = live
+    .filter((m) => m.status !== 'done')
     .reduce((n, m) => n + (typeof m.sizeWeeks === 'number' ? m.sizeWeeks : 0), 0);
   const total = elapsed + remaining;
-  if (total <= appetite.weeks) return undefined;
+  if (total <= appetite.weeks + Math.max(0.5, 0.1 * appetite.weeks)) return undefined;
   return `${elapsed.toFixed(1)} weeks elapsed plus ${remaining} weeks of remaining milestones is ${total.toFixed(1)}, over the ${appetite.weeks}-week appetite.`;
 }

@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { acceptanceStatus, computeTriggers, type TriggerInput } from '../../src/projects/triggers.js';
-import { approvedEntityFiles, fetchBase } from '../../src/projects/project-base.js';
+import { approvedEntityFiles, fetchBase, remoteBaseRef } from '../../src/projects/project-base.js';
 import type { ProjectOutput } from '../../src/projects/project-draft.js';
 import type { JobRecord } from '../../src/work/work-types.js';
 
@@ -14,7 +15,8 @@ function output(over: Partial<ProjectOutput> = {}): ProjectOutput {
   return { slug: 'reader', files: [], summary: '', gate: 'L3', ops: [], upstream: [], warnings: [], ...over };
 }
 function input(over: Partial<TriggerInput> = {}): TriggerInput {
-  return { output: output(), milestone: 'M3', base: new Map(), approvedEntities: new Map(), now: NOW, steer: false, ...over };
+  const base = over.base ?? new Map();
+  return { output: output(), milestone: 'M3', base, acceptance: base, approvedEntities: new Map(), now: NOW, steer: false, ...over };
 }
 const kinds = (i: TriggerInput) => computeTriggers(i).map((t) => t.kind);
 const acc = (results: Array<Record<string, unknown>>) => JSON.stringify({ milestone: 'M', results });
@@ -42,6 +44,11 @@ describe('computeTriggers', () => {
       ['acceptance/M2.json', '{nope'],
     ]);
     expect(kinds(input({ base }))).toEqual([]);
+  });
+
+  it('reads acceptance from the overlay, not the landed base alone', () => {
+    const acceptance = new Map([['acceptance/M2.json', acc([{ id: 'F-002', status: 'fail' }])]]);
+    expect(kinds(input({ base: new Map(), acceptance }))).toEqual(['acceptance-failed']);
   });
 
   it('a draft acceptance file cannot mask a failure on base', () => {
@@ -88,23 +95,40 @@ describe('computeTriggers', () => {
     JSON.stringify({ appetite, milestones });
   const withMap = (content: string) => output({ files: [{ path: `${P}map.json`, content }] });
 
-  it('out-of-time: elapsed plus remaining weeks exceed the appetite', () => {
-    // start 2026-02-01 -> 4 weeks elapsed at NOW; 2 remaining + done one ignored -> 6 > 5
-    const map = mapWith({ weeks: 5, start: '2026-02-01' }, [
-      { id: 'M-001', sizeWeeks: 1, status: 'done' }, { id: 'M-002', sizeWeeks: 2 }, { id: 'M-003', sizeWeeks: 5, dropped: true },
-    ]);
+  // start 2026-02-01 -> 4 weeks elapsed at NOW.
+  const M1_DONE = { id: 'M1', sizeWeeks: 1, status: 'done' };
+
+  it('out-of-time: elapsed plus remaining weeks exceed the appetite past its tolerance', () => {
+    // 4 + 2 = 6 > 5 + 0.5; the done and dropped ones don't count as remaining.
+    const map = mapWith({ weeks: 5, start: '2026-02-01' }, [M1_DONE, { id: 'M2', sizeWeeks: 2 }, { id: 'M3', sizeWeeks: 5, dropped: true }]);
     const t = computeTriggers(input({ output: withMap(map) }));
     expect(t.map((x) => x.kind)).toEqual(['out-of-time']);
     expect(t[0]!.detail).toContain('5');
   });
 
-  it('out-of-time: within appetite, or no start, is quiet; base map is the fallback', () => {
-    const ok = mapWith({ weeks: 7, start: '2026-02-01' }, [{ id: 'M-002', sizeWeeks: 2 }]);
-    expect(kinds(input({ output: withMap(ok) }))).toEqual([]);
-    const noStart = mapWith({ weeks: 1 }, [{ id: 'M-002', sizeWeeks: 9 }]);
+  it('out-of-time: quiet before any milestone is done, however long planning took', () => {
+    const atM1 = mapWith({ weeks: 6, start: '2026-02-01' }, [{ id: 'M1', sizeWeeks: 2 }, { id: 'M2', sizeWeeks: 2 }, { id: 'M3', sizeWeeks: 2 }]);
+    expect(kinds(input({ output: withMap(atM1) }))).toEqual([]);
+    const droppedDone = mapWith({ weeks: 6, start: '2026-02-01' }, [{ ...M1_DONE, dropped: true }, { id: 'M2', sizeWeeks: 9 }]);
+    expect(kinds(input({ output: withMap(droppedDone) }))).toEqual([]);
+  });
+
+  it('out-of-time: an overrun within the tolerance is quiet', () => {
+    // 4 + 6.5 = 10.5 <= 10 + max(0.5, 1); 4 + 7.5 = 11.5 > 11.
+    const within = mapWith({ weeks: 10, start: '2026-02-01' }, [M1_DONE, { id: 'M2', sizeWeeks: 6.5 }]);
+    expect(kinds(input({ output: withMap(within) }))).toEqual([]);
+    const beyond = mapWith({ weeks: 10, start: '2026-02-01' }, [M1_DONE, { id: 'M2', sizeWeeks: 7.5 }]);
+    expect(kinds(input({ output: withMap(beyond) }))).toEqual(['out-of-time']);
+    // A small appetite gets at least half a week: 4 + 1.4 = 5.4 <= 5.5.
+    const small = mapWith({ weeks: 5, start: '2026-02-01' }, [M1_DONE, { id: 'M2', sizeWeeks: 1.4 }]);
+    expect(kinds(input({ output: withMap(small) }))).toEqual([]);
+  });
+
+  it('out-of-time: no start is quiet; the overlaid map is the fallback', () => {
+    const noStart = mapWith({ weeks: 1 }, [M1_DONE, { id: 'M2', sizeWeeks: 9 }]);
     expect(kinds(input({ output: withMap(noStart) }))).toEqual([]);
-    const over = mapWith({ weeks: 5, start: '2026-02-01' }, [{ id: 'M-002', sizeWeeks: 2 }]);
-    expect(kinds(input({ base: new Map([['map.json', over]]) }))).toEqual(['out-of-time']);
+    const over = mapWith({ weeks: 5, start: '2026-02-01' }, [M1_DONE, { id: 'M2', sizeWeeks: 2 }]);
+    expect(kinds(input({ acceptance: new Map([['map.json', over]]) }))).toEqual(['out-of-time']);
   });
 
   it('plan-changed: upstream ops list their reasons', () => {
@@ -169,5 +193,38 @@ describe('approvedEntityFiles', () => {
 describe('fetchBase', () => {
   it('is false on a directory that is not a repo', async () => {
     expect(await fetchBase(mkdtempSync(join(tmpdir(), 'nogit-')))).toBe(false);
+  });
+});
+
+describe('remoteBaseRef', () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-C', cwd, '-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { stdio: 'pipe' }).toString();
+  function repo(): string {
+    const dir = mkdtempSync(join(tmpdir(), 'base-ref-'));
+    execFileSync('git', ['init', '-q', '-b', 'trunk', dir]);
+    writeFileSync(join(dir, 'a'), 'a');
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-qm', 'a');
+    return dir;
+  }
+
+  it('is origin/HEAD in a clone', async () => {
+    const work = mkdtempSync(join(tmpdir(), 'base-ref-clone-'));
+    execFileSync('git', ['clone', '-q', repo(), work]);
+    expect(await remoteBaseRef(work, undefined)).toBe('origin/HEAD');
+  });
+
+  it("is origin's default branch when origin/HEAD isn't set", async () => {
+    const work = repo();
+    git(work, 'remote', 'add', 'origin', repo());
+    git(work, 'fetch', '-q', 'origin');
+    expect(await remoteBaseRef(work, undefined)).toBe('origin/trunk');
+  });
+
+  it('is undefined with no remote rather than the local HEAD, and checks an explicit ref', async () => {
+    const work = repo();
+    expect(await remoteBaseRef(work, undefined)).toBeUndefined();
+    expect(await remoteBaseRef(work, 'trunk')).toBe('trunk');
+    expect(await remoteBaseRef(work, 'origin/nope')).toBeUndefined();
   });
 });

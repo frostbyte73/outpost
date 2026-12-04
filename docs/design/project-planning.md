@@ -417,10 +417,10 @@ A style tile and ASCII wireframes let the user approve a palette and a layout, b
 
 | # | Trigger | Computed from |
 |---|---|---|
-| 1 | A feature **failed** acceptance | the latest earlier `acceptance/M<n>.json`: a result with `status: "fail"` |
-| 2 | **Unverified twice** | `unverified` in the two most recent acceptances for the same id |
-| 3 | **The build changed an approved entity** | `screens/`, `mockups/`, `interfaces/`, `DESIGN.md`, `tokens.json` at the fresh base differ from the landed copy (`project-base.ts`); only landed entity files are compared and acceptance is read from the base alone |
-| 4 | **Out of time** | weeks elapsed since `appetite.start` plus `sizeWeeks` of live, not-done milestones exceeds `appetite.weeks` |
+| 1 | A feature **failed** acceptance | the latest earlier `acceptance/M<n>.json`: a result with `status: "fail"`. Read from the fresh base overlaid with earlier resolved steps' output (`overlayEarlierOutputs`), because accept M<n> lands only after elaborate M<n+1> runs |
+| 2 | **Unverified twice** | `unverified` in the two most recent acceptances for the same id, read from the same overlay as trigger 1 |
+| 3 | **The build changed an approved entity** | `screens/`, `mockups/`, `interfaces/`, `DESIGN.md`, `tokens.json` at the fresh base differ from the landed copy (`project-base.ts`); only landed entity files are compared, against the base alone. The base is the workspace's ref, else `origin/HEAD`, else origin's default branch; when none resolves the base is unknown and this trigger doesn't fire, rather than compare against a stale local HEAD |
+| 4 | **Out of time** | once a live milestone is `done`: weeks elapsed since `appetite.start` plus `sizeWeeks` of live, not-done milestones exceeds `appetite.weeks` by more than `max(0.5, 0.1 × appetite.weeks)`. The map is the draft's over the same overlay, so a milestone accept just closed counts as done. Before M1 is done, elapsed time is planning and doesn't count |
 | 5 | **The draft changes the plan** | any `upstream` op |
 | 6 | **The draft changes the look** | the draft writes under `mockups/` (not `_tokens.css`), `screens/`, `DESIGN.md` or `tokens.json` |
 | 7 | **The user asked to steer** | `job.steerNext`, set by Steer |

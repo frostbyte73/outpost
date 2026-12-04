@@ -68,7 +68,7 @@ import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
 import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
 import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
 import { CONVERSATIONAL_OUTPUT_REFUSAL } from './author-draft.js';
-import { approvedEntityFiles, fetchBase, overlayEarlierOutputs, readFolderAtBase } from '../projects/project-base.js';
+import { approvedEntityFiles, fetchBase, overlayEarlierOutputs, readFolderAtBase, remoteBaseRef } from '../projects/project-base.js';
 import { computeTriggers, type Trigger } from '../projects/triggers.js';
 import { parseProjectOutput } from '../projects/project-draft.js';
 import { appendProjectWave, projectLandingSlug } from '../projects/wave-runner.js';
@@ -1760,8 +1760,9 @@ export class WorkEngine {
     }),
   };
 
-  // Against the folder on the fresh base alone: an earlier step's unlanded output isn't a change the
-  // build made, and the draft already carries what this step builds on.
+  // Entity changes are judged against the folder on the fresh base alone: an earlier step's unlanded
+  // output isn't a change the build made. Acceptance and the appetite read the base overlaid with that
+  // output, since accept M<n> lands only after this step specifies M<n+1>.
   private async selfApproveTriggers(jobId: string, stepId: string): Promise<Trigger[]> {
     const job = this.opts.queue.get(jobId);
     const step = job?.steps.find((x) => x.id === stepId);
@@ -1773,15 +1774,23 @@ export class WorkEngine {
     if (!output) throw new Error('the draft is not a project draft');
     const ws = step.workspace;
     let base = new Map<string, string>();
+    let baseKnown = false;
     if (ws && ws.kind !== 'none') {
       await fetchBase(ws.repoCwd);
-      base = await readFolderAtBase(ws.repoCwd, ws.kind === 'readonly' ? ws.ref : undefined, target.slug);
+      const ref = await remoteBaseRef(ws.repoCwd, ws.kind === 'readonly' ? ws.ref : undefined);
+      if (ref) {
+        base = await readFolderAtBase(ws.repoCwd, ref, target.slug);
+        baseKnown = true;
+      }
     }
     // Re-read past the git awaits: a Steer pressed meanwhile must count, not be cleared by the approval.
     const fresh = this.opts.queue.get(jobId) ?? job;
     return computeTriggers({
       output, milestone: target.milestone, base,
-      approvedEntities: approvedEntityFiles(fresh, stepId, target.slug), now: this.ctx.now(), steer: !!fresh.steerNext,
+      acceptance: overlayEarlierOutputs(base, fresh, stepId, target.slug),
+      // A base that couldn't be read is no evidence an entity changed.
+      approvedEntities: baseKnown ? approvedEntityFiles(fresh, stepId, target.slug) : new Map(),
+      now: this.ctx.now(), steer: !!fresh.steerNext,
     });
   }
 
