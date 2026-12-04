@@ -307,7 +307,7 @@ The appetite was set and never measured. Now:
 
 ## D10. What the user sees
 
-The draft pane gets these views for `projectModel` steps. *(Autopilot)* When the daemon stored triggers on the step, a **"Why you're needed"** tab (a tab of the draft pane, `src/pwa/vm/author-draft.js`) lists each with its evidence, ahead of everything else; a **Steer** button on the job (`POST /api/jobs/:id/steer`) arms trigger 7.
+The draft pane gets these views for `projectModel` steps. *(Autopilot)* When the daemon stored triggers on the step, a **"Why you're needed"** tab (a tab of the draft pane, `src/pwa/vm/author-draft.js`) lists each with its evidence, ahead of everything else; a **Steer** button on the job (`POST /api/work/jobs/:id/steer`; `DELETE` disarms it) arms trigger 7.
 
 1. **Story map.** Activities as columns, milestones as rows, features as one-line cards (dropped ones struck through, specified ones marked), with the goal each activity serves in the header. This is how L2 is approved: look at its shape, not at 60 rows.
 2. **Changed since approved.** A diff between the draft and its base, grouped by level, with upstream changes first. Every pass after the first changes several files together, and the user reviews the change, not the whole folder again.
