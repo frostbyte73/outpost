@@ -88,6 +88,11 @@ re-open, and `observed` is what it showed, tied to that step.
   `outpost-screenshot "http://127.0.0.1:<port>/api/work/jobs/<job>/steps/<design.mockups step>/mockup/<S-id>.png?state=<s>&width=375&theme=dark"`
   (the job and step are in this job's records) — and cite both. A difference a person would
   notice in layout, hierarchy, a missing element, colour or type leaves it false, naming it.
+- **Every result carries a `status`.** `pass` has every step covered by evidence (and `passes: true`);
+  `fail` is evidence it doesn't work; `unverified` is no evidence either way (and `passes: false`). A
+  step that fails in the running app is `fail`; one you couldn't exercise is `unverified`. The
+  written `acceptance/M<n>.json` carries `status` per result. Input `feature_ids` may list carry-over
+  features from earlier milestones: judge those too.
 - **Never propose, create or ask for a job to prove a feature.** One you can't exercise is
   unverified.
 
@@ -117,11 +122,11 @@ unverified with that reason. Never ask for, or work around to, a wider grant.
   "milestone": "M4",
   "files": [{ "path": "docs/projects/project-actions/acceptance/M4.json", "content": "{\n  \"milestone\": \"M4\", …" }],
   "results": [
-    { "id": "F-036", "passes": true, "evidence": [
+    { "id": "F-036", "status": "pass", "passes": true, "evidence": [
       { "kind": "recorded-run", "ref": "job project-actions-…/step 1f3a…, events #12-#19", "observed": "arch.design ran and returned architecture.md plus decisions/0002-stack.md in files[]" },
       { "kind": "git", "ref": "a1b2c3d", "observed": "scripts/fitness/no-src-root.sh and .github/workflows/fitness.yml landed" }
     ] },
-    { "id": "F-043", "passes": false, "evidence": [], "unverified_reason": "No job has run project.retro yet." }
+    { "id": "F-043", "status": "unverified", "passes": false, "evidence": [], "unverified_reason": "No job has run project.retro yet." }
   ],
   "summary": "M4: 1 of 2 pass; F-043 unverified (never run)."
 }
