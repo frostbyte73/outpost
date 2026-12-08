@@ -36,7 +36,9 @@ let queue: Promise<unknown> = Promise.resolve();
 /** Renders a self-contained HTML tile in light and dark, returning the PNGs' /api/screenshots paths. */
 export function renderTile(args: Record<string, unknown>, deps: RenderTileDeps): Promise<RenderedTile> {
   const { html, width, height } = parseArgs(args);
-  const run = embedFonts(html, fontsDir(deps.screenshotsDir)).then((fonts) => queue.then(async () => {
+  // Read before the font fetch: by the time it settles, `queue` is this call's own tail and would wait on itself.
+  const prev = queue;
+  const run = embedFonts(html, fontsDir(deps.screenshotsDir)).then((fonts) => prev.then(async () => {
     const tile = await renderBoth(fonts.html, width, height, deps);
     return fonts.missing.length ? { ...tile, missingFonts: fonts.missing } : tile;
   }));
