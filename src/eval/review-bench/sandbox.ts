@@ -20,7 +20,8 @@ const exec = promisify(execFile);
 // A git worktree would share the clone's refs, and `git log --all` would show the commit that fixed the bug.
 export async function buildCaseRepo(c: BenchCase, dir: string): Promise<void> {
   mkdirSync(dir, { recursive: true });
-  const git = (...args: string[]) => exec('git', ['-C', dir, ...args]);
+  // LFS objects aren't fetched from the clone, and a review needs the pointers at most.
+  const git = (...args: string[]) => exec('git', ['-C', dir, ...args], { env: { ...process.env, GIT_LFS_SKIP_SMUDGE: '1' } });
   await git('init', '-q');
   await git('fetch', '-q', '--no-tags', c.repoPath, `${c.headSha}:refs/heads/h`, `${c.baseSha}:refs/heads/b`);
   await git('checkout', '-q', '--detach', 'h');
