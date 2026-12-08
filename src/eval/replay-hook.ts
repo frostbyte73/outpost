@@ -18,7 +18,7 @@ const NETWORK_GIT = /^git\s+(?:-C\s+\S+\s+)?(fetch|pull|push|clone|ls-remote|rem
 const URL_LIKE = /:\/\/|\b(?:127\.0\.0\.1|localhost|0\.0\.0\.0)\b|\$\{?OUTPOST_API_URL/;
 
 // A replay must be hermetic: anything that can reach a server either comes from a recording or doesn't run.
-function reachesNetwork(command: string): boolean {
+export function reachesNetwork(command: string): boolean {
   if (URL_LIKE.test(command)) return true;
   const clauses = splitShellClauses(command.trim());
   if (!clauses) return /\b(curl|wget|gh|kubectl|ssh|git)\b/.test(command);
