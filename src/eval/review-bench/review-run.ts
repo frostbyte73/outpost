@@ -35,6 +35,7 @@ export interface AttemptOpts {
   candidate: Candidate;
   permissionGroups: PermissionGroupMap;
   forbiddenRoots: string[];
+  allowedUnder: string[];
   scratchRoot: string;
   model: string;
   budgetUsd: number;
@@ -82,7 +83,7 @@ export async function runCaseAttempt(c: BenchCase, attempt: number, opts: Attemp
     const sessionId = `review-bench-${c.id}-${attempt}`;
     const gate = makeGate({
       actionsRoot: opts.candidate.actionsRoot, permissionGroups: opts.permissionGroups,
-      worktree: repo, sessionId, forbiddenRoots: opts.forbiddenRoots,
+      worktree: repo, cwd, sessionId, forbiddenRoots: [...opts.forbiddenRoots, c.repoPath], allowedUnder: opts.allowedUnder,
     });
     const cap: Capture = {};
     const result = await (opts.run ?? runClaudeOnce)(`/${EVAL_PLUGIN}:${REVIEW_ACTION}`, {
@@ -123,4 +124,8 @@ export async function runCaseAttempt(c: BenchCase, attempt: number, opts: Attemp
   }
 }
 
-export const FORBIDDEN_ROOTS = (runtimeDir: string) => [runtimeDir, join(homedir(), '.claude', 'projects')];
+// Everything Outpost records holds Devin's comments or the later fix; only the shared action files are needed.
+export const benchRoots = (runtimeDir: string) => ({
+  forbiddenRoots: [runtimeDir, join(homedir(), '.claude', 'projects')],
+  allowedUnder: [join(runtimeDir, 'actions')],
+});

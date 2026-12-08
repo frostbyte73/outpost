@@ -173,6 +173,8 @@ async function buildCase(
     baseSha = await opts.git.mergeBase(repoPath, 'origin/master', headSha);
   }
   if (!baseSha) return { reason: `no merge-base with origin/${step.baseBranch ?? 'main'}` };
+  // A rebased PR pins to a base commit, and a merged one's head is its own merge-base: no diff to review.
+  if (baseSha === headSha) return { reason: `empty diff (head is already in origin/${baseRef})` };
   return {
     id: bug.devinId, repo: repo!, repoPath, prUrl, baseRef, baseSha, headSha, createdAt,
     bug: { title: bug.title, file: bug.file, startLine: bug.startLine, endLine: bug.endLine, body: bug.body },

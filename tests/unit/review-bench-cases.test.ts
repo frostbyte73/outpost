@@ -150,6 +150,11 @@ describe('collectCases', () => {
     expect(r2.dropped[0]!.reason).toBe('no merge-base with origin/main');
   });
 
+  it('drops a case whose head is already in the base branch', async () => {
+    const r = await collectCases(opts(jobsDir([comment({ body: devinBody('BUG_1', 'A', { sha: SHA }) })]), fakeGit({ mergeBase: async () => SHA })));
+    expect(r.dropped[0]!.reason).toBe('empty diff (head is already in origin/main)');
+  });
+
   it('falls back to master when the step names no base branch', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'bench-jobs-'));
     writeFileSync(join(dir, 'J1.json'), JSON.stringify({ id: 'J1', steps: [{ id: 'S1', pr: {

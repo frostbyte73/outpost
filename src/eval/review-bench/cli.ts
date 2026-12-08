@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import permissionGroupsDefault from '../../../config/permission-groups.default.json' with { type: 'json' };
@@ -8,7 +8,7 @@ import type { PermissionGroupMap } from '../../actions/types.js';
 import { collectCases, realCaseGit } from './cases.js';
 import { claudeJudgeCatch } from './judge.js';
 import { compare, formatSummary, summarize } from './report.js';
-import { FORBIDDEN_ROOTS, runCaseAttempt } from './review-run.js';
+import { benchRoots, runCaseAttempt } from './review-run.js';
 import { buildCandidate } from './sandbox.js';
 import type { BenchCase, BenchRun, CaseAttempt, CasesFile } from './types.js';
 
@@ -83,14 +83,14 @@ async function run(v: Record<string, string | boolean | undefined>): Promise<voi
   if (!cases.length) throw new Error('no cases match --cases');
   const label = (v.label as string | undefined) ?? 'run';
   const repeat = Number(v.repeat ?? 1);
-  const scratchRoot = join(BENCH_DIR, 'scratch');
-  rmSync(scratchRoot, { recursive: true, force: true });
+  // Outside the runtime dir, which the reviewer may not read, and per run so two runs never collide.
+  const scratchRoot = mkdtempSync(join(tmpdir(), 'review-bench-'));
   const candidate = buildCandidate(resolve(skill), join(scratchRoot, '_candidate'));
   const model = (v.model as string | undefined) ?? 'opus';
   const benchRun: BenchRun = { id: `${stamp(new Date())}-${label}`, label, skillSha: candidate.skillSha, model, startedAt: Date.now(), attempts: [] };
   const runPath = join(RUNS_DIR, `${benchRun.id}.json`);
   const opts = {
-    candidate, permissionGroups: livePermissionGroups(), forbiddenRoots: FORBIDDEN_ROOTS(RUNTIME_DIR), scratchRoot, model,
+    candidate, permissionGroups: livePermissionGroups(), ...benchRoots(RUNTIME_DIR), scratchRoot, model,
     budgetUsd: Number(v.budget ?? 3), timeoutMs: Number(v['timeout-min'] ?? 15) * 60_000, judge: claudeJudgeCatch(),
   };
   const jobs = Array.from({ length: repeat }, (_, r) => cases.map((c) => ({ c, attempt: r + 1 }))).flat();
