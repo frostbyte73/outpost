@@ -53,7 +53,7 @@ A step that finds the *plan* wrong — a false premise, a missing prerequisite s
 
 **Journal.** The request journals against `meta.orchestrate` — the action whose plan was wrong — not against the requesting action. The run ledger records the round with outcome `replan-requested`.
 
-**Two strikes.** A second replan request from the same step after a plan amendment becomes a failure ("asked for a replan twice") and halts the job like any failure. One amendment is the planner learning something; a second request means the step and the planner disagree, and that is the user's to settle.
+**Two strikes.** A second replan request from the same step after a plan amendment becomes a failure ("asked for a replan twice") and halts the job like any failure. One amendment is the planner learning something; a second request means the step and the planner disagree, and that is the user's to settle. A `meta.session` or conversational step is exempt: the user is already the one asking, so every request from it goes to the planner.
 
 How it differs from the other ways a step stops:
 

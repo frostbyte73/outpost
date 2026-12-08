@@ -176,6 +176,21 @@ describe('replan requests', () => {
     expect(stepOf(queue, jobId, 'a').failure?.reason).toBe('asked for a replan twice: still the wrong repo');
   });
 
+  it('a meta.session can ask again: the user is the step, so there is no disagreement to settle', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, [actionStep('a', {
+      parallelGroup: undefined, action: 'meta.session', sessionId: undefined, state: 'waiting',
+      attempts: [{ at: 1000, kind: 'replan', failure: 'asked for a replan: not yet' }],
+    })]);
+
+    engine.onReplanRequested(jobId, 'a', { reason: 'still not good enough' });
+
+    const a = stepOf(queue, jobId, 'a');
+    expect(a.failure).toBeUndefined();
+    expect(a.state).toBe('replan_requested');
+    expect(queue.get(jobId)!.state).toBe('planning');
+  });
+
   it('a kept controller drops its adrConflict, so its re-run does not ask again', () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, [controllerStep({

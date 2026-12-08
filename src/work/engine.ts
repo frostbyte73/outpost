@@ -2759,7 +2759,10 @@ export class WorkEngine {
     const cur = j?.steps.find((s) => s.id === stepId);
     if (!j || !cur) throw new Error(`unknown step ${stepId}`);
     if (isTerminalStep(cur)) throw new Error('the step has already settled');
-    if (cur.attempts?.some((a) => a.kind === 'replan') && !this.isConversationalStep(jobId, stepId)) {
+    // Two strikes hands a step/planner disagreement to the user. A meta.session or a conversational
+    // step is already the user talking, so a repeat request is their call and goes to the planner.
+    const userDriven = (cur.type === 'action' && cur.action === 'meta.session') || this.isConversationalStep(jobId, stepId);
+    if (cur.attempts?.some((a) => a.kind === 'replan') && !userDriven) {
       this.onStepFailed(jobId, stepId, `asked for a replan twice: ${req.reason}`, opts);
       return;
     }
