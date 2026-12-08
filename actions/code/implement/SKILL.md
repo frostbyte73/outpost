@@ -116,6 +116,12 @@ first one.
 
 - **Fix what was found, and nothing else.** A review round is not an invitation to revisit the
   design. Widening the diff here invalidates the pass that just ran and buys another one.
+- **But fix a bug's whole class, not the one instance named.** A finding that describes wrong
+  behavior — a sequence that gives a wrong result, a crash, a leak, lost data — usually has
+  siblings the reviewer didn't spell out, and each one found later costs a full round. Name the
+  root cause in one sentence, find every place it occurs (every writer of that state, every caller
+  with the same assumption, every sibling handler), and fix them all this round. Stay inside that
+  one root cause: no adjacent cleanups. Style findings still get the minimum change.
 - **Push back rather than complying with a finding you believe is wrong.** The reviewer read
   the code without your context and can be mistaken. Say why in `artifacts.reviewFixes` — the
   controller carries declines into the next pass's brief so the lens doesn't re-raise them.
@@ -127,6 +133,7 @@ first one.
 addressed pass 2
 
 - src/work/engine.ts:412 — <what you changed>
+  root cause: <one sentence>; also fixed at src/work/engine.ts:530, src/work/queue.ts:77
 - src/pwa/app.js:88 — declined: <why the finding does not hold>
 ```
 

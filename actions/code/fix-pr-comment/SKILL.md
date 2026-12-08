@@ -48,7 +48,13 @@ COMMENTS=$(jq -c '.pr.comments // []' "$OUTPOST_ENVELOPE")
 
 ## Step 2 — Edit files
 
-Make the minimum change that addresses the reviewer's concern. Read `cat ~/.outpost/actions/SHARED-lean-code.md` and `cat ~/.outpost/actions/SHARED-style.md` first. Add no test unless the reviewer asked for one. A comment names one call site, so grep every caller of the code you change. Same constraints as the implementer:
+Read `cat ~/.outpost/actions/SHARED-lean-code.md` and `cat ~/.outpost/actions/SHARED-style.md` first. Add no test unless the reviewer asked for one.
+
+**A comment about naming, comments, structure or tests:** make the minimum change that addresses it. A comment names one call site, so grep every caller of the code you change.
+
+**A comment that describes wrong behavior** — a sequence that gives a wrong result, a crash, a leak, lost data — **fix the whole class, not the one instance named.** A reviewer who reports one such bug usually hasn't spelled out its siblings, and each sibling found on the next push costs another full round. Name the root cause in one sentence, find every place it occurs (every writer of that state, every caller with the same assumption, every sibling event handler), and fix them all this round. Stay inside that one root cause: no adjacent cleanups. In your progress `memo`, list the root cause and every place you fixed it, so the reply and the next review can see the class was covered.
+
+Same constraints as the implementer:
 
 - Edit files in place; never `git add` / `git commit` / `git push`.
 - Never run `gh pr comment` / `gh pr review` / any GitHub mutation. Replies are a separate path — `code.reply-pr-comments` posts them, on a round the user approves separately.
@@ -88,7 +94,7 @@ mcp__outpost__submit_step_progress({
   jobId: "<$JOB_ID>",
   stepId: "<$STEP_ID>",
   phase: "pr_comments",
-  memo: "<which comments you addressed and the edit each got>",
+  memo: "<which comments you addressed and the edit each got; for a bug, its root cause and every place you fixed it>",
   artifacts: {
     styleCheck: "round <roundsSpent> — clean|corrected\n<rules corrected, or none>",
     commitMessage: "<subject line, then a blank line, then a short body>"
