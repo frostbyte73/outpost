@@ -34,8 +34,8 @@ import { orchestratedRows } from '../../vm/tracked.js';
 import { actionCategory, actionDisplayName, actionIconHtml } from './action-icon.js';
 import { hasPrBlock, renderPrBlockHtml, wirePrBlockActions } from './pr-block.js';
 import { renderAutoApprovedDraft, renderWriteDraft, wireWriteDraft } from './write-draft-card.js';
-import { readPreapprovalsControl, renderPreapprovalsControl, wirePreapprovalsControl, clearPreapprovalsScope } from './preapprovals-control.js';
-import { effective, summaryLabel } from '../../vm/preapprovals.js';
+import { preapprovalsLabel, readPreapprovalsControl, renderPreapprovalsControl, wirePreapprovalsControl, clearPreapprovalsScope } from './preapprovals-control.js';
+import { effective } from '../../vm/preapprovals.js';
 import { isReplyDraft } from './reply-draft.js';
 import { renderMarkdown } from '../../markdown.js';
 import { wireOverflowMenu } from '../../utils/overflow-menu.js';
@@ -116,7 +116,7 @@ function preapprovalsHtml(job, s) {
   const value = effective(settings.get().preapprovalDefaults, job?.preapprovals, s.preapprovals);
   return `
     <details class="orc-preapprovals orc-preapprovals-${domId(s.id)}">
-      <summary><span class="o-microhead">Pre-approvals</span> <span class="orc-preapprovals-label">${escapeHtml(summaryLabel(value))}</span></summary>
+      <summary><span class="o-microhead">Pre-approvals</span> <span class="orc-preapprovals-label">${escapeHtml(preapprovalsLabel(value))}</span></summary>
       <div class="orc-preapprovals-body">
         ${renderPreapprovalsControl(value, { name: s.id })}
         <div class="step-actions">

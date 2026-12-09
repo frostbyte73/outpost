@@ -21,9 +21,14 @@ export function effective(...layers) {
   return Object.assign({ ...GATED }, ...layers.map(defined));
 }
 
-export function presetOf(p) {
+// The user's edits from Settings replace a built-in preset whole.
+export function resolvePresets(overrides) {
+  return Object.fromEntries(Object.entries(PRESETS).map(([name, v]) => [name, overrides?.[name] ? effective(overrides[name]) : v]));
+}
+
+export function presetOf(p, presets = PRESETS) {
   const e = effective(p);
-  const hit = Object.entries(PRESETS).find(([, v]) => KEYS.every((k) => v[k] === e[k]));
+  const hit = Object.entries(presets).find(([, v]) => KEYS.every((k) => v[k] === e[k]));
   return hit ? hit[0] : 'custom';
 }
 
@@ -39,8 +44,8 @@ export function loosened(proposed, ...ceiling) {
   });
 }
 
-export function summaryLabel(p) {
-  const preset = presetOf(p);
+export function summaryLabel(p, presets = PRESETS) {
+  const preset = presetOf(p, presets);
   if (preset !== 'custom') return preset[0].toUpperCase() + preset.slice(1);
   const e = effective(p);
   const parts = [];

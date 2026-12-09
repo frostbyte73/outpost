@@ -1,6 +1,5 @@
 import { escapeHtml } from '../../util.js';
-import { summaryLabel } from '../../vm/preapprovals.js';
-import { clearPreapprovalsScope, readPreapprovalsControl, renderPreapprovalsControl, wirePreapprovalsControl } from '../work/preapprovals-control.js';
+import { clearPreapprovalsScope, preapprovalsLabel, readPreapprovalsControl, renderPreapprovalsControl, wirePreapprovalsControl } from '../work/preapprovals-control.js';
 
 // Copied onto every job this schedule spawns — the user's one approval for runs nobody watches.
 export function renderPreapprovalsCard(schedule, editState, repaint, onSave) {
@@ -15,7 +14,7 @@ export function renderPreapprovalsCard(schedule, editState, repaint, onSave) {
         <button type="button" class="sched-edit-link">Edit</button>
       </div>
       <div class="sched-form">
-        <div class="sched-form-row"><span class="k">Writes</span><span>${escapeHtml(summaryLabel(schedule.preapprovals))}</span></div>
+        <div class="sched-form-row"><span class="k">Writes</span><span>${escapeHtml(preapprovalsLabel(schedule.preapprovals))}</span></div>
         <div class="sched-form-row"><span class="k">Plan review</span><span>${planReview === 'auto' ? 'Pre-approved — runs without you' : planReview === 'auto-initial' ? 'First plan pre-approved — asks you about changes' : 'Asks you to approve each plan'}</span></div>
       </div>`;
     card.querySelector('.sched-edit-link').addEventListener('click', () => { editState.preapprovals = true; repaint(); });

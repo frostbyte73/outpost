@@ -1,5 +1,6 @@
 import { escapeHtml } from '../../util.js';
-import { PRESETS, effective, presetOf } from '../../vm/preapprovals.js';
+import { settings } from '../../state/settings.js';
+import { effective, presetOf, resolvePresets, summaryLabel } from '../../vm/preapprovals.js';
 
 const PRESET_LABELS = { gated: 'Gated', routine: 'Routine', personal: 'Personal', custom: 'Custom' };
 const SPEC_LABELS = { gate: 'Ask me to approve it', auto: 'Write it, don’t ask', skip: 'Skip spec and plan' };
@@ -19,15 +20,23 @@ function options(labels, selected) {
     .join('');
 }
 
+export function currentPresets() {
+  return resolvePresets(settings.get().preapprovalPresets);
+}
+
+export function preapprovalsLabel(value) {
+  return summaryLabel(value, currentPresets());
+}
+
 // `name` keys the fieldset so a caller holding several (one per plan step) can read each back.
-export function renderPreapprovalsControl(value, { name, loosened = [] } = {}) {
+export function renderPreapprovalsControl(value, { name, loosened = [], presetPicker = true } = {}) {
   const e = effective(value);
   const flag = (k) => (loosened.includes(k) ? ' data-loosened="true" title="The planner proposed this past the job’s settings"' : '');
   return `
     <fieldset class="o-preapprovals" data-name="${escapeHtml(name ?? '')}">
-      <label class="o-preapprovals-row"><span class="k">Pre-approvals</span>
-        <select data-pre="preset">${options(PRESET_LABELS, presetOf(value))}</select>
-      </label>
+      ${presetPicker ? `<label class="o-preapprovals-row"><span class="k">Pre-approvals</span>
+        <select data-pre="preset">${options(PRESET_LABELS, presetOf(value, currentPresets()))}</select>
+      </label>` : ''}
       <label class="o-preapprovals-row"${flag('spec')}><span class="k">Spec</span>
         <select data-pre="spec">${options(SPEC_LABELS, e.spec)}</select>
       </label>
@@ -82,13 +91,14 @@ export function wirePreapprovalsControl(root, scope) {
     const key = scope ? `${scope}\n${fieldset.dataset.name}` : undefined;
     if (key && pending.has(key)) {
       apply(fieldset, pending.get(key));
-      preset.value = presetOf(pending.get(key));
+      if (preset) preset.value = presetOf(pending.get(key), currentPresets());
     }
     fieldset.addEventListener('change', (ev) => {
-      if (ev.target === preset) {
-        if (PRESETS[preset.value]) apply(fieldset, PRESETS[preset.value]);
-      } else {
-        preset.value = presetOf(readPreapprovalsControl(fieldset));
+      const presets = currentPresets();
+      if (preset && ev.target === preset) {
+        if (presets[preset.value]) apply(fieldset, presets[preset.value]);
+      } else if (preset) {
+        preset.value = presetOf(readPreapprovalsControl(fieldset), presets);
       }
       if (key) pending.set(key, readPreapprovalsControl(fieldset));
     });

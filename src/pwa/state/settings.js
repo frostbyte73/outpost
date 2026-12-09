@@ -86,9 +86,9 @@ function loadPrReviewers() {
   } catch { return []; }
 }
 
-function loadPreapprovalDefaults() {
+function loadObjectPref(lsKey) {
   try {
-    const v = JSON.parse(localStorage.getItem('cr:preapprovalDefaults') ?? 'null');
+    const v = JSON.parse(localStorage.getItem(lsKey) ?? 'null');
     return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
   } catch { return {}; }
 }
@@ -104,7 +104,8 @@ const store = createStore({
   improverAutoApply: loadImproverAutoApply(),
   prReviewIntake: loadPrReviewIntake(),
   prReviewers: loadPrReviewers(),
-  preapprovalDefaults: loadPreapprovalDefaults(),
+  preapprovalDefaults: loadObjectPref('cr:preapprovalDefaults'),
+  preapprovalPresets: loadObjectPref('cr:preapprovalPresets'),
   acceptEdits: false,
   modePopoverOpen: false,
   pushPermission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
@@ -182,11 +183,15 @@ function applyPrReviewers(v) {
 }
 
 // The daemon validates and enforces these; the mirror only seeds the Settings form and step cards.
-function applyPreapprovalDefaults(v) {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return;
-  try { localStorage.setItem('cr:preapprovalDefaults', JSON.stringify(v)); } catch {}
-  store.set((s) => ({ ...s, preapprovalDefaults: v }));
+function objectPrefApplier(key) {
+  return (v) => {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) return;
+    try { localStorage.setItem(`cr:${key}`, JSON.stringify(v)); } catch {}
+    store.set((s) => ({ ...s, [key]: v }));
+  };
 }
+const applyPreapprovalDefaults = objectPrefApplier('preapprovalDefaults');
+const applyPreapprovalPresets = objectPrefApplier('preapprovalPresets');
 
 register({ key: 'theme', apply: applyTheme, current: () => store.get().theme });
 register({ key: 'mode', apply: applyMode, current: () => store.get().mode });
@@ -199,6 +204,7 @@ register({ key: 'improverAutoApply', apply: applyImproverAutoApply, current: () 
 register({ key: 'prReviewIntake', apply: applyPrReviewIntake, current: () => store.get().prReviewIntake });
 register({ key: 'prReviewers', apply: applyPrReviewers, current: () => store.get().prReviewers });
 register({ key: 'preapprovalDefaults', apply: applyPreapprovalDefaults, current: () => store.get().preapprovalDefaults });
+register({ key: 'preapprovalPresets', apply: applyPreapprovalPresets, current: () => store.get().preapprovalPresets });
 
 export const settings = {
   get: store.get,
@@ -254,6 +260,13 @@ export const settings = {
     applyPreapprovalDefaults(v);
     const ok = await push('preapprovalDefaults', v);
     if (!ok) applyPreapprovalDefaults(prev);
+    return ok;
+  },
+  async setPreapprovalPresets(v) {
+    const prev = store.get().preapprovalPresets;
+    applyPreapprovalPresets(v);
+    const ok = await push('preapprovalPresets', v);
+    if (!ok) applyPreapprovalPresets(prev);
     return ok;
   },
   applyLaunchConcurrency,

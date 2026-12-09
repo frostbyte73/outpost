@@ -1,8 +1,10 @@
 import type { Server } from '../server.js';
 import type { PreferencesStore } from '../storage/preferences-store.js';
-import { readJsonBody } from './util.js';
+import { isPlainObject, readJsonBody } from './util.js';
 import { parsePreapprovals } from '../work/preapprovals.js';
 import { isReviewerEntry } from '../git/pr-reviewers.js';
+
+const PRESET_NAMES = ['gated', 'routine', 'personal'];
 
 export interface PreferencesRoutesDeps {
   preferencesStore: PreferencesStore;
@@ -33,6 +35,14 @@ export function registerPreferencesRoutes(server: Server, deps: PreferencesRoute
         return;
       }
     }
+    if (Object.prototype.hasOwnProperty.call(body, 'preapprovalPresets')) {
+      const error = presetsError(body.preapprovalPresets);
+      if (error) {
+        res.statusCode = 400;
+        res.end(error);
+        return;
+      }
+    }
     if (Object.prototype.hasOwnProperty.call(body, 'improverAutoApply') && typeof body.improverAutoApply !== 'boolean') {
       res.statusCode = 400;
       res.end('improverAutoApply must be a boolean');
@@ -54,4 +64,14 @@ export function registerPreferencesRoutes(server: Server, deps: PreferencesRoute
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify(merged));
   });
+}
+
+function presetsError(raw: unknown): string | undefined {
+  if (!isPlainObject(raw)) return 'preapprovalPresets must be an object';
+  for (const [name, value] of Object.entries(raw)) {
+    if (!PRESET_NAMES.includes(name)) return `unknown preapprovals preset ${JSON.stringify(name)}`;
+    const pre = parsePreapprovals(value);
+    if (!pre.ok) return `preapprovalPresets.${name}: ${pre.error}`;
+  }
+  return undefined;
 }
