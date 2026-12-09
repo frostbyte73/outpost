@@ -23,7 +23,7 @@ import { getHeader as getGitHeader } from '../state/git.js';
 import { sendApprovalModeSet } from './session-view/session-ws.js';
 import { escapeHtml } from '../util.js';
 import { renderListRoot, renderList as renderListShape, renderDrillIn, renderSessionShape } from './mobile-shell/header.js';
-import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, deleteSession } from './session-view/session-actions.js';
+import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, unarchiveSession, deleteSession } from './session-view/session-actions.js';
 import { promoteSessionToJob } from '../app-bridge.js';
 import { deriveSkillLabel } from '../vm/sessions.js';
 import { confirmInSheet } from './sheet-utils.js';
@@ -87,6 +87,7 @@ async function handleSessionMenuAction(action, sessionId) {
     if (ok) _deps.leaveSession();
     return;
   }
+  if (action === 'unarchive') { await unarchiveSession(sessionId); return; }
   if (action === 'delete') {
     const ok = await deleteSession(sessionId, confirmInSheet);
     if (ok) _deps.leaveSession();
@@ -130,7 +131,7 @@ function buildSessionHeader() {
     shape.els.diffBtn.hidden = !info.diffable;
     const items = [{ action: 'promote', label: 'Promote to tracked' }];
     if (info.diffable) items.push({ action: 'diff', label: 'Open diff' });
-    if (!info.archived) items.push({ action: 'archive', label: 'Archive' });
+    items.push(info.archived ? { action: 'unarchive', label: 'Unarchive' } : { action: 'archive', label: 'Archive' });
     items.push({ action: 'delete', label: 'Delete', danger: true });
     const menuKey = items.map((i) => i.action).join(',');
     if (menuKey !== lastMenuKey) { shape.renderMenuItems(items); lastMenuKey = menuKey; }

@@ -103,6 +103,20 @@ export async function archiveSession(sessionId, confirm = defaultConfirm, { repo
   return true;
 }
 
+// Puts an archived session back in the list. Returns true on success; the
+// header re-renders from the refreshed projects list, so callers just wait.
+export async function unarchiveSession(sessionId, { reportError = (m) => window.alert(m) } = {}) {
+  try {
+    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/unarchive`, { method: 'POST' });
+    if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  } catch (e) {
+    reportError(`Unarchive failed: ${e.message}`);
+    return false;
+  }
+  await refreshSessions();
+  return true;
+}
+
 // Returns true when the session was deleted so callers can leave the (now
 // gone) session view on their own layout's terms.
 export async function deleteSession(sessionId, confirm = defaultConfirm) {

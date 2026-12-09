@@ -680,6 +680,90 @@ describe('SessionStore — worktree merge', () => {
     expect(sess?.archived).toBe(true);
   });
 
+  it('an unarchive after the archive brings a tombstoned session back, and clearing it archives it again', async () => {
+    const { WorktreeManager } = await import('../../src/git/worktree-manager.js');
+    const { root } = makeRoot();
+    const cwdHost = mkdtempSync(join(tmpdir(), 'ss-unarc-cwd-'));
+    const parentCwd = makeCwd(cwdHost, 'unarcpar');
+    const parentDir = join(root, parentCwd.replace(/\//g, '-'));
+    mkdirSync(parentDir, { recursive: true });
+    writeFileSync(join(parentDir, 'sessunarc.jsonl'),
+      JSON.stringify({ type: 'user', cwd: parentCwd, message: { content: 'archived then restored' } }) + '\n');
+    const wtMgr = new WorktreeManager({ root: mkdtempSync(join(tmpdir(), 'wt-mgr-')), projectsRoot: mkdtempSync(join(tmpdir(), 'wt-proj-')) });
+    wtMgr._testSeedRecord({
+      sessionId: 'sessunarc', projectCwd: parentCwd, worktreePath: '', branch: '', baseBranch: '',
+      createdAt: 100, archivedAt: Date.now() - 1000,
+    });
+    const store = new SessionStore({
+      transcripts: new ClaudeTranscripts(root), worktreeManager: wtMgr,
+      sessionMetaDir: mkdtempSync(join(tmpdir(), 'ss-unarc-meta-')),
+    });
+    const archived = () => store.listProjects().find((p) => p.cwd === parentCwd)!.sessions.find((s) => s.id === 'sessunarc')!.archived;
+    expect(archived()).toBe(true);
+
+    store.writeUnarchivedAt('sessunarc', Date.now());
+    expect(archived()).toBeUndefined();
+    // The tombstone itself is left alone: the engine reads it as "this worktree is gone".
+    expect(wtMgr.get('sessunarc')?.archivedAt).toBeGreaterThan(0);
+
+    store.writeUnarchivedAt('sessunarc', null);
+    expect(archived()).toBe(true);
+  });
+
+  it('an unarchived worktree session loses its dead worktree annotations', async () => {
+    const { WorktreeManager } = await import('../../src/git/worktree-manager.js');
+    const { root } = makeRoot();
+    const cwdHost = mkdtempSync(join(tmpdir(), 'ss-unarc-wt-'));
+    const parentCwd = makeCwd(cwdHost, 'wtpar');
+    mkdirSync(join(root, parentCwd.replace(/\//g, '-')), { recursive: true });
+    writeFileSync(join(root, parentCwd.replace(/\//g, '-'), 'sessparent.jsonl'),
+      JSON.stringify({ type: 'user', cwd: parentCwd, message: { content: 'parent' } }) + '\n');
+    const worktreePath = makeCwd(cwdHost, 'wt-gone');
+    const wtDir = join(root, worktreePath.replace(/\//g, '-'));
+    mkdirSync(wtDir, { recursive: true });
+    writeFileSync(join(wtDir, 'sesswtgone.jsonl'),
+      JSON.stringify({ type: 'user', cwd: worktreePath, message: { content: 'worktree work' } }) + '\n');
+    const wtMgr = new WorktreeManager({ root: mkdtempSync(join(tmpdir(), 'wt-mgr-')), projectsRoot: mkdtempSync(join(tmpdir(), 'wt-proj-')) });
+    wtMgr._testSeedRecord({
+      sessionId: 'sesswtgone', projectCwd: parentCwd, worktreePath, branch: 'outpost/gone', baseBranch: 'main',
+      createdAt: 100, archivedAt: Date.now() - 1000,
+    });
+    const store = new SessionStore({
+      transcripts: new ClaudeTranscripts(root), worktreeManager: wtMgr,
+      sessionMetaDir: mkdtempSync(join(tmpdir(), 'ss-unarc-meta-')),
+    });
+    const row = () => store.listProjects().find((p) => p.cwd === parentCwd)!.sessions.find((s) => s.id === 'sesswtgone')!;
+    expect(row().archived).toBe(true);
+    expect(row().worktreeBranch).toBe('outpost/gone');
+
+    store.writeUnarchivedAt('sesswtgone', Date.now());
+    expect(row().archived).toBeUndefined();
+    expect(row().worktreePath).toBeUndefined();
+    expect(row().worktreeBranch).toBeUndefined();
+  });
+
+  it('an unarchive keeps an idle session out of the 7d auto-archive', async () => {
+    const { root } = makeRoot();
+    const cwdHost = mkdtempSync(join(tmpdir(), 'ss-unarc-stale-'));
+    const cwd = makeCwd(cwdHost, 'stale-restored');
+    const projDir = join(root, cwd.replace(/\//g, '-'));
+    mkdirSync(projDir, { recursive: true });
+    const stalePath = join(projDir, 'sessold.jsonl');
+    writeFileSync(stalePath, JSON.stringify({ type: 'user', cwd, message: { content: 'old' } }) + '\n');
+    const eightDaysAgoSec = (Date.now() - 8 * 24 * 60 * 60 * 1000) / 1000;
+    utimesSync(stalePath, eightDaysAgoSec, eightDaysAgoSec);
+    const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), sessionMetaDir: mkdtempSync(join(tmpdir(), 'ss-unarc-meta-')) });
+    const archived = () => store.listProjects().find((p) => p.cwd === cwd)!.sessions.find((s) => s.id === 'sessold')!.archived;
+    expect(archived()).toBe(true);
+
+    store.writeUnarchivedAt('sessold', Date.now());
+    expect(archived()).toBeUndefined();
+
+    // A restore that is itself past the window doesn't hold it out any longer.
+    store.writeUnarchivedAt('sessold', Date.now() - 8 * 24 * 60 * 60 * 1000);
+    expect(archived()).toBe(true);
+  });
+
   it('stamps archived:true on a session whose mtime is older than the 7d auto-archive window', async () => {
     const { root } = makeRoot();
     const cwdHost = mkdtempSync(join(tmpdir(), 'ss-stale-cwd-'));

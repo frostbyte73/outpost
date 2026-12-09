@@ -120,7 +120,8 @@ html[data-layout="mobile"] .sv-toolbar > :not(.sv-runtime) { display: none; }
 .sv-header-archive:hover,
 .sv-header-menu-btn:hover,
 .sv-header-rail-toggle:hover { color: var(--text); background: var(--bg-elev-2); }
-.sv-header-archive[hidden] { display: none; }
+.sv-header-archive[hidden],
+.sv-header-unarchive[hidden] { display: none; }
 .sv-header-promote .o-kbd,
 .sv-header-archive .o-kbd { margin-left: 6px; }
 .sv-header-rail-toggle { padding: 5px 8px; display: inline-flex; align-items: center; align-self: stretch; }

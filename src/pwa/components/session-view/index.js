@@ -42,7 +42,7 @@ import { renderMeterStrip } from './meter.js';
 import { bindAskCardHandlers } from '../ask-card.js';
 import { submitAskAnswer } from '../ask-flow.js';
 import { inlineApprovalCardHtml, bindApprovalCardHandlers } from './approval-card.js';
-import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, deleteSession } from './session-actions.js';
+import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, unarchiveSession, deleteSession } from './session-actions.js';
 import { loadRuntimeOptions, sessionsApi } from '../../net/sessions.js';
 import { agentsStripHtml, refreshAgentsSheet } from '../agents-sheet/index.js';
 import { refreshTodosSheet } from '../todos-sheet.js';
@@ -73,6 +73,7 @@ function buildSkeleton(mount) {
       <div class="sv-header-actions">
         <button class="sv-header-promote" type="button">Promote to tracked <span class="o-kbd"></span></button>
         <button class="sv-header-archive" type="button" hidden>Archive <span class="o-kbd"></span></button>
+        <button class="o-btn o-btn--default sm sv-header-unarchive" type="button" hidden>Unarchive</button>
         <div class="sv-header-menu-wrap">
           <button class="sv-header-menu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="More actions">⋯</button>
           <div class="sv-header-menu" hidden role="menu"></div>
@@ -146,6 +147,7 @@ function buildSkeleton(mount) {
     headerMetaText: mount.querySelector('.sv-header-meta-text'),
     headerPromote: mount.querySelector('.sv-header-promote'),
     headerArchive: mount.querySelector('.sv-header-archive'),
+    headerUnarchive: mount.querySelector('.sv-header-unarchive'),
     headerPromoteKbd: mount.querySelector('.sv-header-promote .o-kbd'),
     headerArchiveKbd: mount.querySelector('.sv-header-archive .o-kbd'),
     headerMenuBtn: mount.querySelector('.sv-header-menu-btn'),
@@ -296,7 +298,9 @@ function renderHeader(dom, slice, sessionId, meta) {
   if (dom.headerMetaText.textContent !== text) dom.headerMetaText.textContent = text;
   // Rebuilding per paint (every streamed token) drops a tap on an open menu item
   setHtmlIfChanged(dom.headerMenu, headerMenuItemsHtml(sessionId));
-  if (dom.headerArchive) dom.headerArchive.hidden = computeGitInfo(sessionId).archived;
+  const { archived } = computeGitInfo(sessionId);
+  if (dom.headerArchive) dom.headerArchive.hidden = archived;
+  if (dom.headerUnarchive) dom.headerUnarchive.hidden = !archived;
   if (dom.headerPromoteKbd) dom.headerPromoteKbd.textContent = formatCombo(keymap.bindingFor('session.promoteToJob'));
   if (dom.headerArchiveKbd) dom.headerArchiveKbd.textContent = formatCombo(keymap.bindingFor('session.archive'));
   if (meta.onMaximize) return;
@@ -319,6 +323,14 @@ function wireHeader(dom, sessionId, meta) {
   // on the next renderHeader once computeGitInfo reports archived. No nav here;
   // mobile's menu-archive is the one that returns to the list.
   dom.headerArchive?.addEventListener('click', () => archiveSession(sessionId));
+  dom.headerUnarchive?.addEventListener('click', async () => {
+    const btn = dom.headerUnarchive;
+    btn.disabled = true;
+    btn.textContent = 'Unarchiving…';
+    await unarchiveSession(sessionId);
+    btn.disabled = false;
+    btn.textContent = 'Unarchive';
+  });
   if (meta.onMaximize) {
     dom.headerRailToggle.innerHTML = MAXIMIZE_ICON;
     dom.headerRailToggle.title = 'Open full view';

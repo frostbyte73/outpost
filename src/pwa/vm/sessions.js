@@ -1,12 +1,12 @@
 // Sessions-list view-model: flattens the per-project session records into the
-// flat Sessions/Actions/Idle/Recent grouping the redesign's list column needs,
+// flat Sessions/Actions/Idle/Archived grouping the redesign's list column needs,
 // layered on top of session-filter.js's archived-handling (not a replacement
 // for it).
 //
 // The two live groups are every non-idle session (see session-state.js) split by who
 // is driving it — a person ("Sessions") or Outpost running an action on their behalf
-// ("Actions"). "Idle" is the rest, either class; "Recent" is the archived tail
-// revealed by the show-archived toggle.
+// ("Actions"). "Idle" is the rest, either class; the `recent` group is the
+// archived tail, shown as "Archived" when the list's show-archived toggle is on.
 
 import { partitionSessions } from '../session-filter.js';
 import { formatDuration } from '../utils/formatting.js';

@@ -255,3 +255,5 @@ html[data-layout="mobile"] .sess-tab {
   white-space: nowrap;
 }
 html[data-layout="mobile"] .sess-tab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.sess-archived-toggle { display: block; margin: var(--gap-2) auto 0; }
+.sess-archived-toggle[hidden] { display: none; }
