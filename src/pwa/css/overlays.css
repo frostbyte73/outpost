@@ -123,6 +123,17 @@
       color: var(--text-mute);
       margin: 4px 0 var(--gap-6);
     }
+    /* 16px so iOS doesn't zoom the page when the field takes focus. */
+    .confirm-sheet .confirm-input {
+      display: block; width: 100%; box-sizing: border-box;
+      min-height: 44px;
+      margin: 0 0 var(--gap-6);
+      padding: var(--gap-2) var(--gap-3);
+      font: inherit; font-size: 16px;
+      color: var(--text); background: var(--bg);
+      border: 1px solid var(--line); border-radius: var(--r-control);
+    }
+    .confirm-sheet .confirm-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .confirm-actions {
       display: grid;
       grid-template-columns: 1fr 1fr;

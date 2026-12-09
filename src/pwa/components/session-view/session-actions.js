@@ -42,10 +42,8 @@ export function computeGitInfo(sessionId) {
 // Best-effort session name: prefer the live project-list title (kept fresh by
 // loadSessions), fall back to the spawn-time meta the caller mounted us with
 // (covers the gap before a brand-new session's first loadSessions refresh),
-// then the session id. There's no rename endpoint/mechanism anywhere in the
-// backend today (checked routes/sessions.ts) and the authoritative mockups
-// (session-rail.html/sessions-list.html) render `.name` as plain text with no
-// edit affordance — so this is display-only, not an oversight.
+// then the session id. A rename lands here through the projects list, since the
+// daemon folds the user's title into it.
 export function resolveSessionTitle(sessionId, meta) {
   for (const p of sessions.get().projects ?? []) {
     const match = p.sessions?.find((x) => x.id === sessionId);
@@ -73,6 +71,39 @@ export function sessionRunMeta(slice, sessionId) {
 // Desktop path passes no confirm and gets window.confirm; mobile passes
 // sheet-utils' confirmInSheet, which takes the same options object.
 const defaultConfirm = async ({ body }) => window.confirm(body);
+
+// An empty title resets to the derived one. Resolves the title the daemon now
+// lists, so callers report what it confirmed; throws with its refusal text.
+export async function saveSessionTitle(sessionId, title) {
+  const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/title`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+  if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
+  const { title: saved } = await r.json();
+  refreshSessions();
+  return saved;
+}
+
+// Mobile's rename: `prompt` is sheet-utils' promptInSheet, resolving null on cancel.
+export async function renameSession(sessionId, prompt, { reportError = (m) => window.alert(m) } = {}) {
+  const current = resolveSessionTitle(sessionId, null);
+  const next = await prompt({
+    title: 'Rename session',
+    body: 'Leave it empty to go back to the automatic title.',
+    value: current,
+    confirmLabel: 'Rename',
+  });
+  if (next === null || next === undefined || next.trim() === current) return false;
+  try {
+    await saveSessionTitle(sessionId, next);
+  } catch (e) {
+    reportError(`Rename failed: ${e.message}`);
+    return false;
+  }
+  return true;
+}
 
 // Returns true when the session was archived (false on cancel/failure) so
 // callers can navigate away only on success.

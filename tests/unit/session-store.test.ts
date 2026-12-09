@@ -106,6 +106,34 @@ describe('SessionStore', () => {
     expect(plain.title).toContain('Poke around');
   });
 
+  it('a user-set title wins over the action stamp and the transcript, and clearing it restores them', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sstest-rename-root-'));
+    const proj = join(root, '-test-rename');
+    const metaDir = mkdtempSync(join(tmpdir(), 'sstest-rename-meta-'));
+    mkdirSync(proj);
+    const tmp = tmpdir();
+    writeFileSync(join(proj, 'sess-plain.jsonl'),
+      JSON.stringify({ type: 'user', cwd: tmp, message: { content: 'poke around the repo' } }) + '\n');
+    writeFileSync(join(proj, 'sess-orch.jsonl'),
+      JSON.stringify({ type: 'user', cwd: tmp, message: { content: 'orchestrate' } }) + '\n');
+    const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), sessionMetaDir: metaDir });
+    store.writeActionMeta('sess-orch', { action: 'meta.orchestrate', title: 'Ship the login flow' });
+
+    store.writeCustomTitle('sess-plain', 'Repo tour');
+    store.writeCustomTitle('sess-orch', 'Login, take two');
+    const title = (id: string) => store.listProjects()[0]!.sessions.find((s) => s.id === id)!.title;
+    expect(title('sess-plain')).toBe('Repo tour');
+    expect(title('sess-orch')).toBe('Login, take two');
+    expect(store.findSession('sess-plain')!.session.title).toBe('Repo tour');
+    // The action label stays: only the title is the user's.
+    expect(store.listProjects()[0]!.sessions.find((s) => s.id === 'sess-orch')!.actionLabel).toBe('meta.orchestrate');
+
+    store.writeCustomTitle('sess-plain', null);
+    store.writeCustomTitle('sess-orch', null);
+    expect(title('sess-plain')).toContain('Poke around');
+    expect(title('sess-orch')).toBe('Ship the login flow');
+  });
+
   it('carries structured Task* tool_use fields and surfaces their tool_result', () => {
     // The PWA's todos panel is rebuilt from the disk transcript on reload, so session-store
     // has to preserve enough of each Task* tool call to do that: name, input, tool_use_id,

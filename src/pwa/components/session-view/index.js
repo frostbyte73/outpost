@@ -43,6 +43,7 @@ import { bindAskCardHandlers } from '../ask-card.js';
 import { submitAskAnswer } from '../ask-flow.js';
 import { inlineApprovalCardHtml, bindApprovalCardHandlers } from './approval-card.js';
 import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, deleteSession } from './session-actions.js';
+import { startTitleEdit } from './title-edit.js';
 import { loadRuntimeOptions, sessionsApi } from '../../net/sessions.js';
 import { agentsStripHtml, refreshAgentsSheet } from '../agents-sheet/index.js';
 import { refreshTodosSheet } from '../todos-sheet.js';
@@ -65,7 +66,7 @@ function buildSkeleton(mount) {
   mount.innerHTML = `
     <div class="sv-header">
       <span class="sv-header-skill"></span>
-      <span class="sv-header-name"></span>
+      <button type="button" class="sv-header-name" title="Rename"></button>
       <span class="sv-header-meta">
         <span class="sv-header-live" aria-hidden="true" hidden></span>
         <span class="sv-header-meta-text"></span>
@@ -276,6 +277,7 @@ function headerMenuItemsHtml(sessionId) {
   // Archive is a top-level header button (see .sv-header-archive), not a menu
   // item — the ⋯ menu keeps only diff + the destructive delete.
   const items = [];
+  items.push(`<button type="button" class="sv-header-menu-item" data-action="rename">Rename</button>`);
   if (diffable) items.push(`<button type="button" class="sv-header-menu-item" data-action="open-diff">Open diff</button>`);
   items.push(`<button type="button" class="sv-header-menu-item sv-header-menu-item-danger" data-action="delete">Delete</button>`);
   return items.join('');
@@ -319,6 +321,7 @@ function wireHeader(dom, sessionId, meta) {
   // on the next renderHeader once computeGitInfo reports archived. No nav here;
   // mobile's menu-archive is the one that returns to the list.
   dom.headerArchive?.addEventListener('click', () => archiveSession(sessionId));
+  dom.headerName?.addEventListener('click', () => startTitleEdit(dom.headerName, sessionId));
   if (meta.onMaximize) {
     dom.headerRailToggle.innerHTML = MAXIMIZE_ICON;
     dom.headerRailToggle.title = 'Open full view';
@@ -338,7 +341,8 @@ function wireHeader(dom, sessionId, meta) {
     if (!btn) return;
     closeHeaderMenu(dom);
     const action = btn.dataset.action;
-    if (action === 'open-diff') openDiffForSession(sessionId);
+    if (action === 'rename') startTitleEdit(dom.headerName, sessionId);
+    else if (action === 'open-diff') openDiffForSession(sessionId);
     else if (action === 'delete') deleteSession(sessionId).then((ok) => { if (ok) nav.select('sessions', null); });
   });
   const onOutsideClick = (e) => {

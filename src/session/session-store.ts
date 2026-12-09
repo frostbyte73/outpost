@@ -87,6 +87,17 @@ export class SessionStore {
     this.mergeSessionMeta(sessionId, meta);
   }
 
+  // A title the user chose. Kept apart from the action stamp's `title` so clearing it falls
+  // back to that stamp (or the transcript-derived title) instead of losing it.
+  writeCustomTitle(sessionId: string, title: string | null): void {
+    this.mergeSessionMeta(sessionId, { customTitle: title ?? undefined }, true);
+  }
+
+  private readCustomTitle(id: string): string | null {
+    const title = this.readSessionMeta(id)?.customTitle;
+    return typeof title === 'string' && title ? title : null;
+  }
+
   // The per-session vars the daemon spawned this session with (`OUTPOST_ENVELOPE` and its
   // job/step ids). Persisted because the respawn is not always the daemon's: the PWA attaching
   // to an idle-reaped session respawns it with no env of its own, and sendOrResume then finds
@@ -242,7 +253,9 @@ export class SessionStore {
       // (whose first turn is a bare `/action <uuid>` slash command → a UUID or "Untitled").
       sessions: p.sessions.map((s) => {
         const meta = this.readActionMeta(s.id);
-        return meta ? { ...s, title: meta.title || s.title, sessionClass: 'action' as const, actionLabel: meta.action } : s;
+        const stamped = meta ? { ...s, title: meta.title || s.title, sessionClass: 'action' as const, actionLabel: meta.action } : s;
+        const custom = this.readCustomTitle(s.id);
+        return custom ? { ...stamped, title: custom } : stamped;
       }),
       isGitRepo: this.isGitRepo(p.cwd),
       source: 'claude' as const,
@@ -459,7 +472,7 @@ export class SessionStore {
     const original = history.segments[0]!;
     const path = join(this.segmentProjectDir(original), `${id}.jsonl`);
     return { cwd: history.cwd, projectDir,
-      session: { id, title: this.readActionMeta(id)?.title || history.title, lastModified, path } };
+      session: { id, title: this.readCustomTitle(id) || this.readActionMeta(id)?.title || history.title, lastModified, path } };
   }
 
   private segmentProjectDir(segment: TranscriptSegment): string {

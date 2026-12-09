@@ -22,6 +22,13 @@ const GAVE_WHEEL = 'The user has handed control back. Autopilot resumes. State i
   + 'what changed as a result of the conversation, then carry on with your work and report '
   + 'your move as usual.';
 
+const MAX_TITLE_CHARS = 120;
+
+// Control characters (newlines included) would break the one-line title rows.
+function normalizeTitle(raw: string): string {
+  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 export interface SessionsRoutesDeps {
   sessionStore: SessionStore;
   manager: SessionManager;
@@ -244,6 +251,25 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ projects, pending }));
+  });
+
+  // An empty title clears the user's choice, so the derived title comes back.
+  server.route('PUT', '/api/sessions/:id/title', async (req, res) => {
+    const id = /^\/api\/sessions\/([\w-]+)\/title$/.exec(req.url ?? '')?.[1];
+    if (!id || !sessionStore.findSession(id)) { res.statusCode = 404; res.end('Session not found'); return; }
+    const body = await readJsonObject<{ title?: unknown }>(req, res);
+    if (!body) return;
+    if (typeof body.title !== 'string') { res.statusCode = 400; res.end('title (string) required'); return; }
+    const title = normalizeTitle(body.title);
+    if (title.length > MAX_TITLE_CHARS) { res.statusCode = 400; res.end(`title must be at most ${MAX_TITLE_CHARS} characters`); return; }
+    try {
+      sessionStore.writeCustomTitle(id, title || null);
+    } catch (error) {
+      res.statusCode = 500; res.end((error as Error).message); return;
+    }
+    deps.notify({ type: 'sessions_changed' });
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ title: sessionStore.findSession(id)?.session.title ?? title }));
   });
 
   server.route('GET', '/api/sessions/:id/messages', (req, res) => {
