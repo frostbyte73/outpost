@@ -82,7 +82,7 @@ export async function saveSessionTitle(sessionId, title) {
   });
   if (!r.ok) throw new Error((await r.text()) || `HTTP ${r.status}`);
   const { title: saved } = await r.json();
-  refreshSessions();
+  await refreshSessions();
   return saved;
 }
 

@@ -154,7 +154,8 @@ export class SessionStore {
 
   appendSegment(id: string, segment: TranscriptSegment, cwd: string): void {
     const existing = this.readHistory(id);
-    const legacy = existing ? undefined : this.findSession(id);
+    // The history keeps the automatic title, so clearing a custom one can still fall back to it
+    const legacy = existing ? undefined : this.findSession(id, false);
     const originalRuntime = this.readRuntime(id) ?? 'claude';
     const nativeId = originalRuntime === 'claude' ? id : this.readNativeSessionId(id) ?? undefined;
     const original: TranscriptSegment | undefined = legacy
@@ -230,7 +231,7 @@ export class SessionStore {
   // session id back to the dir its transcript physically lives in (findSession, and thus
   // readItems/delete/subagents) rely on entries staying 1:1 with dirs. Collapsing here would
   // hand back a representative projectDir that's wrong for any session merged in from a sibling dir.
-  private scanProjectDirs(): ProjectInfo[] {
+  private scanProjectDirs(withCustomTitles = true): ProjectInfo[] {
     // Include tombstoned worktree paths so their transcripts survive archive/remove (folded under parent later).
     const knownWorktreePaths = new Set<string>();
     for (const rec of this.worktreeManager?.list() ?? []) {
@@ -254,7 +255,7 @@ export class SessionStore {
       sessions: p.sessions.map((s) => {
         const meta = this.readActionMeta(s.id);
         const stamped = meta ? { ...s, title: meta.title || s.title, sessionClass: 'action' as const, actionLabel: meta.action } : s;
-        const custom = this.readCustomTitle(s.id);
+        const custom = withCustomTitles && this.readCustomTitle(s.id);
         return custom ? { ...stamped, title: custom } : stamped;
       }),
       isGitRepo: this.isGitRepo(p.cwd),
@@ -390,13 +391,13 @@ export class SessionStore {
     return projects;
   }
 
-  findSession(id: string): SessionLocation | null {
+  findSession(id: string, withCustomTitle = true): SessionLocation | null {
     const history = this.readHistory(id);
     if (history) return this.segmentedLocation(id, history);
     // Use the per-dir scan so a session resolves to the physical dir its transcript lives in, never a
     // cwd-collapsed representative — otherwise a session merged in from a sibling dir would resolve
     // to the wrong projectDir and readItems/delete would target a file that isn't there.
-    for (const p of this.scanProjectDirs()) {
+    for (const p of this.scanProjectDirs(withCustomTitle)) {
       const match = p.sessions.find((s) => s.id === id);
       if (match) return { projectDir: p.projectDir, cwd: p.cwd, session: match };
     }

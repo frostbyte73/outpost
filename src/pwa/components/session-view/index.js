@@ -964,6 +964,8 @@ export function mountSessionView(mount, sessionId, meta = {}) {
   };
   const unsubSubagents = subagents.subscribe(scheduleAgents);
   const unsubSessions = sessions.subscribe(scheduleAgents);
+  // A rename made elsewhere reaches this session only through the projects list
+  const unsubSessionsHeader = sessions.subscribe(() => renderHeader(dom, sessions.getSlice(sessionId), sessionId, meta));
   // Cheap: only the conn banner + send-muting react to conn changes.
   const unsubConn = conn.subscribe(paintConn);
   // Header's rail-toggle glyph and menu (diffable/archived) depend on nav —
@@ -1009,6 +1011,7 @@ export function mountSessionView(mount, sessionId, meta = {}) {
       unsubApprovals();
       unsubSubagents();
       unsubSessions();
+      unsubSessionsHeader();
       unsubConn();
       unsubNavHeader();
       unsubUsage();

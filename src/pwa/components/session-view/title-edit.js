@@ -1,7 +1,4 @@
-// Desktop click-to-rename for the session header's title: the title button
-// swaps for an input in place (same shape as the cockpit's pinned-section
-// rename). Enter or blur saves, Escape cancels, an empty value resets to the
-// automatic title. Kept out of index.js, which is already past its size budget.
+// Desktop click-to-rename for the session header's title
 
 import { resolveSessionTitle, saveSessionTitle } from './session-actions.js';
 
@@ -26,16 +23,17 @@ export function startTitleEdit(nameBtn, sessionId) {
 
   let saving = false;
   let done = false;
-  const close = () => {
+  // A blur save resolves after the user has moved on, so only the keyboard paths take focus back
+  const close = (refocus) => {
     done = true;
     input.remove();
     status.remove();
     nameBtn.hidden = false;
-    nameBtn.focus();
+    if (refocus) nameBtn.focus();
   };
-  const commit = async () => {
+  const commit = async (refocus) => {
     if (done || saving) return;
-    if (input.value.trim() === current) { close(); return; }
+    if (input.value.trim() === current) { close(refocus); return; }
     saving = true;
     input.disabled = true;
     status.hidden = false;
@@ -43,21 +41,21 @@ export function startTitleEdit(nameBtn, sessionId) {
     status.textContent = 'Saving…';
     try {
       nameBtn.textContent = await saveSessionTitle(sessionId, input.value);
-      close();
+      close(refocus);
     } catch (e) {
       // Keep what they typed so they can fix it and retry.
       saving = false;
       input.disabled = false;
       status.dataset.tone = 'danger';
       status.textContent = `Rename failed: ${e.message}`;
-      input.focus();
+      if (refocus) input.focus();
     }
   };
   input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commit(); }
-    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!saving) close(); }
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); commit(true); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (!saving) close(true); }
   });
-  input.addEventListener('blur', () => { if (status.dataset.tone !== 'danger') commit(); });
+  input.addEventListener('blur', () => { if (status.dataset.tone !== 'danger') commit(false); });
   input.focus();
   input.select();
 }
