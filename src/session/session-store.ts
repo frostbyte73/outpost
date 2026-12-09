@@ -38,13 +38,15 @@ export function segmentItem(item: CanonicalItem, logicalId: string, segmentId: s
   return { ...item, id, ...('messageId' in item && item.messageId ? { messageId: `${segmentId}:${item.messageId}` } : {}) };
 }
 
-function stampAutoArchived(projects: ProjectInfo[]): void {
+// Idle time counts from the later of the last activity and an unarchive, so a session the
+// user brings back stays out of the archive for a full window even if they never touch it.
+function stampAutoArchived(projects: ProjectInfo[], unarchivedAt: (id: string) => number): void {
   const ageCutoff = Date.now() - AUTO_ARCHIVE_WINDOW_MS;
   for (const p of projects) {
     for (let i = 0; i < p.sessions.length; i++) {
       const s = p.sessions[i]!;
       if (s.archived) continue;
-      if (s.lastModified < ageCutoff && !s.worktreePath) {
+      if (s.lastModified < ageCutoff && !s.worktreePath && unarchivedAt(s.id) < ageCutoff) {
         p.sessions[i] = { ...s, archived: true };
       }
     }
@@ -85,6 +87,16 @@ export class SessionStore {
   // session id, so it's independent of the runtime's own history layout.
   writeActionMeta(sessionId: string, meta: { action: string; title: string }): void {
     this.mergeSessionMeta(sessionId, meta);
+  }
+
+  // Brings an archived session back into the list; `null` clears it so archiving again sticks.
+  writeUnarchivedAt(sessionId: string, at: number | null): void {
+    this.mergeSessionMeta(sessionId, { unarchivedAt: at ?? undefined }, at !== null);
+  }
+
+  private unarchivedAt(id: string): number {
+    const at = this.readSessionMeta(id)?.unarchivedAt;
+    return typeof at === 'number' ? at : 0;
   }
 
   // The per-session vars the daemon spawned this session with (`OUTPOST_ENVELOPE` and its
@@ -303,7 +315,7 @@ export class SessionStore {
     const raw = this.scanRawProjects();
     if (!this.worktreeManager) {
       raw.sort((a, b) => b.lastModified - a.lastModified);
-      stampAutoArchived(raw);
+      stampAutoArchived(raw, (id) => this.unarchivedAt(id));
       return this.stampInternal(raw);
     }
 
@@ -313,9 +325,14 @@ export class SessionStore {
       if (!rec.worktreePath) continue;
       worktreeByCwd.set(rec.worktreePath, rec);
     }
+    // The worktree index keeps `archivedAt` for good, since the engine reads it as "the worktree
+    // is gone". An unarchive after it is what puts the session back in the list.
     const archivedSessionIds = new Set<string>();
+    const restoredSessionIds = new Set<string>();
     for (const rec of this.worktreeManager.list()) {
-      if (rec.archivedAt) archivedSessionIds.add(rec.sessionId);
+      if (!rec.archivedAt) continue;
+      if (this.unarchivedAt(rec.sessionId) > rec.archivedAt) restoredSessionIds.add(rec.sessionId);
+      else archivedSessionIds.add(rec.sessionId);
     }
 
     const parents = new Map<string, ProjectInfo>();
@@ -357,13 +374,18 @@ export class SessionStore {
 
     for (const p of parents.values()) {
       for (let i = 0; i < p.sessions.length; i++) {
-        if (archivedSessionIds.has(p.sessions[i]!.id)) {
-          p.sessions[i] = { ...p.sessions[i]!, archived: true };
+        const s = p.sessions[i]!;
+        if (archivedSessionIds.has(s.id)) {
+          p.sessions[i] = { ...s, archived: true };
+        } else if (restoredSessionIds.has(s.id)) {
+          // Archiving deleted its worktree and branch, so it reopens in the project checkout.
+          const { worktreePath: _path, worktreeBranch: _branch, ...rest } = s;
+          p.sessions[i] = rest;
         }
       }
       p.sessions.sort((a, b) => b.lastModified - a.lastModified);
     }
-    stampAutoArchived([...parents.values()]);
+    stampAutoArchived([...parents.values()], (id) => this.unarchivedAt(id));
 
     const out = [...parents.values()];
     out.sort((a, b) => b.lastModified - a.lastModified);

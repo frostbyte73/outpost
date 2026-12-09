@@ -295,8 +295,26 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
     await manager.close(id);
     const found = sessionStore.findSession(id);
     await worktreeManager.archive(id, found?.cwd);
+    // A session unarchived before keeps its old worktree tombstone, which archive() leaves as is.
+    sessionStore.writeUnarchivedAt(id, null);
     latestStatuslineBySession.delete(id);
     console.log(`[api] archive session ${id.slice(0,8)} (worktree removed, JSONL kept)`);
+    res.statusCode = 204;
+    res.end();
+  });
+
+  // Puts the session back in the list. A worktree session's worktree and branch were deleted
+  // when it was archived, so it comes back as a session in the project's own checkout.
+  server.route('POST', '/api/sessions/:id/unarchive', (req, res) => {
+    const id = /^\/api\/sessions\/([\w-]+)\/unarchive$/.exec(req.url ?? '')?.[1];
+    if (!id || !sessionStore.findSession(id)) { res.statusCode = 404; res.end('Session not found'); return; }
+    try {
+      sessionStore.writeUnarchivedAt(id, Date.now());
+    } catch (error) {
+      res.statusCode = 500; res.end((error as Error).message); return;
+    }
+    deps.notify({ type: 'sessions_changed' });
+    console.log(`[api] unarchive session ${id.slice(0,8)}`);
     res.statusCode = 204;
     res.end();
   });
