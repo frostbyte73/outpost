@@ -54,3 +54,52 @@ test('PUT /api/sessions/:id/title refuses bad input and unknown sessions', async
   expect(missing.status()).toBe(404);
   expect(await listedTitle(request, daemon.baseUrl)).toBe('Seeded rename session');
 });
+
+test('clicking the header title renames the session in place', async ({ daemon, outpostPage: page }) => {
+  await expect.poll(() => listedTitle(page.request, daemon.baseUrl)).toBeDefined();
+  await page.locator('.o-sidebar-item[data-surface="sessions"]').click();
+  await page.locator(`.sess-card[data-session-id="${SESSION_ID}"]`).click();
+  const name = page.locator('.sv-header-name');
+  await expect(name).toHaveText('Seeded rename session');
+
+  await name.click();
+  const input = page.locator('.sv-header-name-input');
+  await expect(input).toBeFocused();
+  await input.fill('Header rename');
+  await input.press('Enter');
+
+  await expect(input).toHaveCount(0);
+  await expect(name).toHaveText('Header rename');
+  expect(await listedTitle(page.request, daemon.baseUrl)).toBe('Header rename');
+
+  // Escape leaves the title as it was.
+  await name.click();
+  await input.fill('Not this');
+  await input.press('Escape');
+  await expect(name).toHaveText('Header rename');
+  expect(await listedTitle(page.request, daemon.baseUrl)).toBe('Header rename');
+});
+
+test.describe('mobile', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test('Rename in the header menu opens the rename sheet; the title itself is not a tap target', async ({ daemon, outpostPage: page }) => {
+    await expect.poll(() => listedTitle(page.request, daemon.baseUrl)).toBeDefined();
+    await page.goto(`${daemon.baseUrl}/?session=${SESSION_ID}`);
+    const title = page.locator('.mh-session-title');
+    await expect(title).toHaveText('Seeded rename session', { timeout: 10_000 });
+
+    await title.tap();
+    await expect(page.locator('#confirm-sheet')).toHaveCount(0);
+
+    await page.locator('#header [data-action="menu"]').tap();
+    await page.locator('.mh-menu-item[data-action="rename"]').tap();
+    const input = page.locator('#confirm-sheet .confirm-input');
+    await expect(input).toHaveValue('Seeded rename session');
+    await input.fill('From my phone');
+    await page.locator('#confirm-sheet .confirm-primary').tap();
+
+    await expect(title).toHaveText('From my phone');
+    expect(await listedTitle(page.request, daemon.baseUrl)).toBe('From my phone');
+  });
+});

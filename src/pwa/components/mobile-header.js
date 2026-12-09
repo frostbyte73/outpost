@@ -23,10 +23,10 @@ import { getHeader as getGitHeader } from '../state/git.js';
 import { sendApprovalModeSet } from './session-view/session-ws.js';
 import { escapeHtml } from '../util.js';
 import { renderListRoot, renderList as renderListShape, renderDrillIn, renderSessionShape } from './mobile-shell/header.js';
-import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, deleteSession } from './session-view/session-actions.js';
+import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, deleteSession, renameSession } from './session-view/session-actions.js';
 import { promoteSessionToJob } from '../app-bridge.js';
 import { deriveSkillLabel } from '../vm/sessions.js';
-import { confirmInSheet } from './sheet-utils.js';
+import { confirmInSheet, promptInSheet } from './sheet-utils.js';
 
 // Was settings-sheet.js's wrapper around settings.setAcceptEdits — that sheet
 // is gone (settings-surface replaced it) but this mutation is still driven
@@ -82,6 +82,7 @@ export function setHeader(mode, opts) {
 async function handleSessionMenuAction(action, sessionId) {
   if (action === 'promote') { promoteSessionToJob(sessionId); return; }
   if (action === 'diff') { _deps.openDiffOverlay({ sessionId }); return; }
+  if (action === 'rename') { await renameSession(sessionId, promptInSheet); return; }
   if (action === 'archive') {
     const ok = await archiveSession(sessionId, confirmInSheet);
     if (ok) _deps.leaveSession();
@@ -128,7 +129,7 @@ function buildSessionHeader() {
     if (shape.els.stateText.textContent !== text) shape.els.stateText.textContent = text;
 
     shape.els.diffBtn.hidden = !info.diffable;
-    const items = [{ action: 'promote', label: 'Promote to tracked' }];
+    const items = [{ action: 'promote', label: 'Promote to tracked' }, { action: 'rename', label: 'Rename' }];
     if (info.diffable) items.push({ action: 'diff', label: 'Open diff' });
     if (!info.archived) items.push({ action: 'archive', label: 'Archive' });
     items.push({ action: 'delete', label: 'Delete', danger: true });

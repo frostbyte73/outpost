@@ -43,7 +43,9 @@ html[data-layout="mobile"] .sv-header { display: none; }
   flex: none;
 }
 .sv-header-skill.free { color: var(--text-mute); background: var(--bg-elev-2); }
+/* Reads as the title, not a button; the ghost hover fill (§7.1) says it's clickable. */
 .sv-header-name {
+  font: inherit;
   font-size: 15px;
   font-weight: 500;
   color: var(--text);
@@ -51,7 +53,36 @@ html[data-layout="mobile"] .sv-header { display: none; }
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-control);
+  padding: 2px var(--gap-1);
+  margin: 0 calc(-1 * var(--gap-1));
+  cursor: text;
+  transition: background var(--dur-1) var(--ease);
 }
+.sv-header-name:hover { background: var(--bg-elev-2); }
+.sv-header-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sv-header-name[hidden] { display: none; }
+.sv-header-name-input {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  padding: 2px var(--gap-1);
+  margin: 0 calc(-1 * var(--gap-1));
+  min-width: 0;
+  width: 32ch;
+  max-width: 100%;
+}
+.sv-header-name-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sv-header-name-status { font-size: 12px; color: var(--text-dim); white-space: nowrap; }
+.sv-header-name-status[data-tone="danger"] { color: var(--danger); }
+.sv-header-name-status[hidden] { display: none; }
 .sv-header-meta {
   font-size: 12px;
   color: var(--text-dim);

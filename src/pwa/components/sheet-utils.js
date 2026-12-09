@@ -89,17 +89,32 @@ export function pinSheetBelowHeader(sheet, opts) {
 // or dismiss (backdrop tap, swipe-down, Escape key). One confirm sheet at a time; if
 // another opens while one is up, the first resolves false.
 export function confirmInSheet({ title, body, confirmLabel, danger }) {
+  return openConfirmSheet({ title, body, confirmLabel, danger, role: 'alertdialog', cancelValue: false, confirmValue: () => true });
+}
+
+// Themed replacement for window.prompt(): resolves the entered text on confirm
+// (Enter submits too) and null on cancel or dismiss, like prompt() does.
+export function promptInSheet({ title, body, value, confirmLabel, maxLength = 120 }) {
+  return openConfirmSheet({
+    title, body, confirmLabel, role: 'dialog', cancelValue: null,
+    inputValue: value ?? '', maxLength,
+    confirmValue: (sheet) => sheet.querySelector('.confirm-input').value,
+  });
+}
+
+function openConfirmSheet({ title, body, confirmLabel, danger, role, cancelValue, confirmValue, inputValue, maxLength }) {
   return new Promise((resolve) => {
     const existing = document.getElementById('confirm-sheet');
     if (existing) existing.dispatchEvent(new CustomEvent('outpost-confirm-cancel'));
 
+    const hasInput = inputValue !== undefined;
     const backdrop = document.createElement('div');
     backdrop.className = 'sheet-backdrop confirm-sheet-backdrop';
     backdrop.id = 'confirm-sheet-backdrop';
     const sheet = document.createElement('aside');
     sheet.className = 'sheet confirm-sheet';
     sheet.id = 'confirm-sheet';
-    sheet.setAttribute('role', 'alertdialog');
+    sheet.setAttribute('role', role);
     sheet.setAttribute('aria-modal', 'true');
     sheet.setAttribute('aria-label', title);
     sheet.innerHTML = `
@@ -109,11 +124,14 @@ export function confirmInSheet({ title, body, confirmLabel, danger }) {
         <button class="sheet-close" id="confirm-sheet-close" aria-label="Cancel">✕</button>
       </div>
       <div class="confirm-body">${escapeHtml(body)}</div>
+      ${hasInput ? `<input class="confirm-input" type="text" maxlength="${Number(maxLength) || 120}" aria-label="${escapeHtml(title)}">` : ''}
       <div class="confirm-actions">
         <button class="cancel" type="button">Cancel</button>
         <button class="${danger ? 'confirm-danger' : 'confirm-primary'}" type="button">${escapeHtml(confirmLabel || 'Confirm')}</button>
       </div>
     `;
+    const input = sheet.querySelector('.confirm-input');
+    if (input) input.value = inputValue;
     document.body.appendChild(backdrop);
     document.body.appendChild(sheet);
     requestAnimationFrame(() => {
@@ -121,7 +139,8 @@ export function confirmInSheet({ title, body, confirmLabel, danger }) {
       sheet.classList.add('open');
     });
     pinSheetBelowHeader(sheet);
-    noteSheetOpen(() => finish(false));
+    noteSheetOpen(() => finish(cancelValue));
+    if (input) { input.focus(); input.select(); }
 
     let settled = false;
     const finish = (result) => {
@@ -137,15 +156,18 @@ export function confirmInSheet({ title, body, confirmLabel, danger }) {
       }, 380);
       resolve(result);
     };
-    const onKey = (e) => { if (e.key === 'Escape') finish(false); };
+    const onKey = (e) => { if (e.key === 'Escape') finish(cancelValue); };
     document.addEventListener('keydown', onKey);
+    input?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); finish(confirmValue(sheet)); }
+    });
 
-    sheet.addEventListener('outpost-confirm-cancel', () => finish(false));
-    backdrop.onclick = () => finish(false);
-    sheet.querySelector('#confirm-sheet-close').onclick = () => finish(false);
-    sheet.querySelector('.cancel').onclick = () => finish(false);
-    sheet.querySelector('.confirm-danger, .confirm-primary').onclick = () => finish(true);
-    makeSheetDismissible(sheet, () => finish(false));
+    sheet.addEventListener('outpost-confirm-cancel', () => finish(cancelValue));
+    backdrop.onclick = () => finish(cancelValue);
+    sheet.querySelector('#confirm-sheet-close').onclick = () => finish(cancelValue);
+    sheet.querySelector('.cancel').onclick = () => finish(cancelValue);
+    sheet.querySelector('.confirm-danger, .confirm-primary').onclick = () => finish(confirmValue(sheet));
+    makeSheetDismissible(sheet, () => finish(cancelValue));
   });
 }
 
