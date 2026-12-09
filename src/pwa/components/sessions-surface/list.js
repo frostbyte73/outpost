@@ -1,6 +1,6 @@
 // Sessions list column: header · filter (shell.focusFilter, via the shared
 // .o-list-filter class the global keymap already targets) · tabs ·
-// Sessions/Actions/Idle/Recent groups · rich cards. Replaces the per-project
+// Sessions/Actions/Idle groups, plus Archived behind a toggle · rich cards. Replaces the per-project
 // accordion of the legacy shell/list-sessions.js with the state-grouped list the
 // redesign calls for (sessions-list.html is authoritative).
 //
@@ -33,6 +33,7 @@ const TABS = [
 ];
 
 const TAB_KEY = 'op:sessions:tab';
+const SHOW_ARCHIVED_KEY = 'op:sessions:showArchived';
 const TAB_KEYS = new Set(TABS.map((t) => t.key));
 
 // Section order, top to bottom; `group` keys into sessionGroups()'s return.
@@ -40,7 +41,7 @@ const SECTIONS = [
   { label: 'Sessions', group: 'sessions' },
   { label: 'Actions', group: 'actions' },
   { label: 'Idle', group: 'idle' },
-  { label: 'Recent', group: 'recent' },
+  { label: 'Archived', group: 'recent' },
 ];
 
 function idleFor(lastModified) {
@@ -187,6 +188,7 @@ export function renderList(mount) {
   mount.classList.add('sess-list');
   let tab = (() => { try { const t = localStorage.getItem(TAB_KEY); return t && TAB_KEYS.has(t) ? t : 'all'; } catch { return 'all'; } })();
   let filter = '';
+  let showArchived = (() => { try { return localStorage.getItem(SHOW_ARCHIVED_KEY) === '1'; } catch { return false; } })();
   const runningSince = new Map();
   const itemsById = new Map();
 
@@ -268,6 +270,17 @@ export function renderList(mount) {
   emptyEl.textContent = 'No sessions match.';
   emptyEl.hidden = true;
   bodyEl.append(emptyEl);
+  // Last in the body: archived sessions are the oldest tail, and mobile hides the header.
+  const archivedToggle = document.createElement('button');
+  archivedToggle.type = 'button';
+  archivedToggle.className = 'o-btn o-btn--ghost sm sess-archived-toggle';
+  archivedToggle.hidden = true;
+  archivedToggle.addEventListener('click', () => {
+    showArchived = !showArchived;
+    try { localStorage.setItem(SHOW_ARCHIVED_KEY, showArchived ? '1' : '0'); } catch { /* ignore */ }
+    paint();
+  });
+  bodyEl.append(archivedToggle);
 
   // sessionId → card refs, reused for as long as the session is in the list.
   const cards = new Map();
@@ -315,7 +328,11 @@ export function renderList(mount) {
     }
     countEl.textContent = `${full.sessions.length + full.actions.length} active · ${allItems.length} total`;
 
-    const groups = sessionGroups({ ...common, tab, filter, showArchived: false });
+    const groups = sessionGroups({ ...common, tab, filter, showArchived });
+    const archivedCount = sessionGroups({ ...common, tab, filter, showArchived: true }).recent.length;
+    archivedToggle.hidden = archivedCount === 0;
+    setText(archivedToggle, showArchived ? 'Hide archived' : `Show archived · ${archivedCount}`);
+    archivedToggle.setAttribute('aria-pressed', showArchived ? 'true' : 'false');
     const selected = nav.get().selectionBySurface.sessions ?? null;
     for (const { label, group } of SECTIONS) paintSection(label, groups[group], selected);
     const shown = SECTIONS.flatMap((s) => groups[s.group]);
