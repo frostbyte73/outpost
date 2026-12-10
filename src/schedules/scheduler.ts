@@ -210,20 +210,15 @@ export class Scheduler {
     this.notify(scheduleId, run);
 
     // script/native run synchronously to a terminal outcome here — no job/session is spawned,
-    // so there's nothing for `completeRunByRef` to finalize later the way skill/prompt runs are.
+    // so they finish through completeRun right away instead of via completeRunByRef later,
+    // which also routes their findings the same way skill/prompt runs are routed.
     const what = schedule.what;
     if (what.kind === 'script' || what.kind === 'native') {
+      let result: Awaited<ReturnType<NonNullable<SchedulerInlineDeps['runScript']>>>;
       try {
-        const result = what.kind === 'script'
+        result = what.kind === 'script'
           ? await this.requireInline('runScript').runScript!(what, { builtin: schedule.builtin })
           : await this.requireInline('runNative').runNative!(what.handler);
-        const done = this.deps.store.updateRun(run.id, {
-          outcome: result.outcome,
-          finishedAt: this.now(),
-          verdict: result.verdict,
-        }) ?? run;
-        this.notify(scheduleId, done);
-        return done;
       } catch (e) {
         const failed = this.deps.store.updateRun(run.id, {
           outcome: 'error',
@@ -233,6 +228,7 @@ export class Scheduler {
         this.notify(scheduleId, failed);
         return failed;
       }
+      return (await this.completeRun(run.id, result)) ?? run;
     }
 
     try {
