@@ -344,6 +344,58 @@ describe('Scheduler — completeRun / routing', () => {
     expect(finalRun?.outcome).toBe('ok');
   });
 
+  it('routes a script run to Slack once it finishes inline', async () => {
+    const store = new SchedulesStore(tmpPath());
+    store.create(input({
+      trigger: { kind: 'event', descriptor: 's' },
+      what: { kind: 'script', script: 'gh repo sync', cwd: '/repo' },
+      routing: { slack: { summaryShape: 'digest' } },
+    }));
+    const posted: unknown[] = [];
+    const scheduler = makeScheduler(store, {
+      inline: { runScript: async () => ({ outcome: 'ok', verdict: { summary: 'synced' } }) },
+      routing: fakeRouting({
+        getSlackWebhook: () => 'https://hooks.slack.test/x',
+        fetchImpl: (async (_url: string, init: { body: string }) => { posted.push(JSON.parse(init.body)); return new Response('ok'); }) as unknown as typeof fetch,
+      }),
+    });
+    const [run] = await scheduler.registerEventFiring('s');
+    expect(run!.delivery?.slack).toEqual({ status: 'sent' });
+    expect(posted).toEqual([{ text: '*Nightly triage*\nsynced' }]);
+    expect(store.getRun(run!.id)?.delivery?.slack).toEqual({ status: 'sent' });
+  });
+
+  it('routes a native run the same way', async () => {
+    const store = new SchedulesStore(tmpPath());
+    store.create(input({
+      trigger: { kind: 'event', descriptor: 'n' },
+      what: { kind: 'native', handler: 'mcp-expiry' },
+      routing: { slack: {} },
+    }));
+    const scheduler = makeScheduler(store, {
+      inline: { runNative: async () => ({ outcome: 'ok' }) },
+      routing: fakeRouting(),
+    });
+    const [run] = await scheduler.registerEventFiring('n');
+    expect(run!.delivery?.slack).toEqual({ status: 'skipped', reason: 'Slack delivery skipped — no webhook configured' });
+  });
+
+  it('does not route a failed script run', async () => {
+    const store = new SchedulesStore(tmpPath());
+    store.create(input({
+      trigger: { kind: 'event', descriptor: 's' },
+      what: { kind: 'script', script: 'false', cwd: '/repo' },
+      routing: { slack: {} },
+    }));
+    const scheduler = makeScheduler(store, {
+      inline: { runScript: async () => ({ outcome: 'error', verdict: { summary: 'exit 1' } }) },
+      routing: fakeRouting({ getSlackWebhook: () => 'https://hooks.slack.test/x' }),
+    });
+    const [run] = await scheduler.registerEventFiring('s');
+    expect(run!.outcome).toBe('error');
+    expect(run!.delivery).toBeUndefined();
+  });
+
   it('approveGithubPost posts a pending-approval draft and marks it posted', async () => {
     const store = new SchedulesStore(tmpPath());
     store.create(input({
