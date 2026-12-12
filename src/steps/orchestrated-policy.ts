@@ -139,6 +139,18 @@ const SPEC_GATE_REASON = 'the spec has not been approved, and this step gates it
   + '`code.spec` round if you have not, then `gate` it with the spec as `draft`; plan and implement '
   + 'once the user approves.';
 
+// The user always wants blockers fixed, yet controllers kept gating "fix, land as is, or
+// defer?" after a few passes — the row-7 prose alone didn't hold. Reads the two artifacts'
+// first lines (`pass <n> — blocking`, `addressed pass <n>`), the same ones the ladder keys on.
+export function unfixedBlockingPass(step: OrchestratedStep): number | undefined {
+  if (step.controller !== 'code.orchestrate-pr') return undefined;
+  const m = /^\s*pass\s+(\d+)\s*[—–-]+\s*blocking\b/i.exec(step.artifacts?.review ?? '');
+  if (!m) return undefined;
+  const pass = Number(m[1]);
+  const fixed = /^\s*addressed\s+pass\s+(\d+)\b/i.exec(step.artifacts?.reviewFixes ?? '');
+  return fixed && Number(fixed[1]) >= pass ? undefined : pass;
+}
+
 export function briefKey(action: string, brief: string): string {
   let h = 5381;
   for (let i = 0; i < brief.length; i++) h = ((h << 5) + h + brief.charCodeAt(i)) | 0;
@@ -288,6 +300,20 @@ export function validateNext(
       }
     }
     return { kind: 'allow', move };
+  }
+
+  if (move.kind === 'gate') {
+    const pass = unfixedBlockingPass(step);
+    if (pass !== undefined) {
+      return {
+        kind: 'reject',
+        reason: `review pass ${pass} reported blocking findings and no fix round has addressed it. `
+          + 'Blocking findings are always fixed, never put to the user — do not ask whether to fix, '
+          + 'land as is, or defer. Take a `self-round` as `code.implement` with the findings verbatim '
+          + 'in `note` (row 7), then re-review. If a finding cannot be fixed inside this step at all, '
+          + '`replan` with why.',
+      };
+    }
   }
 
   if (move.kind === 'gate' && move.choices !== undefined) {

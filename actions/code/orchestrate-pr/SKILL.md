@@ -411,6 +411,13 @@ writes `artifacts.reviewFixes` naming the pass it addressed, which is what falsi
 re-arms row 5 for the next pass. Findings it deliberately did *not* act on belong in
 `reviewFixes` with the reason, not silently dropped.
 
+**Blocking findings are always fixed — never ask.** Do not `gate` "fix it and review again, fix
+it and land, or defer and land?", on pass 2 or on pass 9. The user's answer is always "fix it",
+so the question only costs them a click. A pass that finds new blockers is progress, not a reason
+to say you're stuck. The daemon refuses a `gate` while the latest pass is blocking and no
+`reviewFixes` has addressed it. A finding that can't be fixed inside this step at all (it lives
+in another repo, say) is a `replan` with that reason, not a gate.
+
 ### 3c. The visual loop — only when `inputs.lenses` includes `visual`
 
 The step's deliverable is how a PWA screen looks, so after row 4's `code.implement-ui` round the
@@ -866,7 +873,7 @@ is the only place `meta.improve-actions` looks. Name the exact command or field.
   corrected one this turn. A second rejection with no accepted move in between fails the step.
 - **The step has been running a long time.** Not a reason to settle it. There is no round cap,
   and a PR that takes a hundred turns to land is a PR that landed. If you are genuinely stuck —
-  not slow, stuck — `gate` the current state so the user can take over; that is the right move
+  not slow, stuck (another review pass that found blockers is not stuck, §3a) — `gate` the current state so the user can take over; that is the right move
   whenever the PR is open but unmerged. `resolve` is for a merged PR and nothing else, and a
   resolved step reads as finished and drops out of the cockpit.
 - **PR closed without merging** (`pr.prState === "closed"`). That is a `fail` with the reason,

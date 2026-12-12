@@ -441,3 +441,37 @@ describe('the ux lens', () => {
     expect(validateNext(ux([failed]), { kind: 'dispatch', dispatches: [{ ...entry, retryOf: 'u1' }] }, info).kind).toBe('allow');
   });
 });
+
+// Blocking review findings are always fixed; a controller kept gating "fix, land as is, or
+// defer?" after a few passes, so the policy refuses that gate until a fix round addresses it.
+describe('validateNext — gate while review is blocking', () => {
+  const gate: NextMove = { kind: 'gate', draft: 'd', question: 'Fix, land as is, or defer?', choices: ['Fix', 'Land', 'Defer'] };
+  const blocking = 'pass 4 — blocking (1 blocking, 0 advisory)\n\n### Blocking\n- a.ts:1 — x';
+
+  it('rejects a gate when the latest pass is blocking and unfixed', () => {
+    const v = validateNext(step({ artifacts: { review: blocking } }), gate, info);
+    expect(v.kind).toBe('reject');
+    expect((v as { reason: string }).reason).toMatch(/code\.implement/);
+  });
+
+  it('rejects when the fix round addressed only an earlier pass', () => {
+    const v = validateNext(step({ artifacts: { review: blocking, reviewFixes: 'addressed pass 3\n' } }), gate, info);
+    expect(v.kind).toBe('reject');
+  });
+
+  it('allows the gate once the pass has been addressed, or the review is clean', () => {
+    expect(validateNext(step({ artifacts: { review: blocking, reviewFixes: 'addressed pass 4\n' } }), gate, info).kind).toBe('allow');
+    expect(validateNext(step({ artifacts: { review: 'pass 4 — clean (0 blocking, 3 advisory)' } }), gate, info).kind).toBe('allow');
+  });
+
+  it('still allows the fix round, a replan and a fail', () => {
+    const s = step({ artifacts: { review: blocking } });
+    expect(validateNext(s, { kind: 'self-round', action: 'code.implement', note: 'fix' }, info).kind).toBe('allow');
+    expect(validateNext(s, { kind: 'replan', reason: 'fix lives in another repo' }, info).kind).toBe('allow');
+    expect(validateNext(s, { kind: 'fail', reason: 'r' } as NextMove, info).kind).toBe('allow');
+  });
+
+  it('leaves other controllers alone', () => {
+    expect(validateNext(step({ controller: 'code.orchestrate-review', artifacts: { review: blocking } }), gate, info).kind).toBe('allow');
+  });
+});
