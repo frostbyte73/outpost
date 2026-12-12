@@ -27,7 +27,7 @@ function viewRows(w) {
   if (w.kind === 'prompt') {
     return `
       <span class="k">Prompt</span>
-      <span class="v">${w.prompt ? escapeHtml(w.prompt) : '<span class="sched-tz">not set</span>'}</span>
+      <span class="v">${w.prompt ? `<span class="sched-prompt-view">${escapeHtml(w.prompt)}</span>` : '<span class="sched-tz">not set</span>'}</span>
       ${cwdRow}${runnerRow}`;
   }
   if (w.kind === 'script') {
