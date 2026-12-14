@@ -3,6 +3,7 @@ import type { SchedulesStore, CreateScheduleInput, ScheduleUpdate } from '../sch
 import { validateCronExpr, type Scheduler } from '../schedules/scheduler.js';
 import type { Trigger, What } from '../schedules/types.js';
 import type { TokenStatus } from '../schedules/token-scheduler.js';
+import { MAX_SCRIPT_TIMEOUT_SEC } from '../schedules/script-runner.js';
 import { readJsonBody } from './util.js';
 import { parsePlanReview, parsePreapprovals } from '../work/preapprovals.js';
 
@@ -55,6 +56,10 @@ export function validateWhat(what: What): string | null {
     const w = what as Extract<What, { kind: 'script' }>;
     if (typeof w.script !== 'string' || !w.script.trim()) return 'what.script is required for script schedules';
     if (typeof w.cwd !== 'string' || !w.cwd.trim()) return 'what.cwd is required for script schedules';
+    if (w.timeoutSec !== undefined
+      && (!Number.isInteger(w.timeoutSec) || w.timeoutSec < 1 || w.timeoutSec > MAX_SCRIPT_TIMEOUT_SEC)) {
+      return `what.timeoutSec must be a whole number of seconds from 1 to ${MAX_SCRIPT_TIMEOUT_SEC}`;
+    }
     return null;
   }
   if (kind === 'native') {

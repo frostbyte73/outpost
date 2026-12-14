@@ -87,7 +87,7 @@ import { McpExpiryWatcher } from './integrations/mcp-expiry-watcher.js';
 import { registerActionsRoutes, type ActionsRoutesHandlers } from './routes/actions.js';
 import { autoRevertIfRegressed, registerActionRevisionsRoutes } from './routes/action-revisions.js';
 import { registerScheduleEditRoutes } from './routes/schedule-edits.js';
-import { runScript } from './schedules/script-runner.js';
+import { runScript, scriptTimeoutMs } from './schedules/script-runner.js';
 import { homeOrKnownCwd } from './git/known-cwd.js';
 import { PreferencesStore } from './storage/preferences-store.js';
 import { SessionSeenStore } from './storage/session-seen-store.js';
@@ -1332,7 +1332,7 @@ async function main() {
       if (!homeOrKnownCwd(what.cwd, projectRegistry, worktreeManager)) {
         return { outcome: 'error', output: `cwd is not a registered project or your home directory: ${what.cwd}` };
       }
-      const r = await runScript({ script: what.script, cwd: what.cwd, env: scriptEnv() });
+      const r = await runScript({ script: what.script, cwd: what.cwd, env: scriptEnv(), timeoutMs: scriptTimeoutMs(what.timeoutSec) });
       return { outcome: r.outcome, output: r.output };
     },
   });

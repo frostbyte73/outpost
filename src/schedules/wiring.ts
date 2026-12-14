@@ -11,7 +11,7 @@ import type { GuardProviders, UsageSnapshotLike } from './guards.js';
 import type { RoutingDeps } from './routing.js';
 import type { SchedulerInlineDeps, SchedulerSpawnDeps } from './scheduler.js';
 import type { What } from './types.js';
-import { runScript } from './script-runner.js';
+import { runScript, scriptTimeoutMs } from './script-runner.js';
 import { runGh } from '../integrations/gh-cli.js';
 import type { NativeHandlerRegistry } from './native-handlers.js';
 import { writeScheduleEnvelope, type EnvelopeEnricherRegistry } from './schedule-envelope.js';
@@ -206,7 +206,7 @@ export function createInlineDeps(
       if (!opts.builtin && !homeOrKnownCwd(what.cwd, projectRegistry, worktreeManager)) {
         throw new Error(`Scheduled script working directory is not your home directory, a registered project, or a known worktree: ${what.cwd}`);
       }
-      const r = await runScript({ script: what.script, cwd: what.cwd, env: scriptEnv() });
+      const r = await runScript({ script: what.script, cwd: what.cwd, env: scriptEnv(), timeoutMs: scriptTimeoutMs(what.timeoutSec) });
       return { outcome: r.outcome, verdict: { summary: r.output.slice(-4000) } };
     },
     runNative: async (handler) => {
