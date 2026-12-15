@@ -82,6 +82,8 @@ import {
   type ApproveResult, type ConversationalHost, type SelfApprovalResult,
 } from '../steps/conversational.js';
 import { takeUiSnapshot } from './ui-snapshots.js';
+import { delaySecError, formatDelay, waitDurationError, waitDurationSec } from './step-delay.js';
+import { proposableFields, stepToProposed, withoutAdrConflict, withUserPreapprovals } from './step-proposal.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
 import {
   currentDraftForRaiser, matchPinnedCall, writeGateFor,
@@ -234,16 +236,6 @@ function startDelayAction(s: Step, j: JobRecord, ctx: HandlerCtx): Action | null
 function stepHasBegun(s: Step): boolean {
   if (s.sessionId || s.state !== handlerFor(s).initialState) return true;
   return s.type === 'action' && !!(s.manualSession || s.childJobId);
-}
-
-const MAX_DELAY_SEC = 7 * 24 * 3600;
-
-// Plan-boundary check for a proposed step's delaySec.
-export function delaySecError(v: unknown): string | null {
-  if (v === undefined) return null;
-  return Number.isInteger(v) && (v as number) >= 0 && (v as number) <= MAX_DELAY_SEC
-    ? null
-    : `delaySec must be a whole number of seconds between 0 (no delay) and ${MAX_DELAY_SEC}`;
 }
 
 export interface WorkEngineOpts {
@@ -3992,80 +3984,6 @@ export class WorkEngine {
       }
     }
   }
-}
-
-// `value` absent leaves the step alone; an empty object clears it back to inheriting the job.
-function withUserPreapprovals(s: Step, value: Preapprovals | undefined): Step {
-  if (s.type !== 'orchestrated' || value === undefined) return s;
-  return { ...s, preapprovals: Object.keys(value).length ? value : undefined };
-}
-
-// A kept requester re-runs on its own artifacts, and a stale conflict would make it ask twice — which fails it.
-function withoutAdrConflict(s: Step): Step {
-  if (s.type !== 'orchestrated' || !s.artifacts?.adrConflict) return s;
-  const { adrConflict: _, ...artifacts } = s.artifacts;
-  return { ...s, artifacts };
-}
-
-// Everything else on a step is daemon or user state; letting a plan seed it grants what nobody approved.
-const PROPOSABLE: Record<Step['type'], readonly string[]> = {
-  action: ['type', 'title', 'description', 'parallelGroup', 'workspace', 'goal', 'inputs', 'approach', 'risks', 'action', 'forwardOutput', 'delaySec'],
-  orchestrated: ['type', 'title', 'description', 'parallelGroup', 'workspace', 'goal', 'inputs', 'approach', 'risks', 'controller', 'proposedPreapprovals', 'delaySec'],
-};
-
-function proposableFields(p: ProposedStep): Record<string, unknown> {
-  const src = p as unknown as Record<string, unknown>;
-  return Object.fromEntries(PROPOSABLE[p.type].filter((k) => src[k] !== undefined).map((k) => [k, src[k]]));
-}
-
-// A meta.wait's timer, in whole seconds, or undefined for a hold that waits on the user. Same
-// ceiling as delaySec; the plan boundary refuses anything else (waitDurationError).
-function waitDurationSec(v: unknown): number | undefined {
-  return Number.isInteger(v) && (v as number) > 0 ? Math.min(v as number, MAX_DELAY_SEC) : undefined;
-}
-
-export function waitDurationError(action: string | undefined, inputs: Record<string, unknown> | undefined): string | null {
-  if (action !== 'meta.wait' || inputs?.duration_sec === undefined) return null;
-  const v = inputs.duration_sec;
-  return Number.isInteger(v) && (v as number) > 0 && (v as number) <= MAX_DELAY_SEC
-    ? null
-    : `meta.wait inputs.duration_sec must be a whole number of seconds between 1 and ${MAX_DELAY_SEC}; omit it to wait for the user`;
-}
-
-// Human-friendly start delay for the event body ("1h", "90m", "45s").
-function formatDelay(sec: number): string {
-  if (sec >= 3600 && sec % 3600 === 0) return `${sec / 3600}h`;
-  if (sec >= 3600) return `${Math.round((sec / 3600) * 10) / 10}h`;
-  if (sec >= 60 && sec % 60 === 0) return `${sec / 60}m`;
-  if (sec >= 60) return `${Math.round((sec / 60) * 10) / 10}m`;
-  return `${sec}s`;
-}
-
-function stepToProposed(s: Step): ProposedStep {
-  // Strip runtime fields, retain identity via keepId.
-  const base = {
-    type: s.type,
-    title: s.title,
-    description: s.description,
-    parallelGroup: s.parallelGroup,
-    workspace: s.workspace,
-    keepId: s.id,
-    ...(s.delaySec ? { delaySec: s.delaySec } : {}),
-  } as Record<string, unknown>;
-  switch (s.type) {
-    case 'action':
-      base.action = s.action;
-      base.goal = s.goal;
-      if (s.inputs !== undefined) base.inputs = s.inputs;
-      if (s.forwardOutput !== undefined) base.forwardOutput = s.forwardOutput;
-      break;
-    case 'orchestrated':
-      base.controller = s.controller;
-      base.goal = s.goal;
-      if (s.inputs !== undefined) base.inputs = s.inputs;
-      break;
-  }
-  return base as unknown as ProposedStep;
 }
 
 // Re-exports for consumers (hook server, PWA server) that want the type shapes.
