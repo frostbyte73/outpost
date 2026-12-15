@@ -16,17 +16,29 @@ export const MAX_SCRIPT_TIMEOUT_SEC = 86_400;
 // After SIGTERM, how long a timed-out script's processes get before SIGKILL.
 const KILL_GRACE_MS = 5_000;
 
+const live = new Map<number, () => void>();
+let shuttingDown = false;
+
+// SIGTERMs every running script's process group and refuses new runs, for daemon shutdown
+export function killScripts(): number {
+  shuttingDown = true;
+  const n = live.size;
+  for (const [pid, markStopped] of live) {
+    try {
+      process.kill(-pid, 'SIGTERM');
+      markStopped();
+    } catch { /* the group has already exited */ }
+  }
+  live.clear();
+  return n;
+}
+
 // A schedule's `timeoutSec` as the runner's `timeoutMs`; undefined keeps the default.
 export function scriptTimeoutMs(timeoutSec: number | undefined): number | undefined {
   return timeoutSec === undefined ? undefined : timeoutSec * 1000;
 }
 
-// Runs a scheduled script directly (no Claude session) in `cwd` with `env` merged over the
-// daemon's own environment, capturing combined stdout+stderr. Exit 0 → ok, anything else → error.
-//
-// The script leads its own process group (`detached`), so a timeout stops everything it
-// started, such as a `claude -p` it runs, and not only bash: SIGTERM to the group, then
-// SIGKILL after KILL_GRACE_MS. Signalling bash alone left its children running on.
+// Runs a script in its own process group so a timeout stops everything it started
 export function runScript(opts: {
   script: string;
   cwd: string;
@@ -34,6 +46,9 @@ export function runScript(opts: {
   timeoutMs?: number;
 }): Promise<ScriptRunResult> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_SCRIPT_TIMEOUT_MS;
+  if (shuttingDown) {
+    return Promise.resolve({ outcome: 'error', output: 'Daemon is shutting down; script not started.', exitCode: null });
+  }
   return new Promise((resolve) => {
     const child = spawn('bash', ['-c', opts.script], {
       cwd: opts.cwd,
@@ -42,6 +57,9 @@ export function runScript(opts: {
     });
     let output = '';
     let timedOut = false;
+    let stopped = false;
+    const pid = child.pid;
+    if (pid !== undefined) live.set(pid, () => { stopped = true; });
     const cap = (b: Buffer) => { output += b.toString(); if (output.length > 64_000) output = output.slice(-64_000); };
     child.stdout.on('data', cap);
     child.stderr.on('data', cap);
@@ -58,10 +76,12 @@ export function runScript(opts: {
 
     child.on('error', (e) => {
       clearTimeout(timer);
+      if (pid !== undefined) live.delete(pid);
       resolve({ outcome: 'error', output: output + `\n${e.message}`, exitCode: null });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      if (pid !== undefined) live.delete(pid);
       if (timedOut) {
         resolve({
           outcome: 'error',
@@ -69,6 +89,10 @@ export function runScript(opts: {
           exitCode: code,
           timedOut: true,
         });
+        return;
+      }
+      if (stopped) {
+        resolve({ outcome: 'error', output: output + '\nScript was stopped because the daemon shut down.', exitCode: code });
         return;
       }
       resolve({ outcome: code === 0 ? 'ok' : 'error', output, exitCode: code });

@@ -36,7 +36,7 @@ function viewRows(w) {
       <span class="v"><pre class="sched-args-code sched-script-view">${escapeHtml(w.script ?? '')}</pre></span>
       ${cwdRow}
       <span class="k">Timeout</span>
-      <span class="v">${w.timeoutSec ? `${escapeHtml(String(w.timeoutSec))}s` : '<span class="sched-tz">120s (default)</span>'}</span>
+      <span class="v">${w.timeoutSec != null ? `${escapeHtml(String(w.timeoutSec))}s` : '<span class="sched-tz">120s (default)</span>'}</span>
       ${runnerRow}${argsRow}`;
   }
   if (w.kind === 'native') {
@@ -112,16 +112,16 @@ function appendTestSection(card, schedule, sessionId) {
   testBtn.addEventListener('click', async () => {
     testBtn.disabled = true;
     testBtn.textContent = 'Testing…';
+    let result;
     try {
-      const result = await testScript(schedule.what);
-      if (sessionId) schedulesStore.setTestResult(sessionId, result);
-      showResult(result);
+      result = await testScript(schedule.what);
     } catch (e) {
-      showResult({ outcome: 'error', output: e.message });
-    } finally {
-      testBtn.disabled = false;
-      testBtn.textContent = 'Test';
+      result = { outcome: 'error', output: e.message.replace(/^schedules api \d+: /, '') };
     }
+    if (sessionId) schedulesStore.setTestResult(sessionId, result);
+    showResult(result);
+    testBtn.disabled = false;
+    testBtn.textContent = 'Test';
   });
 }
 
@@ -242,7 +242,9 @@ export function renderWhatCard(schedule, detail, editState, repaint, onSave, dra
       let args;
       try { const raw = card.querySelector('.w-args').value.trim(); args = raw ? JSON.parse(raw) : {}; }
       catch { return fail('Args must be valid JSON.'); }
-      const rawTimeout = card.querySelector('.w-timeout').value.trim();
+      const timeoutEl = card.querySelector('.w-timeout');
+      if (timeoutEl.validity.badInput) return fail('Timeout must be a whole number of seconds from 1 to 86400.');
+      const rawTimeout = timeoutEl.value.trim();
       const timeoutSec = rawTimeout ? Number(rawTimeout) : undefined;
       if (timeoutSec !== undefined && (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 86400)) {
         return fail('Timeout must be a whole number of seconds from 1 to 86400.');
