@@ -34,7 +34,10 @@ function viewRows(w) {
     return `
       <span class="k">Script</span>
       <span class="v"><pre class="sched-args-code sched-script-view">${escapeHtml(w.script ?? '')}</pre></span>
-      ${cwdRow}${runnerRow}${argsRow}`;
+      ${cwdRow}
+      <span class="k">Timeout</span>
+      <span class="v">${w.timeoutSec ? `${escapeHtml(String(w.timeoutSec))}s` : '<span class="sched-tz">120s (default)</span>'}</span>
+      ${runnerRow}${argsRow}`;
   }
   if (w.kind === 'native') {
     return `
@@ -183,6 +186,7 @@ export function renderWhatCard(schedule, detail, editState, repaint, onSave, dra
       return `
         <label class="sched-form-row sched-form-row-stacked"><span class="k">Script</span><textarea class="w-script" rows="5" spellcheck="false" placeholder="npm test">${escapeHtml(what.script ?? '')}</textarea></label>
         <label class="sched-form-row"><span class="k">Working dir</span><input class="w-cwd" type="text" list="w-cwd-list" placeholder="/Users/you/project" value="${escapeHtml(what.cwd ?? '')}" /></label>
+        <label class="sched-form-row"><span class="k">Timeout (s)</span><input class="w-timeout" type="number" min="1" max="86400" step="1" placeholder="120" value="${escapeHtml(String(what.timeoutSec ?? ''))}" /></label>
         <label class="sched-form-row sched-form-row-stacked"><span class="k">Args (JSON)</span><textarea class="w-args" rows="3" spellcheck="false">${escapeHtml(JSON.stringify(what.args ?? {}, null, 2))}</textarea></label>`;
     }
     return `
@@ -238,7 +242,12 @@ export function renderWhatCard(schedule, detail, editState, repaint, onSave, dra
       let args;
       try { const raw = card.querySelector('.w-args').value.trim(); args = raw ? JSON.parse(raw) : {}; }
       catch { return fail('Args must be valid JSON.'); }
-      nextWhat = { kind: 'script', script, cwd, args, ...(model ? { model } : {}) };
+      const rawTimeout = card.querySelector('.w-timeout').value.trim();
+      const timeoutSec = rawTimeout ? Number(rawTimeout) : undefined;
+      if (timeoutSec !== undefined && (!Number.isInteger(timeoutSec) || timeoutSec < 1 || timeoutSec > 86400)) {
+        return fail('Timeout must be a whole number of seconds from 1 to 86400.');
+      }
+      nextWhat = { kind: 'script', script, cwd, args, ...(model ? { model } : {}), ...(timeoutSec !== undefined ? { timeoutSec } : {}) };
     } else {
       const skill = card.querySelector('.w-skill').value.trim();
       if (!skill) return fail('Skill is required.');

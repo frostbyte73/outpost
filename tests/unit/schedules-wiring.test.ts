@@ -35,6 +35,13 @@ describe('createInlineDeps.runScript', () => {
     expect(r.outcome).toBe('ok');
   });
 
+  it("applies the schedule's timeoutSec instead of the default", async () => {
+    const { runScript } = inlineDeps();
+    const r = await runScript!({ kind: 'script', script: 'sleep 10', cwd: homedir(), timeoutSec: 1 }, { builtin: false });
+    expect(r.outcome).toBe('error');
+    expect(r.verdict?.summary).toContain('timed out after 1s');
+  });
+
   it('rejects a non-builtin script whose cwd is neither home nor a known cwd', async () => {
     const { runScript } = inlineDeps();
     await expect(
