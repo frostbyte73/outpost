@@ -64,7 +64,7 @@ describe('applyMove', () => {
     resolveGate(h, 'j1', 's1', true);
     applyMove(h, 'j1', 's1', { phase: 'plan', next: { kind: 'self-round', action: 'code.plan' } });
     applyMove(h, 'j1', 's1', {
-      phase: 'implement', artifacts: { implPlan: '# Plan' },
+      phase: 'implement', artifacts: { implPlan: 'size: 3 files, ~120 lines\n# Plan' },
       next: { kind: 'self-round', action: 'code.implement' },
     });
 
@@ -166,7 +166,7 @@ describe('applyMove', () => {
 
     const b = host(step({ phase: 'spec', artifacts: { spec: '# S' }, consecutiveSelfRounds: 2 }));
     applyMove(b.h, 'j1', 's1', {
-      phase: 'spec', artifacts: { implPlan: '# P' },
+      phase: 'spec', artifacts: { implPlan: 'size: 3 files, ~120 lines\n# P' },
       next: { kind: 'self-round', action: 'code.implement' },
     });
     expect(b.get().consecutiveSelfRounds).toBe(0);

@@ -83,7 +83,7 @@ import {
 } from '../steps/conversational.js';
 import { takeUiSnapshot } from './ui-snapshots.js';
 import { delaySecError, formatDelay, waitDurationError, waitDurationSec } from './step-delay.js';
-import { proposableFields, stepToProposed, withoutAdrConflict, withUserPreapprovals } from './step-proposal.js';
+import { proposableFields, stepToProposed, withoutAdrConflict, withoutOversizedPlan, withUserPreapprovals } from './step-proposal.js';
 import { reviewersForCwd } from '../git/pr-reviewers.js';
 import {
   currentDraftForRaiser, matchPinnedCall, writeGateFor,
@@ -1569,7 +1569,8 @@ export class WorkEngine {
         // reconciliation proposed before that guard existed can still be sitting on disk.
         if (cur.state === 'resolved') return cur;
         // Kept, patched or not, means re-run: the request's reason reaches it as an attempt.
-        const base = cur.state === 'replan_requested' ? withoutAdrConflict(this.resetStep(cur, this.replanAttempt(cur))) : cur;
+        const base = cur.state === 'replan_requested'
+          ? withoutOversizedPlan(withoutAdrConflict(this.resetStep(cur, this.replanAttempt(cur)))) : cur;
         const patched = { ...base, ...kept.patch, updatedAt: this.ctx.now() } as Step;
         // A new delay on a step that hasn't started re-stamps when it is next.
         if ('delaySec' in kept.patch && !stepHasBegun(base) && (base.startAt == null || base.startAt > this.ctx.now())) {

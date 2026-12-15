@@ -77,6 +77,8 @@ Read `cat ~/.outpost/actions/SHARED-lean-code.md` and the Tests section of `cat 
 
 Order tasks so dependencies flow forward. If two tasks are genuinely independent (touch disjoint files, no shared types), say so — the implementer can interleave them, but don't force a false ordering.
 
+**The plan's first line is its size**, exactly `size: <n> files, ~<m> lines`: the hand-written files the tasks create or modify, and the lines they add, counting neither tests nor generated files (protos, lockfiles, snapshots, fixtures). Count from the tasks you just wrote, not from the goal. The controller won't implement a plan past 15 files or 1000 lines; it asks the planner to split the step instead, which is cheap now and expensive once the code exists. So an honest count is what you write: an undercount only moves that cost onto every review pass of a PR too big to review.
+
 End the plan with a final task (or a short closing section) for whole-plan verification: the full test suite, typecheck, and any manual smoke test the change warrants — mirroring what a human would do right before opening a PR, minus the PR itself.
 
 ## Step 3 — Self-review before submitting
@@ -87,6 +89,7 @@ Read your own draft end-to-end before calling the submit tool. Check for:
 - **Placeholders** — no `TODO`, `[fill in]`, `<...>`, or similar left in the text.
 - **Type/name consistency** — function names, type names, and file paths are used the same way every time they're mentioned; a sketch in Task 2 doesn't contradict a signature assumed in Task 4.
 - **No commit ceremony leaked in** — grep your own draft for `git commit`, `git push`, `gh pr` before submitting; none of those verbs belong in this plan.
+- **Size line** — the first line is `size: <n> files, ~<m> lines`, and it matches the tasks: count the files they name again.
 - **Right-sized tasks** — no task is so large it bundles unrelated concerns, and no task is so small it's just administrative overhead (e.g., "update the import path" deserves a line inside a bigger task, not its own task).
 
 Fix issues inline; don't submit a draft you'd flag in someone else's review.
@@ -107,7 +110,7 @@ mcp__outpost__submit_step_progress({
   stepId: "<$STEP_ID>",
   phase: "plan",
   memo: "<what the plan commits to, written for a cold-resumed you>",
-  artifacts: { implPlan: "<full task-by-task implementation plan as markdown>" },
+  artifacts: { implPlan: "size: <n> files, ~<m> lines\n<full task-by-task implementation plan as markdown>" },
   next: { kind: "self-round" }
 })
 ```

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   validateNext, briefKey, MAX_CONSECUTIVE_SELF_ROUNDS, MAX_DISPATCH_ATTEMPTS,
-  MERGE_ACTION, unkeptVisualLoop, type ActionInfo,
+  MERGE_ACTION, PLAN_MAX_FILES, PLAN_MAX_LINES, unkeptVisualLoop, type ActionInfo,
 } from '../../src/steps/orchestrated-policy.js';
 import type { Dispatch, NextMove, OrchestratedStep, UiSnapshot } from '../../src/work/work-types.js';
 
@@ -473,5 +473,43 @@ describe('validateNext — gate while review is blocking', () => {
 
   it('leaves other controllers alone', () => {
     expect(validateNext(step({ controller: 'code.orchestrate-review', artifacts: { review: blocking } }), gate, info).kind).toBe('allow');
+  });
+});
+
+// The planner's sizing prose didn't hold, so the first implement round is refused on a plan
+// past the limit while splitting still costs no code.
+describe('validateNext — implementing an oversized plan', () => {
+  const implement: NextMove = { kind: 'self-round', action: 'code.implement' };
+  const plan = (size: string) => `${size}\n# Plan — x\n\n## Task 1`;
+
+  it('allows a plan within the limit', () => {
+    expect(validateNext(step({ artifacts: { implPlan: plan('size: 9 files, ~550 lines') } }), implement, info).kind).toBe('allow');
+    expect(validateNext(step({ artifacts: { implPlan: plan(`size: ${PLAN_MAX_FILES} files, ~${PLAN_MAX_LINES} lines`) } }), implement, info).kind).toBe('allow');
+  });
+
+  it('rejects a plan past either limit and points at a split replan', () => {
+    for (const size of [`size: ${PLAN_MAX_FILES + 1} files, ~400 lines`, `size: 12 files, ~${PLAN_MAX_LINES + 500} lines`]) {
+      const v = validateNext(step({ artifacts: { implPlan: plan(size) } }), implement, info);
+      expect(v.kind).toBe('reject');
+      expect((v as { reason: string }).reason).toMatch(/replan/);
+    }
+    expect(validateNext(step({ artifacts: { implPlan: plan('size: 12 files, ~1,500 lines') } }), implement, info).kind).toBe('reject');
+    const ui = validateNext(step({ artifacts: { implPlan: plan('size: 20 files, ~1500 lines') } }), { kind: 'self-round', action: 'code.implement-ui' }, { sideEffects: () => 'worktree-edit' });
+    expect(ui.kind).toBe('reject');
+  });
+
+  it('rejects a plan with no size line and asks for a plan round', () => {
+    const v = validateNext(step({ artifacts: { implPlan: '# Plan — x' } }), implement, info);
+    expect(v.kind).toBe('reject');
+    expect((v as { reason: string }).reason).toMatch(/code\.plan/);
+  });
+
+  it('still allows the replan, and leaves fix rounds, planless steps and kept steps alone', () => {
+    const big = plan('size: 30 files, ~2400 lines');
+    expect(validateNext(step({ artifacts: { implPlan: big } }), { kind: 'replan', reason: 'oversized: split' }, info).kind).toBe('allow');
+    expect(validateNext(step({ artifacts: { implPlan: big, implementation: 'done' } }), implement, info).kind).toBe('allow');
+    expect(validateNext(step(), implement, info).kind).toBe('allow');
+    expect(validateNext(step({ artifacts: { implPlan: big }, attempts: [{ at: 1, failure: 'asked for a replan: oversized', kind: 'replan' }] }), implement, info).kind).toBe('allow');
+    expect(validateNext(step({ controller: 'code.orchestrate-review', artifacts: { implPlan: big } }), implement, info).kind).toBe('allow');
   });
 });

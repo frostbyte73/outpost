@@ -151,6 +151,51 @@ export function unfixedBlockingPass(step: OrchestratedStep): number | undefined 
   return fixed && Number(fixed[1]) >= pass ? undefined : pass;
 }
 
+// Review cost grows with the surface: M5's PRs at ~700-2000 added lines each ran 6-23
+// `code.review-diff` passes, and the planner's sizing prose didn't hold. The check sits at the
+// plan→implement edge because that is the last point where splitting costs no code. The
+// limits are 1.5× the budget meta.orchestrate plans to (~10 files, ~600 lines), so an honest
+// estimate near the budget isn't bounced.
+export const PLAN_MAX_FILES = 15;
+export const PLAN_MAX_LINES = 1000;
+const IMPLEMENT_ACTIONS: readonly string[] = ['code.implement', 'code.implement-ui'];
+const PLAN_SIZE_RE = /^\s*size:\s*(\d[\d,]*)\s*files?\b[^\n]*?(\d[\d,]*)\s*lines?\b/i;
+
+export function planSize(plan: string | undefined): { files: number; lines: number } | undefined {
+  const m = plan ? PLAN_SIZE_RE.exec(plan) : null;
+  const n = (v: string) => Number(v.replace(/,/g, ''));
+  return m ? { files: n(m[1]!), lines: n(m[2]!) } : undefined;
+}
+
+export function planOverLimit(plan: string | undefined): boolean {
+  const size = planSize(plan);
+  return !!size && (size.files > PLAN_MAX_FILES || size.lines > PLAN_MAX_LINES);
+}
+
+// Why this step's first implement round must not run, or undefined. Off once the step has
+// been through the planner on a replan: keeping it as is then is the planner's call, and the
+// user approved that amendment.
+export function oversizedPlan(step: OrchestratedStep, action: string): string | undefined {
+  if (step.controller !== 'code.orchestrate-pr' || !IMPLEMENT_ACTIONS.includes(action)) return undefined;
+  const plan = step.artifacts?.implPlan;
+  if (!plan || step.artifacts?.implementation) return undefined;
+  if (step.attempts?.some((a) => a.kind === 'replan')) return undefined;
+  const size = planSize(plan);
+  if (!size) {
+    return '`artifacts.implPlan` has no size line. Its first line must be `size: <n> files, ~<m> lines` '
+      + '(hand-written files created or modified, and the lines they add; tests and generated files '
+      + 'excluded). Take a `self-round` as `code.plan` to rewrite the plan with it.';
+  }
+  if (!planOverLimit(plan)) return undefined;
+  const { files, lines } = size;
+  return `the plan is ${files} files and ~${lines} lines, past this step's limit (${PLAN_MAX_FILES} files, `
+    + `${PLAN_MAX_LINES} lines). Review findings grow with the surface, so a PR this size runs pass after `
+    + 'pass. Do not implement it: `replan`, with `reason` starting `oversized:` and a `suggestion` '
+    + 'that splits the step into PRs of about 10 files each, one concern apiece (state logic and '
+    + 'its tests before the screen that shows it), naming what this step keeps and what each new '
+    + 'step after it builds.';
+}
+
 export function briefKey(action: string, brief: string): string {
   let h = 5381;
   for (let i = 0; i < brief.length; i++) h = ((h << 5) + h + brief.charCodeAt(i)) | 0;
@@ -216,6 +261,8 @@ export function validateNext(
       const refusal = info.runtimeRefusal?.(move.action, 'self-round');
       if (refusal) return { kind: 'reject', reason: refusal };
       if (specGateBlocks(step, pre, move.action)) return { kind: 'reject', reason: SPEC_GATE_REASON };
+      const oversized = oversizedPlan(step, move.action);
+      if (oversized) return { kind: 'reject', reason: oversized };
     }
     return { kind: 'allow', move };
   }

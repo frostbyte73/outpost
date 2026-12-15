@@ -1,3 +1,4 @@
+import { planOverLimit } from '../steps/orchestrated-policy.js';
 import type { Preapprovals, ProposedStep, Step } from './work-types.js';
 
 // `value` absent leaves the step alone; an empty object clears it back to inheriting the job.
@@ -11,6 +12,15 @@ export function withoutAdrConflict(s: Step): Step {
   if (s.type !== 'orchestrated' || !s.artifacts?.adrConflict) return s;
   const { adrConflict: _, ...artifacts } = s.artifacts;
   return { ...s, artifacts };
+}
+
+// A step that replanned over an oversized plan comes back with a narrower goal, and its old spec
+// and plan describe the whole thing. Left in place, the re-run would skip to implementing them,
+// and the size check would no longer stop it.
+export function withoutOversizedPlan(s: Step): Step {
+  if (s.type !== 'orchestrated' || s.artifacts?.implementation || !planOverLimit(s.artifacts?.implPlan)) return s;
+  const { spec: _s, implPlan: _p, ...artifacts } = s.artifacts!;
+  return { ...s, artifacts, specApprovedAt: undefined };
 }
 
 // Everything else on a step is daemon or user state; letting a plan seed it grants what nobody approved.

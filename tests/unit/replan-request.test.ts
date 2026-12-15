@@ -208,4 +208,37 @@ describe('replan requests', () => {
     expect(kept.artifacts).toEqual({ spec: 's' });
     expect(kept.attempts).toEqual([expect.objectContaining({ kind: 'replan' })]);
   });
+
+  it('a controller kept after an oversized plan drops its spec and plan, so it re-plans the narrowed goal', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, [controllerStep({
+      pr: undefined, specApprovedAt: 5, artifacts: { spec: 's', implPlan: 'size: 22 files, ~1800 lines\n# Plan', memoNote: 'n' },
+    })]);
+    engine.onStepProgress(jobId, 'c', { memo: 'm', next: { kind: 'replan', reason: 'oversized: split it' } });
+
+    engine.onPlanReady(jobId, 'replan', [{
+      keepId: 'c', type: 'orchestrated', title: 'PR', description: '', goal: 'narrower', controller: 'code.orchestrate-pr',
+      workspace: { kind: 'writable', repoCwd: '/repo', branch: 'feat/x' },
+    } as never]);
+    engine.onReconciliationApproved(jobId);
+
+    const kept = stepOf(queue, jobId, 'c') as OrchestratedStep;
+    expect(kept.artifacts).toEqual({ memoNote: 'n' });
+    expect(kept.specApprovedAt).toBeUndefined();
+  });
+
+  it('a controller kept on a plan within the limit keeps its spec and plan', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, [controllerStep({
+      pr: undefined, artifacts: { spec: 's', implPlan: 'size: 8 files, ~400 lines\n# Plan' },
+    })]);
+    engine.onStepProgress(jobId, 'c', { memo: 'm', next: { kind: 'replan', reason: 'needs a migration first' } });
+    engine.onPlanReady(jobId, 'replan', [{
+      keepId: 'c', type: 'orchestrated', title: 'PR', description: '', goal: 'g', controller: 'code.orchestrate-pr',
+      workspace: { kind: 'writable', repoCwd: '/repo', branch: 'feat/x' },
+    } as never]);
+    engine.onReconciliationApproved(jobId);
+
+    expect((stepOf(queue, jobId, 'c') as OrchestratedStep).artifacts).toEqual({ spec: 's', implPlan: 'size: 8 files, ~400 lines\n# Plan' });
+  });
 });

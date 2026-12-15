@@ -143,6 +143,22 @@ That round records it and submits `adrConflict: ""`, which ends the rule. The da
 override, a step that already carries a replan attempt fails on this request ("asked for a
 replan twice"), and a retry with a note naming the override is how the user recovers it.
 
+**An oversized plan is a replan, not an implement round.** Review findings grow with the
+surface, so a PR past 15 hand-written files or 1000 added lines runs review pass after review
+pass. Splitting it is cheap only before the code exists, so row 3s comes before row 4. The daemon
+refuses `code.implement` on such a plan, and on a plan with no size line (take a `code.plan` round
+to add one).
+
+- `reason`: `oversized: the plan is <n> files and ~<m> lines`
+- `evidence`: the plan's task titles, each with its files
+- `suggestion`: the split. Name what this step keeps (one concern, about 10 files) and each new
+  step after it, in order, with its goal and files. Keep state logic and its tests ahead of the
+  screen that shows it, and keep every step a working slice.
+
+When the planner keeps the step, the daemon drops its `spec` and `implPlan`, so the re-run plans
+the narrower goal from row 1. Row 3s doesn't apply then: whether the kept step is small enough is
+the planner's call.
+
 **Dispatched children are read-only; edits happen on your rounds.** The branch belongs to you
 and your worktree is the only checkout holding it, so a child gets a detached checkout of that
 same branch at its own path — the full code to read, no ability to change it. A dispatch that
@@ -174,6 +190,7 @@ as part of its condition.
 | 1 | No `artifacts.spec`, `preapprovals.spec !== "skip"` | the spec round writes it | `self-round` as `code.spec` | `spec` |
 | 2 | `artifacts.spec` present, no `artifacts.implPlan`, `gateApproved` not `true`, `preapprovals.spec === "gate"` | you gate it and the user approves | `gate` with the spec text as `draft` | `spec` |
 | 3 | `artifacts.spec` present, no `artifacts.implPlan`, and `gateApproved === true` or `preapprovals.spec === "auto"` | the plan round writes `implPlan` | `self-round` as `code.plan` | `plan` |
+| 3s | No `artifacts.implementation`, `artifacts.implPlan`'s first line `size: <n> files, ~<m> lines` is past 15 files or 1000 lines, and `previousAttempts` holds no replan | the planner amends the plan | `replan` (see *An oversized plan* below) | `plan` |
 | 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` — as `code.implement-ui` when `inputs.lenses` includes `visual` | `implement` |
 | 4v | `visualLoop` present and not `kept` | `visualLoop.kept` | the visual loop, §3c — its rows V0-V9 come before row 5 | `review` |
 | 4u | `inputs.lenses` includes `ux`, `artifacts.implementation` present, no `artifacts.uxCapture` and no `artifacts.uxApp` | the capture round writes either | `self-round` as `code.implement`, note `ux capture: <the flows to walk, from experience.md's ## Flows or the spec's acceptance criteria>` (§3a) | `review` |
