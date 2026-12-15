@@ -236,7 +236,6 @@
   overflow: auto;
   margin: 0;
 }
-/* Prompts are prose with paragraphs and lists; keep their line breaks. */
 .sched-prompt-view {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
