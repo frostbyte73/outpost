@@ -47,6 +47,7 @@ export class TokenScheduler {
     if (this.evaluating) return;
     this.evaluating = true;
     try { await this.evaluate(); }
+    catch (e) { console.error('[token-scheduler] fire failed:', (e as Error).message); }
     finally { this.evaluating = false; }
   }
 

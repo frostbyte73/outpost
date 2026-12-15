@@ -6,6 +6,7 @@ import type { SessionManager } from '../session/session-manager.js';
 import type { WorkEngine } from '../work/engine.js';
 import type { Trigger, What } from '../schedules/types.js';
 import { readJsonBody } from './util.js';
+import { validateWhat } from './schedules.js';
 
 export interface ScheduleEditDeps {
   manager: SessionManager;
@@ -105,6 +106,8 @@ export function registerScheduleEditRoutes(server: Server, deps: ScheduleEditDep
     if (!what || (what as { kind?: string }).kind !== 'script') {
       res.statusCode = 400; res.end('test only applies to script schedules'); return;
     }
+    const whatError = validateWhat(what);
+    if (whatError) { res.statusCode = 400; res.end(whatError); return; }
     try {
       const r = await deps.runScriptTest(what as Extract<What, { kind: 'script' }>);
       res.statusCode = 200; res.setHeader('content-type', 'application/json');

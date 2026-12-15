@@ -80,6 +80,7 @@ export function validateCronExpr(expr: string, tz?: string): string | null {
 
 export class Scheduler {
   private jobs = new Map<string, Cron>();
+  private stopped = false;
 
   constructor(private deps: SchedulerDeps) {}
 
@@ -96,6 +97,7 @@ export class Scheduler {
   }
 
   stop(): void {
+    this.stopped = true;
     for (const job of this.jobs.values()) job.stop();
     this.jobs.clear();
   }
@@ -105,7 +107,7 @@ export class Scheduler {
   // possible — catch here too so one bad schedule can't crash-loop the whole daemon on start().
   private arm(schedule: ScheduleRecord): void {
     const trigger = schedule.trigger;
-    if (trigger.kind !== 'cron' && trigger.kind !== 'once') return;
+    if (this.stopped || (trigger.kind !== 'cron' && trigger.kind !== 'once')) return;
     this.jobs.get(schedule.id)?.stop();
 
     if (trigger.kind === 'once') {
@@ -201,6 +203,7 @@ export class Scheduler {
       ? ({ ok: true } as const)
       : await evaluateGuards(schedule.guards, { schedule, lastRunAt: lastRun?.startedAt }, this.deps.guardProviders);
     if (!guardResult.ok) return this.recordSkip(schedule, guardResult.reason);
+    if (this.stopped) throw new Error(`scheduler stopped during dispatch: ${scheduleId}`);
 
     // evaluateGuards can block for seconds (getRepoLastChange shells out with a 10s timeout), so
     // a DELETE may have landed while we awaited it — store.startRun refuses to create a run row

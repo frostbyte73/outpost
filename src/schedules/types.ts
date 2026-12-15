@@ -26,8 +26,7 @@ export type Guard =
 // A schedule runs one of four things, discriminated by `kind`:
 //   - 'skill'  — a named action from the catalog (the original, kind-less shape)
 //   - 'prompt' — free-text instructions dispatched as a job in `cwd`
-//   - 'script' — a shell script dispatched as a job in `cwd`; `timeoutSec` overrides the
-//                runner's default limit (see script-runner.ts)
+//   - 'script' — a shell script dispatched as a job in `cwd`; `timeoutSec` overrides the default limit
 //   - 'native' — an in-daemon handler (no job dispatch, no cwd) for builtin schedules
 export type What =
   | { kind: 'skill'; skill: string; repos?: string[]; scope?: string; model?: string; args?: Record<string, unknown> }

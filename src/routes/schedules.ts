@@ -37,7 +37,6 @@ function validateTrigger(trigger: Trigger): string | null {
 
 // A kind-less `what` is the legacy skill shape (normalized on store write). Prompt and script
 // both require a cwd so the scheduler never dispatches a job into the daemon's own checkout.
-// Exported for tests (see tests/unit/schedules-native.test.ts).
 export function validateWhat(what: What): string | null {
   if (!what || typeof what !== 'object') return 'what is required';
   const kind = (what as { kind?: string }).kind ?? 'skill';

@@ -134,7 +134,7 @@ export class UsagePoller {
           resets_at: isoToEpochSeconds(body.seven_day.resets_at),
         };
       }
-      this.opts.onSnapshot(snap);
+      if (!this.stopped) this.opts.onSnapshot(snap);
       this.errorBackoff = 1;
       this.lastRunAt = Date.now();
       this.lastError = null;

@@ -87,7 +87,7 @@ import { McpExpiryWatcher } from './integrations/mcp-expiry-watcher.js';
 import { registerActionsRoutes, type ActionsRoutesHandlers } from './routes/actions.js';
 import { autoRevertIfRegressed, registerActionRevisionsRoutes } from './routes/action-revisions.js';
 import { registerScheduleEditRoutes } from './routes/schedule-edits.js';
-import { runScript, scriptTimeoutMs } from './schedules/script-runner.js';
+import { killScripts, runScript, scriptTimeoutMs } from './schedules/script-runner.js';
 import { homeOrKnownCwd } from './git/known-cwd.js';
 import { PreferencesStore } from './storage/preferences-store.js';
 import { SessionSeenStore } from './storage/session-seen-store.js';
@@ -1565,6 +1565,9 @@ async function main() {
     updater.stop();
     evalHalt.abort();
     killOneShots();
+    scheduler.stop();
+    usagePoller.stop();
+    killScripts();
     void manager.closeAll('shutdown').then(async (n) => {
       await store.backend.close().catch((err: Error) => console.warn(`[store] close failed: ${err.message}`));
       console.log(`[daemon] ${signal} — closed ${n} session(s), exiting`);

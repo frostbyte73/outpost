@@ -1,0 +1,52 @@
+import type { Preapprovals, ProposedStep, Step } from './work-types.js';
+
+// `value` absent leaves the step alone; an empty object clears it back to inheriting the job.
+export function withUserPreapprovals(s: Step, value: Preapprovals | undefined): Step {
+  if (s.type !== 'orchestrated' || value === undefined) return s;
+  return { ...s, preapprovals: Object.keys(value).length ? value : undefined };
+}
+
+// A kept requester re-runs on its own artifacts, and a stale conflict would make it ask twice — which fails it.
+export function withoutAdrConflict(s: Step): Step {
+  if (s.type !== 'orchestrated' || !s.artifacts?.adrConflict) return s;
+  const { adrConflict: _, ...artifacts } = s.artifacts;
+  return { ...s, artifacts };
+}
+
+// Everything else on a step is daemon or user state; letting a plan seed it grants what nobody approved.
+const PROPOSABLE: Record<Step['type'], readonly string[]> = {
+  action: ['type', 'title', 'description', 'parallelGroup', 'workspace', 'goal', 'inputs', 'approach', 'risks', 'action', 'forwardOutput', 'delaySec'],
+  orchestrated: ['type', 'title', 'description', 'parallelGroup', 'workspace', 'goal', 'inputs', 'approach', 'risks', 'controller', 'proposedPreapprovals', 'delaySec'],
+};
+
+export function proposableFields(p: ProposedStep): Record<string, unknown> {
+  const src = p as unknown as Record<string, unknown>;
+  return Object.fromEntries(PROPOSABLE[p.type].filter((k) => src[k] !== undefined).map((k) => [k, src[k]]));
+}
+
+export function stepToProposed(s: Step): ProposedStep {
+  // Strip runtime fields, retain identity via keepId.
+  const base = {
+    type: s.type,
+    title: s.title,
+    description: s.description,
+    parallelGroup: s.parallelGroup,
+    workspace: s.workspace,
+    keepId: s.id,
+    ...(s.delaySec ? { delaySec: s.delaySec } : {}),
+  } as Record<string, unknown>;
+  switch (s.type) {
+    case 'action':
+      base.action = s.action;
+      base.goal = s.goal;
+      if (s.inputs !== undefined) base.inputs = s.inputs;
+      if (s.forwardOutput !== undefined) base.forwardOutput = s.forwardOutput;
+      break;
+    case 'orchestrated':
+      base.controller = s.controller;
+      base.goal = s.goal;
+      if (s.inputs !== undefined) base.inputs = s.inputs;
+      break;
+  }
+  return base as unknown as ProposedStep;
+}

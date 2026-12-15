@@ -265,6 +265,7 @@ export function scheduleDetail(schedule, runs = [], now = Date.now()) {
       scope: schedule.what?.scope ?? null,
       model: schedule.what?.model ?? null,
       args: schedule.what?.args ?? {},
+      timeoutSec: schedule.what?.timeoutSec ?? null,
     },
     routing: {
       cockpit: schedule.routing?.cockpit ?? null,
