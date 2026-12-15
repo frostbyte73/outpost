@@ -1,4 +1,4 @@
-import { planOverLimit } from '../steps/orchestrated-policy.js';
+import { planOverLimit } from '../steps/plan-size.js';
 import type { Preapprovals, ProposedStep, Step } from './work-types.js';
 
 // `value` absent leaves the step alone; an empty object clears it back to inheriting the job.

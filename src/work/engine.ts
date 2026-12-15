@@ -46,6 +46,7 @@ import {
   type NewItem, type OrchestratedHost, type ProgressPayload,
 } from './orchestrated-runner.js';
 import { coalesceExternal, deliverImmediate } from '../steps/orchestrated-inbox.js';
+import { estimateMiss, handWrittenSize, planSize, type Size } from '../steps/plan-size.js';
 import { reconcile, validateDispositions } from './reconcile.js';
 import { decideJobTransitions, owesStepReview, linearIssueRef, type JobTransition } from '../jobs/lifecycle.js';
 import { appendJobEvent } from '../storage/job-event-log.js';
@@ -64,7 +65,7 @@ import { readRerunReadiness } from './rerun-readiness.js';
 import { clampToCeiling, describePreapprovals, effectivePreapprovals, preapprovedLocalGit, type EffectivePreapprovals } from './preapprovals.js';
 import type { AllowlistConfig } from '../permissions/allowlist.js';
 import { runGh as defaultRunGh, type RunGh } from '../integrations/gh-cli.js';
-import { gitHasUnpushedWork, gitMergingFromBase } from '../git/git-ops.js';
+import { gitHasUnpushedWork, gitMergingFromBase, gitUncommittedAdditions } from '../git/git-ops.js';
 import { deleteSnapshotRefs } from '../git/worktree-snapshot.js';
 import { renderVisualScores, UI_IMPLEMENT, VISUAL_REVIEW, visualLensOn, visualLoop } from '../steps/visual-loop.js';
 import { CONVERSATIONAL_OUTPUT_REFUSAL } from './author-draft.js';
@@ -2910,9 +2911,25 @@ export class WorkEngine {
   }
 
   private applyProgress(jobId: string, stepId: string, p: ProgressPayload): void {
+    const before = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
     applyMove(this.orchestratedHost(), jobId, stepId, p);
     this.syncOrchestratedWake(jobId, stepId);
     void this.refreshUnpushedWork(jobId, stepId);
+    const estimate = before?.type === 'orchestrated' && before.controller === 'code.orchestrate-pr'
+      && !before.artifacts?.implementation && p.artifacts?.implementation
+      ? planSize(before.artifacts?.implPlan) : undefined;
+    if (estimate) void this.journalEstimateMiss(jobId, stepId, estimate);
+  }
+
+  // The size check trusts the plan's own estimate, so a low one slips through. Measured once,
+  // when the first implement round lands and the work is still uncommitted, and a miss goes to
+  // code.plan's journal: the next plan round reads it, and meta.improve-actions can cite it.
+  private async journalEstimateMiss(jobId: string, stepId: string, estimate: Size): Promise<void> {
+    const rec = this.opts.worktreeManager.get(stepId);
+    if (!rec || rec.archivedAt) return;
+    const changes = await gitUncommittedAdditions(rec.worktreePath);
+    const lesson = changes && estimateMiss(estimate, handWrittenSize(changes));
+    if (lesson) this.opts.journalStore?.append({ action: 'code.plan', jobId, stepId, outcome: 'underestimated', lesson, at: this.ctx.now() });
   }
 
   private uiSnapshotCwd(step: OrchestratedStep): string | undefined {

@@ -3,6 +3,7 @@ import { workspaceError } from '../work/workspace.js';
 import { GATED_PREAPPROVALS, reviewClears, type EffectivePreapprovals } from '../work/preapprovals.js';
 import { UX_REVIEW, uxLensOn } from './ux-lens.js';
 import { VISUAL_REVIEW, visualLensOn, visualLoop } from './visual-loop.js';
+import { PLAN_MAX_FILES, PLAN_MAX_LINES, planOverLimit, planSize } from './plan-size.js';
 
 // Counts UNPRODUCTIVE self-rounds in a row — ones that neither moved `phase` nor changed the
 // content of any artifact (see isProductive in orchestrated-runner). A productive round is
@@ -151,26 +152,7 @@ export function unfixedBlockingPass(step: OrchestratedStep): number | undefined 
   return fixed && Number(fixed[1]) >= pass ? undefined : pass;
 }
 
-// Review cost grows with the surface: M5's PRs at ~700-2000 added lines each ran 6-23
-// `code.review-diff` passes, and the planner's sizing prose didn't hold. The check sits at the
-// plan→implement edge because that is the last point where splitting costs no code. The
-// limits are 1.5× the budget meta.orchestrate plans to (~10 files, ~600 lines), so an honest
-// estimate near the budget isn't bounced.
-export const PLAN_MAX_FILES = 15;
-export const PLAN_MAX_LINES = 1000;
 const IMPLEMENT_ACTIONS: readonly string[] = ['code.implement', 'code.implement-ui'];
-const PLAN_SIZE_RE = /^\s*size:\s*(\d[\d,]*)\s*files?\b[^\n]*?(\d[\d,]*)\s*lines?\b/i;
-
-export function planSize(plan: string | undefined): { files: number; lines: number } | undefined {
-  const m = plan ? PLAN_SIZE_RE.exec(plan) : null;
-  const n = (v: string) => Number(v.replace(/,/g, ''));
-  return m ? { files: n(m[1]!), lines: n(m[2]!) } : undefined;
-}
-
-export function planOverLimit(plan: string | undefined): boolean {
-  const size = planSize(plan);
-  return !!size && (size.files > PLAN_MAX_FILES || size.lines > PLAN_MAX_LINES);
-}
 
 // Why this step's first implement round must not run, or undefined. Off once the step has
 // been through the planner on a replan: keeping it as is then is the planner's call, and the
@@ -191,7 +173,7 @@ export function oversizedPlan(step: OrchestratedStep, action: string): string | 
   return `the plan is ${files} files and ~${lines} lines, past this step's limit (${PLAN_MAX_FILES} files, `
     + `${PLAN_MAX_LINES} lines). Review findings grow with the surface, so a PR this size runs pass after `
     + 'pass. Do not implement it: `replan`, with `reason` starting `oversized:` and a `suggestion` '
-    + 'that splits the step into PRs of about 10 files each, one concern apiece (state logic and '
+    + 'that splits the step into PRs within that limit, one concern apiece (state logic and '
     + 'its tests before the screen that shows it), naming what this step keeps and what each new '
     + 'step after it builds.';
 }

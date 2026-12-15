@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   validateNext, briefKey, MAX_CONSECUTIVE_SELF_ROUNDS, MAX_DISPATCH_ATTEMPTS,
-  MERGE_ACTION, PLAN_MAX_FILES, PLAN_MAX_LINES, unkeptVisualLoop, type ActionInfo,
+  MERGE_ACTION, unkeptVisualLoop, type ActionInfo,
 } from '../../src/steps/orchestrated-policy.js';
+import { PLAN_MAX_FILES, PLAN_MAX_LINES } from '../../src/steps/plan-size.js';
 import type { Dispatch, NextMove, OrchestratedStep, UiSnapshot } from '../../src/work/work-types.js';
 
 const info: ActionInfo = {
@@ -483,17 +484,17 @@ describe('validateNext — implementing an oversized plan', () => {
   const plan = (size: string) => `${size}\n# Plan — x\n\n## Task 1`;
 
   it('allows a plan within the limit', () => {
-    expect(validateNext(step({ artifacts: { implPlan: plan('size: 9 files, ~550 lines') } }), implement, info).kind).toBe('allow');
+    expect(validateNext(step({ artifacts: { implPlan: plan('size: 7 files, ~450 lines') } }), implement, info).kind).toBe('allow');
     expect(validateNext(step({ artifacts: { implPlan: plan(`size: ${PLAN_MAX_FILES} files, ~${PLAN_MAX_LINES} lines`) } }), implement, info).kind).toBe('allow');
   });
 
   it('rejects a plan past either limit and points at a split replan', () => {
-    for (const size of [`size: ${PLAN_MAX_FILES + 1} files, ~400 lines`, `size: 12 files, ~${PLAN_MAX_LINES + 500} lines`]) {
+    for (const size of [`size: ${PLAN_MAX_FILES + 1} files, ~400 lines`, `size: 8 files, ~${PLAN_MAX_LINES + 1} lines`]) {
       const v = validateNext(step({ artifacts: { implPlan: plan(size) } }), implement, info);
       expect(v.kind).toBe('reject');
       expect((v as { reason: string }).reason).toMatch(/replan/);
     }
-    expect(validateNext(step({ artifacts: { implPlan: plan('size: 12 files, ~1,500 lines') } }), implement, info).kind).toBe('reject');
+    expect(validateNext(step({ artifacts: { implPlan: plan('size: 8 files, ~1,500 lines') } }), implement, info).kind).toBe('reject');
     const ui = validateNext(step({ artifacts: { implPlan: plan('size: 20 files, ~1500 lines') } }), { kind: 'self-round', action: 'code.implement-ui' }, { sideEffects: () => 'worktree-edit' });
     expect(ui.kind).toBe('reject');
   });

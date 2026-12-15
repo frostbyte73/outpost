@@ -144,7 +144,7 @@ override, a step that already carries a replan attempt fails on this request ("a
 replan twice"), and a retry with a note naming the override is how the user recovers it.
 
 **An oversized plan is a replan, not an implement round.** Review findings grow with the
-surface, so a PR past 15 hand-written files or 1000 added lines runs review pass after review
+surface, so a PR past 10 hand-written files or 600 added lines runs review pass after review
 pass. Splitting it is cheap only before the code exists, so row 3s comes before row 4. The daemon
 refuses `code.implement` on such a plan, and on a plan with no size line (take a `code.plan` round
 to add one).
@@ -190,7 +190,7 @@ as part of its condition.
 | 1 | No `artifacts.spec`, `preapprovals.spec !== "skip"` | the spec round writes it | `self-round` as `code.spec` | `spec` |
 | 2 | `artifacts.spec` present, no `artifacts.implPlan`, `gateApproved` not `true`, `preapprovals.spec === "gate"` | you gate it and the user approves | `gate` with the spec text as `draft` | `spec` |
 | 3 | `artifacts.spec` present, no `artifacts.implPlan`, and `gateApproved === true` or `preapprovals.spec === "auto"` | the plan round writes `implPlan` | `self-round` as `code.plan` | `plan` |
-| 3s | No `artifacts.implementation`, `artifacts.implPlan`'s first line `size: <n> files, ~<m> lines` is past 15 files or 1000 lines, and `previousAttempts` holds no replan | the planner amends the plan | `replan` (see *An oversized plan* below) | `plan` |
+| 3s | No `artifacts.implementation`, `artifacts.implPlan`'s first line `size: <n> files, ~<m> lines` is past 10 files or 600 lines, and `previousAttempts` holds no replan | the planner amends the plan | `replan` (see *An oversized plan* below) | `plan` |
 | 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` — as `code.implement-ui` when `inputs.lenses` includes `visual` | `implement` |
 | 4v | `visualLoop` present and not `kept` | `visualLoop.kept` | the visual loop, §3c — its rows V0-V9 come before row 5 | `review` |
 | 4u | `inputs.lenses` includes `ux`, `artifacts.implementation` present, no `artifacts.uxCapture` and no `artifacts.uxApp` | the capture round writes either | `self-round` as `code.implement`, note `ux capture: <the flows to walk, from experience.md's ## Flows or the spec's acceptance criteria>` (§3a) | `review` |

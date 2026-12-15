@@ -1,5 +1,6 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
+import { readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorktreeManager, WorktreeRecord } from './worktree-manager.js';
@@ -564,6 +565,35 @@ export async function gitRemoteBranchHead(cwd: string, branch: string): Promise<
 
 // Whether the worktree holds edits, or commits no origin ref has — work only the user's push
 // can land. Undefined when git can't answer, which callers must not read as "nothing to push".
+const UNTRACKED_READ_MAX = 1024 * 1024;
+
+// Lines added per file by the uncommitted work against HEAD, untracked files included. Binary
+// files and untracked files past 1 MB count as 0. Undefined when git can't answer.
+export async function gitUncommittedAdditions(cwd: string): Promise<Array<{ path: string; added: number }> | undefined> {
+  const diff = await runGit(cwd, ['diff', '--numstat', '-z', 'HEAD']);
+  const others = await runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
+  if (!diff.ok || !others.ok) return undefined;
+  const out: Array<{ path: string; added: number }> = [];
+  // -z numstat: "<added>\t<deleted>\t<path>\0", or for a rename "<a>\t<d>\t\0<old>\0<new>\0".
+  const parts = diff.stdout.split('\0');
+  for (let i = 0; i < parts.length; i++) {
+    const m = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(parts[i]!);
+    if (!m) continue;
+    let path = m[3]!;
+    if (!path) { i += 2; path = parts[i] ?? ''; }
+    if (path) out.push({ path, added: m[1] === '-' ? 0 : Number(m[1]) });
+  }
+  for (const path of others.stdout.split('\0').filter(Boolean)) {
+    try {
+      const buf = await readFile(join(cwd, path));
+      const binary = buf.length > UNTRACKED_READ_MAX || buf.subarray(0, 8000).includes(0);
+      const text = binary ? '' : buf.toString('utf8');
+      out.push({ path, added: binary ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0) });
+    } catch { /* deleted between list and read */ }
+  }
+  return out;
+}
+
 export async function gitHasUnpushedWork(cwd: string): Promise<boolean | undefined> {
   const status = await runGit(cwd, ['status', '--porcelain']);
   if (!status.ok) return undefined;
