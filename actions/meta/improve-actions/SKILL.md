@@ -85,6 +85,12 @@ ToolSearch({ query: "select:mcp__outpost__submit_action_proposal", max_results: 
 
 If it doesn't load, halt — the daemon does not scrape transcripts.
 
+`sessionId` is exactly `$ACTION_EDIT_SESSION_ID` — check it with `echo "$ACTION_EDIT_SESSION_ID"`.
+If it is empty, do not submit: never substitute `unknown`, your own session id, or an id from the
+envelope path. A proposal under the wrong id lands nowhere. Journal `blocked` naming the empty
+variable, print `Blocked: ACTION_EDIT_SESSION_ID is empty.` and stop. If the submit returns an
+error, journal `blocked` with the error text and stop — don't retry with a different id.
+
 ```
 mcp__outpost__submit_action_proposal({
   sessionId: "<$ACTION_EDIT_SESSION_ID>",

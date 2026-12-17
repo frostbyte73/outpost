@@ -707,15 +707,10 @@ export function registerActionsRoutes(server: Server, deps: ActionsRoutesDeps): 
   const onActionProposalHandler: ActionsRoutesHandlers['onActionProposalHandler'] = async (body) => {
     const payload = parseJsonObject(body) as Parameters<typeof intakeProposal>[0] | null;
     if (!payload) throw new Error('invalid json body');
-    if (!payload.sessionId) {
-      console.warn('[hook] /work/action-proposal: missing sessionId');
-      return;
-    }
+    // Thrown, not dropped: the MCP wrapper and the hook route both answer success on a return.
+    if (!payload.sessionId) throw new Error('proposal refused: missing sessionId');
     const located = findEditBySession(payload.sessionId);
-    if (!located) {
-      console.warn(`[hook] /work/action-proposal: no edit-session for ${payload.sessionId.slice(0,8)}`);
-      return;
-    }
+    if (!located) throw new Error(`proposal refused: no edit-session for ${String(payload.sessionId).slice(0, 8)}`);
     let { key, edit } = located;
     // For "new action" flows the skill picks the name with this proposal —
     // promote the edit's key from `new:<sessionId>` → `a:<name>`.

@@ -173,6 +173,7 @@ export function createSpawnDeps(opts: SpawnDepsOpts): SchedulerSpawnDeps {
         ...(enriched?.envelope ?? {}),
       });
       sessionManager.spawnDetached(sessionId, cwd, {
+        ...(enriched?.env?.(sessionId) ?? {}),
         OUTPOST_API_URL: apiUrl,
         OUTPOST_ENVELOPE: envelopePath,
         OUTPOST_HOOK_PORT: String(hookPort),
