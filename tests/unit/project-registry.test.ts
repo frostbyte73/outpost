@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ProjectRegistry } from '../../src/storage/project-registry.js';
+import { normalizeProjectPath, ProjectRegistry } from '../../src/storage/project-registry.js';
 
 function newPath(): string {
   return join(mkdtempSync(join(tmpdir(), 'pr-test-')), 'projects.json');
@@ -61,6 +61,59 @@ describe('ProjectRegistry', () => {
     const r = new ProjectRegistry(path);
     r.add('/tmp/y');
     expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it('add strips a trailing slash', () => {
+    const r = new ProjectRegistry(newPath());
+    expect(r.add('/tmp/s/')).toBe(true);
+    expect(r.list().map((p) => p.cwd)).toEqual(['/tmp/s']);
+  });
+
+  it('add with a trailing slash is a no-op when the path is already registered', () => {
+    const r = new ProjectRegistry(newPath());
+    r.add('/tmp/s');
+    expect(r.add('/tmp/s/')).toBe(false);
+    expect(r.list()).toHaveLength(1);
+  });
+
+  it('remove matches with or without a trailing slash', () => {
+    const r = new ProjectRegistry(newPath());
+    r.add('/tmp/s');
+    expect(r.remove('/tmp/s/')).toBe(true);
+    r.add('/tmp/s/');
+    expect(r.remove('/tmp/s')).toBe(true);
+    expect(r.list()).toEqual([]);
+  });
+
+  it('load merges entries that differ only by a trailing slash and rewrites the file', () => {
+    const path = newPath();
+    writeFileSync(path, JSON.stringify({
+      projects: [
+        { cwd: '/tmp/m', addedAt: 2000 },
+        { cwd: '/tmp/m/', addedAt: 1000, projectKey: 'github.com/o/m' },
+        { cwd: '/tmp/n/', addedAt: 3000 },
+      ],
+    }));
+    const r = new ProjectRegistry(path);
+    expect(r.list()).toEqual([
+      { cwd: '/tmp/m', addedAt: 1000, projectKey: 'github.com/o/m' },
+      { cwd: '/tmp/n', addedAt: 3000 },
+    ]);
+    const onDisk = JSON.parse(readFileSync(path, 'utf8')) as { projects: { cwd: string }[] };
+    expect(onDisk.projects.map((p) => p.cwd)).toEqual(['/tmp/m', '/tmp/n']);
+  });
+
+  it('normalizes a long run of trailing slashes quickly', () => {
+    const r = new ProjectRegistry(newPath());
+    const start = performance.now();
+    r.add('/tmp/long' + '/'.repeat(100_000));
+    expect(performance.now() - start).toBeLessThan(500);
+    expect(r.list().map((p) => p.cwd)).toEqual(['/tmp/long']);
+  });
+
+  it('normalizeProjectPath keeps the root', () => {
+    expect(normalizeProjectPath('/')).toBe('/');
+    expect(normalizeProjectPath('///')).toBe('/');
   });
 
   it('list returns a copy (caller mutation does not affect internal state)', () => {
