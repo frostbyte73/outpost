@@ -1999,7 +1999,7 @@ export class WorkEngine {
       kind: 'state_changed', who: 'orchestrator', stepId,
       body: `${this.stepLabel(jobId, stepId)} — starts in ${formatDelay(sec)}`,
     }));
-    this.scheduleStartWake(jobId, stepId, at - now);
+    this.scheduleStartWake(jobId, stepId, at);
   }
 
   // PWA "Start now" on a delayed step. One not yet next starts the moment it becomes next.
@@ -2009,7 +2009,7 @@ export class WorkEngine {
     if (!job || !s) throw new WaitSessionError(404, 'step not found');
     if (job.state !== 'executing' && job.state !== 'failed') throw new WaitSessionError(409, `the job is ${job.state}`);
     const now = this.ctx.now();
-    if (!s.delaySec || s.cancelled || s.failure || stepHasBegun(s) || (s.startAt != null && s.startAt <= now)) {
+    if (!s.delaySec || s.cancelled || s.failure || stepHasBegun(s)) {
       throw new WaitSessionError(409, 'this step is not waiting to start');
     }
     this.clearStartTimer(jobId, stepId);
@@ -2023,14 +2023,17 @@ export class WorkEngine {
     void this.tickOne(jobId);
   }
 
-  private scheduleStartWake(jobId: string, stepId: string, delayMs: number): void {
+  // Timers run on the monotonic clock, which drifts from Date.now(), so one that fires before `at` re-arms the rest
+  private scheduleStartWake(jobId: string, stepId: string, at: number): void {
     const key = `${jobId}:${stepId}`;
     const existing = this.startDelayTimers.get(key);
     if (existing) clearTimeout(existing);
-    // setTimeout caps at ~24.8 days; a longer wait fires early, decide() still sees
-    // now < startAt, and reconcileStartDelays re-arms the remainder on the next boot.
-    const clamped = Math.min(Math.max(0, delayMs), 2_147_483_647);
-    const t = setTimeout(() => { this.startDelayTimers.delete(key); void this.tick(jobId); }, clamped);
+    const clamped = Math.min(Math.max(0, at - this.ctx.now()), 2_147_483_647);
+    const t = setTimeout(() => {
+      this.startDelayTimers.delete(key);
+      if (this.ctx.now() < at) this.scheduleStartWake(jobId, stepId, at);
+      else void this.tick(jobId);
+    }, clamped);
     if (typeof t.unref === 'function') t.unref();
     this.startDelayTimers.set(key, t);
   }
@@ -2074,7 +2077,7 @@ export class WorkEngine {
       kind: 'state_changed', who: 'orchestrator', stepId,
       body: `${this.stepLabel(jobId, stepId)} — ${durationSec ? `waiting ${formatDelay(durationSec)}, then continuing` : 'waiting for you to resume'}`,
     }));
-    if (durationSec) this.scheduleStartWake(jobId, stepId, durationSec * 1000);
+    if (durationSec) this.scheduleStartWake(jobId, stepId, now + durationSec * 1000);
   }
 
   // A timed meta.wait's resumeAt passed. Like a bare Resume, it is never reviewed.
@@ -2225,8 +2228,8 @@ export class WorkEngine {
       for (const s of j.steps) {
         if (s.cancelled || s.failure) continue;
         if (s.type === 'orchestrated' && s.state === 'waiting') { this.syncOrchestratedWake(j.id, s.id); continue; }
-        if (s.type === 'action' && s.state === 'waiting' && s.resumeAt != null) { this.scheduleStartWake(j.id, s.id, s.resumeAt - now); continue; }
-        if (s.startAt != null && s.startAt > now) this.scheduleStartWake(j.id, s.id, s.startAt - now);
+        if (s.type === 'action' && s.state === 'waiting' && s.resumeAt != null) { this.scheduleStartWake(j.id, s.id, s.resumeAt); continue; }
+        if (s.startAt != null && s.startAt > now) this.scheduleStartWake(j.id, s.id, s.startAt);
       }
     }
   }
@@ -2241,7 +2244,7 @@ export class WorkEngine {
     if (s?.type !== 'orchestrated') return;
     const at = !s.cancelled && !s.failure && s.state === 'waiting' ? s.waitingOn?.resumeAt : undefined;
     if (at == null) { this.clearStartTimer(jobId, stepId); return; }
-    this.scheduleStartWake(jobId, stepId, at - this.ctx.now());
+    this.scheduleStartWake(jobId, stepId, at);
   }
 
   // ─────────────────────────────────────────────────────────
