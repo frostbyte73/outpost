@@ -1571,8 +1571,12 @@ export class WorkEngine {
         // reconciliation proposed before that guard existed can still be sitting on disk.
         if (cur.state === 'resolved') return cur;
         // Kept, patched or not, means re-run: the request's reason reaches it as an attempt.
-        const base = cur.state === 'replan_requested'
-          ? this.resetStep(withoutOversizedPlan(withoutAdrConflict(cur)), this.replanAttempt(cur)) : cur;
+        // A failed step kept by an amendment the user approved re-runs too (its failure becomes
+        // the attempt) — left failed, the job halts again the moment the amendment lands.
+        const cleared = () => withoutOversizedPlan(withoutAdrConflict(cur));
+        const base = cur.state === 'replan_requested' ? this.resetStep(cleared(), this.replanAttempt(cur))
+          : cur.failure ? this.resetStep(cleared(), { at: this.ctx.now(), failure: cur.failure.reason })
+          : cur;
         const patched = { ...base, ...kept.patch, updatedAt: this.ctx.now() } as Step;
         // A new delay on a step that hasn't started re-stamps when it is next.
         if ('delaySec' in kept.patch && !stepHasBegun(base) && (base.startAt == null || base.startAt > this.ctx.now())) {

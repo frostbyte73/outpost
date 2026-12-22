@@ -176,6 +176,26 @@ describe('replan requests', () => {
     expect(stepOf(queue, jobId, 'a').failure?.reason).toBe('asked for a replan twice: still the wrong repo');
   });
 
+  it('a failed step kept by an approved amendment re-runs instead of halting the job again', async () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, [actionStep('a', { parallelGroup: undefined })]);
+    engine.onReplanRequested(jobId, 'a', { reason: 'wrong repo' });
+    proposeKeep(engine, jobId);
+    engine.onReconciliationApproved(jobId);
+    engine.onReplanRequested(jobId, 'a', { reason: 'still the wrong repo' });
+    expect(stepOf(queue, jobId, 'a').failure).toBeDefined();
+
+    proposeKeep(engine, jobId);
+    engine.onReconciliationApproved(jobId);
+    await new Promise((r) => setTimeout(r, 0));
+
+    const kept = stepOf(queue, jobId, 'a');
+    expect(kept.failure).toBeUndefined();
+    expect(kept.state).toBe('running');
+    expect(kept.attempts?.at(-1)).toEqual({ at: 1000, failure: 'asked for a replan twice: still the wrong repo' });
+    expect(queue.get(jobId)!.state).toBe('executing');
+  });
+
   it('a meta.session can ask again: the user is the step, so there is no disagreement to settle', () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, [actionStep('a', {
