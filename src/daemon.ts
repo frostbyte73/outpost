@@ -1296,6 +1296,8 @@ async function main() {
         improve: buildImprovementPack(picked.action, packDeps, opts, picked.reason),
       },
       cwd: actionDirFor(outpostActionsDir, picked.action).dir,
+      // The skill posts its proposal with this id; without it the proposal has no edit to land on.
+      env: (sessionId) => ({ ACTION_EDIT_SESSION_ID: sessionId }),
       onSpawned: (sessionId) => {
         // 'action-edit' reuses onSessionExit's cleanup and keeps the improver out of the
         // user-facing runs ledger. Safe for a pending proposal now that dropEditForSession

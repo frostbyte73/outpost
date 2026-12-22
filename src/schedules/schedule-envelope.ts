@@ -9,6 +9,9 @@ import { join } from 'node:path';
 // without this module, or spawnSkillSession, knowing what any particular skill needs. `onSpawned`
 // is the post-spawn hook for daemon-side registration that has to exist before the session's
 // first turn — meta.improve-actions uses it to open the ActionEdit its proposal will land on.
+// `env` adds session env vars keyed on the new session id — the improver needs its own id as
+// ACTION_EDIT_SESSION_ID to address that ActionEdit. It can't override the base keys
+// (DAEMON_AUTH, OUTPOST_ENVELOPE, …): spawnSkillSession spreads it first.
 
 export interface EnrichedEnvelope {
   envelope: object;
@@ -16,6 +19,7 @@ export interface EnrichedEnvelope {
   // (actionDirFor), never from schedule input — see spawnSkillSession.
   cwd?: string;
   onSpawned?: (sessionId: string) => void;
+  env?: (sessionId: string) => Record<string, string>;
 }
 
 export interface EnricherContext {
