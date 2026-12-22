@@ -28,7 +28,7 @@ function setup(wt: string, artifacts: Record<string, string>) {
     worktreeManager: { get: () => ({ worktreePath: wt }), provision: async () => ({ path: wt }), archive: async () => {} } as never,
     linearWriter: { setState: async () => undefined } as never,
     actionsStore: {} as never,
-    actionRegistry: { getAction: () => ({ frontmatter: { outpost: { runner: 'claude' } } }), listActions: () => [] } as never,
+    actionRegistry: { getAction: () => ({ frontmatter: { outpost: { runner: 'claude', side_effects: 'none' } } }), listActions: () => [] } as never,
     journalStore: { append: (e: never) => { journal.push(e); return null; }, recent: () => [], hasEntryForStep: () => false } as never,
     jobsDir: join(dir, 'jobs'),
     newId: (() => { let n = 0; return () => `id-${++n}`; })(),
@@ -45,7 +45,12 @@ function setup(wt: string, artifacts: Record<string, string>) {
   const implement = () => engine.onStepProgress(job.id, 'c', {
     memo: 'm', phase: 'review', artifacts: { implementation: 'done' }, next: { kind: 'wait', wait: { reason: 'r', untilAllDispatchesDone: true } },
   });
-  return { journal, implement };
+  const review = () => engine.onStepProgress(job.id, 'c', {
+    memo: 'm', phase: 'review',
+    next: { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'pass 1 — x', workspace: { kind: 'none' } }] },
+  });
+  const stepNow = () => queue.get(job.id)!.steps[0] as OrchestratedStep;
+  return { journal, implement, review, stepNow };
 }
 
 describe('journaling a low size estimate', () => {
@@ -65,5 +70,20 @@ describe('journaling a low size estimate', () => {
     await new Promise((r) => setTimeout(r, 300));
     expect(honest.journal).toEqual([]);
     expect(later.journal).toEqual([]);
+  });
+});
+
+describe('measuring the diff before a review pass', () => {
+  it('refuses the pass when the measured diff is past the limit', async () => {
+    const { review, stepNow } = setup(worktree(900), { implPlan: 'size: 4 files, ~400 lines\n# Plan', implementation: 'done' });
+    await review();
+    expect(stepNow().dispatches).toEqual([]);
+    expect(stepNow().pendingRound?.delivered?.at(-1)).toMatchObject({ kind: 'policy-rejection', reason: expect.stringMatching(/900 added lines/) });
+  });
+
+  it('lets the pass through on a diff within it', async () => {
+    const { review, stepNow } = setup(worktree(400), { implPlan: 'size: 4 files, ~400 lines\n# Plan', implementation: 'done' });
+    await review();
+    expect(stepNow().dispatches.map((d) => d.action)).toEqual(['code.review-diff']);
   });
 });

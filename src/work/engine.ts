@@ -47,6 +47,7 @@ import {
 } from './orchestrated-runner.js';
 import { coalesceExternal, deliverImmediate } from '../steps/orchestrated-inbox.js';
 import { estimateMiss, handWrittenSize, planSize, type Size } from '../steps/plan-size.js';
+import { startsReviewPass } from '../steps/review-convergence.js';
 import { reconcile, validateDispositions } from './reconcile.js';
 import { decideJobTransitions, owesStepReview, linearIssueRef, type JobTransition } from '../jobs/lifecycle.js';
 import { appendJobEvent } from '../storage/job-event-log.js';
@@ -1571,7 +1572,7 @@ export class WorkEngine {
         if (cur.state === 'resolved') return cur;
         // Kept, patched or not, means re-run: the request's reason reaches it as an attempt.
         const base = cur.state === 'replan_requested'
-          ? withoutOversizedPlan(withoutAdrConflict(this.resetStep(cur, this.replanAttempt(cur)))) : cur;
+          ? this.resetStep(withoutOversizedPlan(withoutAdrConflict(cur)), this.replanAttempt(cur)) : cur;
         const patched = { ...base, ...kept.patch, updatedAt: this.ctx.now() } as Step;
         // A new delay on a step that hasn't started re-stamps when it is next.
         if ('delaySec' in kept.patch && !stepHasBegun(base) && (base.startAt == null || base.startAt > this.ctx.now())) {
@@ -2897,25 +2898,37 @@ export class WorkEngine {
       throw new Error('The next controller round has not started');
     }
     const cwd = step?.type === 'orchestrated' ? this.uiSnapshotCwd(step) : undefined;
-    if (!cwd) {
+    const measure = step?.type === 'orchestrated' && startsReviewPass(step, p.next);
+    if (!cwd && !measure) {
       this.applyProgress(jobId, stepId, p);
       return;
     }
+    let diffSize: Size | undefined;
     // Chained per step so each snapshot reads the ids the previous one allocated.
     const run = (this.uiSnapshotChain.get(stepId) ?? Promise.resolve())
-      .then(() => this.recordUiSnapshot(jobId, stepId, cwd, p));
+      .then(async () => {
+        if (cwd) await this.recordUiSnapshot(jobId, stepId, cwd, p);
+        if (measure) diffSize = await this.measureDiff(stepId);
+      });
     const link = run.catch(() => {});
     this.uiSnapshotChain.set(stepId, link);
     return run.then(() => {
       if (this.uiSnapshotChain.get(stepId) === link) this.uiSnapshotChain.delete(stepId);
       // The job can be abandoned while git runs; applyMove already ignores a settled step.
-      if (this.jobAcceptsStepWork(jobId)) this.applyProgress(jobId, stepId, p);
+      if (this.jobAcceptsStepWork(jobId)) this.applyProgress(jobId, stepId, p, diffSize);
     });
   }
 
-  private applyProgress(jobId: string, stepId: string, p: ProgressPayload): void {
+  private async measureDiff(stepId: string): Promise<Size | undefined> {
+    const rec = this.opts.worktreeManager.get(stepId);
+    if (!rec || rec.archivedAt) return undefined;
+    const changes = await gitUncommittedAdditions(rec.worktreePath);
+    return changes && handWrittenSize(changes);
+  }
+
+  private applyProgress(jobId: string, stepId: string, p: ProgressPayload, diffSize?: Size): void {
     const before = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
-    applyMove(this.orchestratedHost(), jobId, stepId, p);
+    applyMove(this.orchestratedHost(), jobId, stepId, p, diffSize);
     this.syncOrchestratedWake(jobId, stepId);
     void this.refreshUnpushedWork(jobId, stepId);
     const estimate = before?.type === 'orchestrated' && before.controller === 'code.orchestrate-pr'
@@ -2928,10 +2941,8 @@ export class WorkEngine {
   // when the first implement round lands and the work is still uncommitted, and a miss goes to
   // code.plan's journal: the next plan round reads it, and meta.improve-actions can cite it.
   private async journalEstimateMiss(jobId: string, stepId: string, estimate: Size): Promise<void> {
-    const rec = this.opts.worktreeManager.get(stepId);
-    if (!rec || rec.archivedAt) return;
-    const changes = await gitUncommittedAdditions(rec.worktreePath);
-    const lesson = changes && estimateMiss(estimate, handWrittenSize(changes));
+    const size = await this.measureDiff(stepId);
+    const lesson = size && estimateMiss(estimate, size);
     if (lesson) this.opts.journalStore?.append({ action: 'code.plan', jobId, stepId, outcome: 'underestimated', lesson, at: this.ctx.now() });
   }
 

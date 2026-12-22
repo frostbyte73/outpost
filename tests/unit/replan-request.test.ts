@@ -227,6 +227,39 @@ describe('replan requests', () => {
     expect(kept.specApprovedAt).toBeUndefined();
   });
 
+  it('a controller kept after an oversized diff drops its build and review too, so it re-specs and trims', () => {
+    const { engine, queue } = makeEngine();
+    const jobId = seed(queue, engine, [controllerStep({
+      pr: undefined, specApprovedAt: 5,
+      artifacts: { spec: 's', implPlan: 'size: 8 files, ~480 lines\n# Plan', implementation: 'i', review: 'pass 1 — blocking', reviewFixes: 'f', memoNote: 'n' },
+    })]);
+    engine.onStepProgress(jobId, 'c', { memo: 'm', next: { kind: 'replan', reason: 'oversized: 13 files, 734 lines' } });
+    engine.onPlanReady(jobId, 'replan', [{
+      keepId: 'c', type: 'orchestrated', title: 'PR', description: '', goal: 'narrower', controller: 'code.orchestrate-pr',
+      workspace: { kind: 'writable', repoCwd: '/repo', branch: 'feat/x' },
+    } as never]);
+    engine.onReconciliationApproved(jobId);
+
+    const kept = stepOf(queue, jobId, 'c') as OrchestratedStep;
+    expect(kept.artifacts).toEqual({ memoNote: 'n' });
+    expect(kept.specApprovedAt).toBeUndefined();
+    expect(kept.attempts?.at(-1)).toMatchObject({ kind: 'replan', failure: expect.stringMatching(/oversized/) });
+  });
+
+  it('a built controller kept for another reason keeps its build', () => {
+    const { engine, queue } = makeEngine();
+    const artifacts = { spec: 's', implPlan: 'size: 8 files, ~480 lines\n# Plan', implementation: 'i', review: 'pass 5 — blocking' };
+    const jobId = seed(queue, engine, [controllerStep({ pr: undefined, artifacts })]);
+    engine.onStepProgress(jobId, 'c', { memo: 'm', next: { kind: 'replan', reason: 'review-stalled: 5 passes' } });
+    engine.onPlanReady(jobId, 'replan', [{
+      keepId: 'c', type: 'orchestrated', title: 'PR', description: '', goal: 'g', controller: 'code.orchestrate-pr',
+      workspace: { kind: 'writable', repoCwd: '/repo', branch: 'feat/x' },
+    } as never]);
+    engine.onReconciliationApproved(jobId);
+
+    expect((stepOf(queue, jobId, 'c') as OrchestratedStep).artifacts).toEqual(artifacts);
+  });
+
   it('a controller kept on a plan within the limit keeps its spec and plan', () => {
     const { engine, queue } = makeEngine();
     const jobId = seed(queue, engine, [controllerStep({

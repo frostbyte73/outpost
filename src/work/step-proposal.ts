@@ -16,10 +16,18 @@ export function withoutAdrConflict(s: Step): Step {
 
 // A step that replanned over an oversized plan comes back with a narrower goal, and its old spec
 // and plan describe the whole thing. Left in place, the re-run would skip to implementing them,
-// and the size check would no longer stop it.
+// and the size check would no longer stop it. One that replanned over an oversized diff drops
+// its implementation and review too, or it would go straight back to reviewing the whole diff;
+// the code stays in the worktree for the re-run to trim. Read before resetStep clears the request.
 export function withoutOversizedPlan(s: Step): Step {
-  if (s.type !== 'orchestrated' || s.artifacts?.implementation || !planOverLimit(s.artifacts?.implPlan)) return s;
-  const { spec: _s, implPlan: _p, ...artifacts } = s.artifacts!;
+  if (s.type !== 'orchestrated' || !s.artifacts) return s;
+  const built = !!s.artifacts.implementation;
+  const oversizedDiff = built && /^\s*oversized:/i.test(s.replanRequest?.reason ?? '');
+  if (!oversizedDiff && (built || !planOverLimit(s.artifacts.implPlan))) return s;
+  const { spec: _s, implPlan: _p, ...rest } = s.artifacts;
+  const artifacts = oversizedDiff
+    ? Object.fromEntries(Object.entries(rest).filter(([k]) => !['implementation', 'review', 'reviewFixes'].includes(k)))
+    : rest;
   return { ...s, artifacts, specApprovedAt: undefined };
 }
 

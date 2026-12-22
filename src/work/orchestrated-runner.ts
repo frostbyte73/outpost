@@ -5,6 +5,7 @@ import {
 } from '../steps/orchestrated-inbox.js';
 import type { Dispatch, InboxItem, NextMove, OrchestratedStep, WatchedEvent } from './work-types.js';
 import type { EffectivePreapprovals } from './preapprovals.js';
+import type { Size } from '../steps/plan-size.js';
 
 type UpdateRound = (step: OrchestratedStep) => OrchestratedStep;
 
@@ -79,7 +80,11 @@ function isProductive(before: OrchestratedStep, p: ProgressPayload): boolean {
   return Object.entries(p.artifacts ?? {}).some(([k, v]) => had[k] !== v);
 }
 
-export function applyMove(host: OrchestratedHost, jobId: string, stepId: string, p: ProgressPayload): void {
+// `diffSize` is the worktree's hand-written uncommitted size, measured by the caller before a
+// move that starts a review pass (git is async, and this runs synchronously).
+export function applyMove(
+  host: OrchestratedHost, jobId: string, stepId: string, p: ProgressPayload, diffSize?: Size,
+): void {
   const step = host.getStep(jobId, stepId);
   // A controller's turn can outlive the step: mark-resolved (or any other force-settle) can
   // land while a round is in flight, and its submit_step_progress call arrives after. Without
@@ -99,7 +104,7 @@ export function applyMove(host: OrchestratedHost, jobId: string, stepId: string,
     ...host.actionInfo,
     runtimeRefusal: (action, via) => host.runtimeRefusal?.(jobId, stepId, action, via),
   };
-  const verdict = validateNext(progress, p.next, info, productive, host.preapprovalsFor(jobId, stepId));
+  const verdict = validateNext(progress, p.next, info, productive, host.preapprovalsFor(jobId, stepId), () => diffSize);
 
   if (verdict.kind === 'reject') {
     // One corrective turn. A controller that violates policy twice running (with no accepted
@@ -233,6 +238,7 @@ export function resolveGate(
   host.mutateStep(jobId, stepId, (s) => ({
     ...deliverImmediate({ ...s, inbox: [...s.inbox, item] }, [item]),
     gate: undefined,
+    gateResolvedAt: host.now(),
     // Durable answers to the voluntary gate: decline's reason survives in gateFeedback,
     // approve's yes survives in gateApproved — both outlive the transient gate-resolved
     // item below, which the next inbox delivery overwrites in lastDelivered.

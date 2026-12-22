@@ -193,6 +193,20 @@ the loop converges instead of re-hunting the whole diff each time:
 
 The hygiene pass runs over the whole diff as usual.
 
+**What may block on a re-review.** Every `error` costs the step another fix round and another
+pass, so from pass 2 on §7's table is narrowed. A finding is `error` only when it is one of:
+
+- a regression the fix round introduced, in code it changed;
+- a previous pass's `error` the fix round didn't actually fix;
+- a crash, hang, leak or lost/corrupted data, wherever in the diff it sits.
+
+Anything else confirmed is `warn`, however the verifier rated it. That includes a behavior the
+earlier passes missed in code the fix round didn't touch, and every divergence from the spec,
+mockup or copy: a label, layout or state drawn differently, a fixture or preview that doesn't
+match, a line of text that reads differently. Those are real, and the controller fixes them when
+they're cheap, but they are not a reason to run the loop again. Say in the summary how many
+findings this rule moved down.
+
 ## Output
 
 ```jsonc

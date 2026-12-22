@@ -349,6 +349,9 @@ export interface OrchestratedStep extends StepBase {
   // Which of the gate's `choices` the user picked; cleared alongside gateApproved.
   gateChoice?: string;
   gateFeedback?: string[];
+  // When the user last answered a gate. The review-stall guard counts passes from here (or the
+  // latest replan), so a user who says "keep fixing" buys a fresh run of passes.
+  gateResolvedAt?: number;
   // The action the controller's session is CURRENTLY bound to — the same value
   // resumeControllerRound passes to bindAction(sessionId, ...), mirrored onto the step so it
   // survives a daemon restart and so actionForStep can answer without a live session.

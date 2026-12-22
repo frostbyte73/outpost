@@ -3,7 +3,8 @@ import {
   validateNext, briefKey, MAX_CONSECUTIVE_SELF_ROUNDS, MAX_DISPATCH_ATTEMPTS,
   MERGE_ACTION, unkeptVisualLoop, type ActionInfo,
 } from '../../src/steps/orchestrated-policy.js';
-import { PLAN_MAX_FILES, PLAN_MAX_LINES } from '../../src/steps/plan-size.js';
+import { DIFF_SLACK, PLAN_MAX_FILES, PLAN_MAX_LINES } from '../../src/steps/plan-size.js';
+import { REVIEW_MAX_BLOCKING_PASSES } from '../../src/steps/review-convergence.js';
 import type { Dispatch, NextMove, OrchestratedStep, UiSnapshot } from '../../src/work/work-types.js';
 
 const info: ActionInfo = {
@@ -512,5 +513,102 @@ describe('validateNext — implementing an oversized plan', () => {
     expect(validateNext(step(), implement, info).kind).toBe('allow');
     expect(validateNext(step({ artifacts: { implPlan: big }, attempts: [{ at: 1, failure: 'asked for a replan: oversized', kind: 'replan' }] }), implement, info).kind).toBe('allow');
     expect(validateNext(step({ controller: 'code.orchestrate-review', artifacts: { implPlan: big } }), implement, info).kind).toBe('allow');
+  });
+});
+
+// Every blocking pass forces a fix and a re-review, so without this nothing ended a loop that
+// wasn't converging: Majula M7's steps ran 12, 18 and 23 passes.
+describe('validateNext — a review loop that is not converging', () => {
+  const review = (n: number, errors: number, at = 10 + n): Dispatch => dispatch({
+    id: `r${n}`, brief: `pass ${n} — review the diff`, startedAt: at,
+    output: JSON.stringify({ summary: 's', issues: Array.from({ length: errors }, () => ({ severity: 'error', file: 'a', line: 1, comment: 'c' })) }),
+  });
+  const passes = (counts: number[]) => counts.map((e, i) => review(i + 1, e));
+  const blocking = (n: number) => ({ review: `pass ${n} — blocking (1 blocking, 0 advisory)` });
+  const fix: NextMove = { kind: 'self-round', action: 'code.implement', note: 'fix' };
+  const reReview = (n: number): NextMove => ({ kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: `pass ${n} — again`, workspace: { kind: 'none' } }] });
+  const gate: NextMove = { kind: 'gate', draft: 'd', question: 'Land as is?' };
+  const reason = (v: ReturnType<typeof validateNext>) => (v as { reason: string }).reason;
+
+  it('lets the loop run while the error count keeps falling', () => {
+    const s = step({ dispatches: passes([20, 12, 7, 5]), artifacts: blocking(4) });
+    expect(validateNext(s, fix, info).kind).toBe('allow');
+    expect(validateNext(s, reReview(5), info).kind).toBe('allow');
+  });
+
+  it('refuses the fix round and the re-review once a pass finds no fewer errors than an earlier one', () => {
+    const s = step({ dispatches: passes([20, 7, 12, 5, 7]), artifacts: blocking(5) });
+    for (const move of [fix, reReview(6)]) {
+      const v = validateNext(s, move, info);
+      expect(v.kind).toBe('reject');
+      expect(reason(v)).toMatch(/review-stalled:/);
+      expect(reason(v)).toMatch(/20, 7, 12, 5, 7/);
+    }
+    expect(validateNext(s, { kind: 'replan', reason: 'review-stalled: x' }, info).kind).toBe('allow');
+  });
+
+  it('refuses past the blocking-pass bound even while the count falls', () => {
+    const counts = Array.from({ length: REVIEW_MAX_BLOCKING_PASSES }, (_, i) => 30 - i);
+    expect(validateNext(step({ dispatches: passes(counts), artifacts: blocking(counts.length) }), fix, info).kind).toBe('reject');
+  });
+
+  it('leaves a clean verdict, a retry of a failed pass and a short loop alone', () => {
+    const stalled = passes([20, 7, 12, 5, 7]);
+    expect(validateNext(step({ dispatches: stalled, artifacts: { review: 'pass 5 — clean (0 blocking, 7 advisory)' } }), fix, info).kind).toBe('allow');
+    const withFailed = [...stalled, dispatch({ id: 'f6', brief: 'pass 6 — x', status: 'failed', attempts: 1 })];
+    const retry: NextMove = { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'pass 6 — x', workspace: { kind: 'none' }, retryOf: 'f6' }] };
+    expect(validateNext(step({ dispatches: withFailed, artifacts: blocking(5) }), retry, info).kind).toBe('allow');
+    expect(validateNext(step({ dispatches: passes([5, 9, 9]), artifacts: blocking(3) }), fix, info).kind).toBe('allow');
+  });
+
+  it('counts only the passes since the latest replan or gate answer', () => {
+    const replanned = step({ dispatches: passes([20, 7, 12, 5, 7]), artifacts: blocking(5), attempts: [{ at: 15, failure: 'asked for a replan: review-stalled', kind: 'replan' }] });
+    expect(validateNext(replanned, fix, info).kind).toBe('allow');
+    expect(validateNext(step({ dispatches: passes([20, 7, 12, 5, 7]), artifacts: blocking(5), gateResolvedAt: 15 }), fix, info).kind).toBe('allow');
+  });
+
+  it('after a replan, a second stall gates the user instead of replanning again', () => {
+    const counts = [9, 4, 6, 3, 5];
+    const s = step({
+      dispatches: counts.map((e, i) => review(i + 1, e, 100 + i)), artifacts: blocking(5),
+      attempts: [{ at: 50, failure: 'asked for a replan: review-stalled', kind: 'replan' }],
+    });
+    const v = validateNext(s, fix, info);
+    expect(v.kind).toBe('reject');
+    expect(reason(v)).toMatch(/`gate` the user/);
+    expect(validateNext(s, gate, info).kind).toBe('allow');
+  });
+
+  it('leaves other controllers alone', () => {
+    const s = step({ controller: 'code.orchestrate-review', dispatches: passes([20, 7, 12, 5, 7]), artifacts: blocking(5) });
+    expect(validateNext(s, fix, info).kind).toBe('allow');
+  });
+});
+
+// The plan check trusts an estimate; a 480-line plan that landed at 734 lines in 13 files ran 12 passes.
+describe('validateNext — reviewing an oversized diff', () => {
+  const review: NextMove = { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'pass 1 — x', workspace: { kind: 'none' } }] };
+  const check = (s: OrchestratedStep, files: number, lines: number, move = review) =>
+    validateNext(s, move, info, false, undefined, () => ({ files, lines }));
+
+  it('allows a diff within the limit plus slack', () => {
+    expect(check(step(), Math.floor(PLAN_MAX_FILES * DIFF_SLACK), Math.floor(PLAN_MAX_LINES * DIFF_SLACK)).kind).toBe('allow');
+  });
+
+  it('refuses a new pass on a diff past it and points at an oversized replan', () => {
+    for (const [files, lines] of [[13, 734], [8, 900]] as const) {
+      const v = check(step(), files, lines);
+      expect(v.kind).toBe('reject');
+      expect((v as { reason: string }).reason).toMatch(/oversized:/);
+    }
+  });
+
+  it('leaves retries, kept steps, unmeasured diffs and other controllers alone', () => {
+    const failed = step({ dispatches: [dispatch({ id: 'f1', brief: 'pass 1 — x', status: 'failed' })] });
+    const retry: NextMove = { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'pass 1 — x', workspace: { kind: 'none' }, retryOf: 'f1' }] };
+    expect(check(failed, 20, 2000, retry).kind).toBe('allow');
+    expect(check(step({ attempts: [{ at: 1, failure: 'asked for a replan: oversized', kind: 'replan' }] }), 20, 2000).kind).toBe('allow');
+    expect(validateNext(step(), review, info).kind).toBe('allow');
+    expect(check(step({ controller: 'code.orchestrate-review' }), 20, 2000).kind).toBe('allow');
   });
 });

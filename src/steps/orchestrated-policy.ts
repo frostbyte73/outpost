@@ -3,7 +3,8 @@ import { workspaceError } from '../work/workspace.js';
 import { GATED_PREAPPROVALS, reviewClears, type EffectivePreapprovals } from '../work/preapprovals.js';
 import { UX_REVIEW, uxLensOn } from './ux-lens.js';
 import { VISUAL_REVIEW, visualLensOn, visualLoop } from './visual-loop.js';
-import { PLAN_MAX_FILES, PLAN_MAX_LINES, planOverLimit, planSize } from './plan-size.js';
+import { diffOverLimit, PLAN_MAX_FILES, PLAN_MAX_LINES, planOverLimit, planSize, type Size } from './plan-size.js';
+import { REVIEW_DIFF, reviewStall } from './review-convergence.js';
 
 // Counts UNPRODUCTIVE self-rounds in a row — ones that neither moved `phase` nor changed the
 // content of any artifact (see isProductive in orchestrated-runner). A productive round is
@@ -153,6 +154,7 @@ export function unfixedBlockingPass(step: OrchestratedStep): number | undefined 
 }
 
 const IMPLEMENT_ACTIONS: readonly string[] = ['code.implement', 'code.implement-ui'];
+const heldReplan = (step: OrchestratedStep) => !!step.attempts?.some((a) => a.kind === 'replan');
 
 // Why this step's first implement round must not run, or undefined. Off once the step has
 // been through the planner on a replan: keeping it as is then is the planner's call, and the
@@ -161,7 +163,7 @@ export function oversizedPlan(step: OrchestratedStep, action: string): string | 
   if (step.controller !== 'code.orchestrate-pr' || !IMPLEMENT_ACTIONS.includes(action)) return undefined;
   const plan = step.artifacts?.implPlan;
   if (!plan || step.artifacts?.implementation) return undefined;
-  if (step.attempts?.some((a) => a.kind === 'replan')) return undefined;
+  if (heldReplan(step)) return undefined;
   const size = planSize(plan);
   if (!size) {
     return '`artifacts.implPlan` has no size line. Its first line must be `size: <n> files, ~<m> lines` '
@@ -178,6 +180,32 @@ export function oversizedPlan(step: OrchestratedStep, action: string): string | 
     + 'step after it builds.';
 }
 
+// Why a new review pass must not run on a diff this size, or undefined. The plan check above
+// trusts an estimate; this one reads the worktree, because a 480-line plan that lands at 734
+// hand-written lines in 13 files runs pass after pass all the same. Off on a kept step, for
+// the same reason as oversizedPlan.
+export function oversizedDiff(step: OrchestratedStep, size: Size | undefined): string | undefined {
+  if (step.controller !== 'code.orchestrate-pr' || !size || heldReplan(step) || !diffOverLimit(size)) return undefined;
+  return `the uncommitted change is ${size.files} hand-written files and ${size.lines} added lines, past `
+    + `this step's limit (${PLAN_MAX_FILES} files, ${PLAN_MAX_LINES} lines). Reviewing it would run pass after `
+    + 'pass. Do not review it: `replan`, with `reason` starting `oversized:` and a `suggestion` that '
+    + 'splits it into PRs within that limit, one concern apiece, naming what this step keeps and '
+    + 'what each new step after it builds. The worktree keeps the code: the re-run trims it to what '
+    + 'this step keeps rather than writing it again.';
+}
+
+// Why the controller must stop fixing and re-reviewing, or undefined.
+function stalledReview(step: OrchestratedStep): string | undefined {
+  const stall = reviewStall(step);
+  if (!stall) return undefined;
+  if (heldReplan(step)) {
+    return `${stall} This step has already been through a replan, so \`gate\` the user with the open `
+      + 'findings as `draft` and ask whether to land as is with them as a follow-up, or take the step over.';
+  }
+  return `${stall} \`replan\`, with \`reason\` starting \`review-stalled:\` and the open findings in `
+    + '`evidence`, and a `suggestion` for what lands now and which findings become a follow-up step.';
+}
+
 export function briefKey(action: string, brief: string): string {
   let h = 5381;
   for (let i = 0; i < brief.length; i++) h = ((h << 5) + h + brief.charCodeAt(i)) | 0;
@@ -190,6 +218,7 @@ export function briefKey(action: string, brief: string): string {
 export function validateNext(
   step: OrchestratedStep, move: NextMove, info: ActionInfo, productive = false,
   pre: EffectivePreapprovals = GATED_PREAPPROVALS,
+  diffSize: () => Size | undefined = () => undefined,
 ): PolicyVerdict {
   // `.failure` is checked alongside `state` — a failure that arrived without (yet) flipping
   // `state` to 'failed' is still terminal; see the matching guard in applyMove.
@@ -245,6 +274,10 @@ export function validateNext(
       if (specGateBlocks(step, pre, move.action)) return { kind: 'reject', reason: SPEC_GATE_REASON };
       const oversized = oversizedPlan(step, move.action);
       if (oversized) return { kind: 'reject', reason: oversized };
+      if (IMPLEMENT_ACTIONS.includes(move.action)) {
+        const stalled = stalledReview(step);
+        if (stalled) return { kind: 'reject', reason: stalled };
+      }
     }
     return { kind: 'allow', move };
   }
@@ -295,6 +328,10 @@ export function validateNext(
         const refusal = uxReviewRefusal(step);
         if (refusal) return { kind: 'reject', reason: refusal };
       }
+      if (d.action === REVIEW_DIFF && !d.retryOf) {
+        const refusal = stalledReview(step) ?? oversizedDiff(step, diffSize());
+        if (refusal) return { kind: 'reject', reason: refusal };
+      }
       if (d.retryOf) {
         const target = byId.get(d.retryOf);
         if (!target) return { kind: 'reject', reason: `retryOf ${JSON.stringify(d.retryOf)} names no dispatch on this step` };
@@ -333,7 +370,7 @@ export function validateNext(
 
   if (move.kind === 'gate') {
     const pass = unfixedBlockingPass(step);
-    if (pass !== undefined) {
+    if (pass !== undefined && !(heldReplan(step) && reviewStall(step))) {
       return {
         kind: 'reject',
         reason: `review pass ${pass} reported blocking findings and no fix round has addressed it. `

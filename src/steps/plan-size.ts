@@ -20,6 +20,14 @@ export function planSize(plan: string | undefined): Size | undefined {
   return m ? { files: n(m[1]!), lines: n(m[2]!) } : undefined;
 }
 
+// How far the measured diff may run past the limits before a new review pass is refused: a
+// plan at the budget lands a little over it, and that overrun alone isn't worth a split.
+export const DIFF_SLACK = 1.25;
+
+export function diffOverLimit(size: Size): boolean {
+  return size.files > PLAN_MAX_FILES * DIFF_SLACK || size.lines > PLAN_MAX_LINES * DIFF_SLACK;
+}
+
 export function planOverLimit(plan: string | undefined): boolean {
   const size = planSize(plan);
   return !!size && (size.files > PLAN_MAX_FILES || size.lines > PLAN_MAX_LINES);

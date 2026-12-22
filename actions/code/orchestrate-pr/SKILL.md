@@ -416,14 +416,17 @@ pass 2 — blocking (1 blocking, 3 advisory)
 - <finding> — <why you are not acting on it>
 ```
 
-`blocking` is `severity: "error"` — something that would actively break. `warn`/`info` are
+`blocking` is `severity: "error"` — something that would actively break. From pass 2 the lens
+only raises `error` for a regression the fix round introduced, a previous blocker that didn't get
+fixed, or a crash, hang, leak or data loss. Don't raise a re-review `warn` back up to blocking. `warn`/`info` are
 advisory: fix them on the same round if they're cheap, otherwise list them under Declined with
 a reason. Write `clean` in place of `blocking` when nothing blocking is left. A finding that a
 test should be deleted is always blocking, whatever severity it came with, and is never Declined —
 the PR does not open with a test the review said to cut.
 
 **Row 7 — the fix round.** `self-round` as `code.implement` with the blocking findings verbatim
-in `note`, each with its file, line and what needs to change. That round edits the worktree and
+in `note`, each with its file, line and what needs to change, and ask for the smallest change
+that fixes each one. Most of what a re-review blocks on is a regression from the last fix. That round edits the worktree and
 writes `artifacts.reviewFixes` naming the pass it addressed, which is what falsifies row 7 and
 re-arms row 5 for the next pass. Findings it deliberately did *not* act on belong in
 `reviewFixes` with the reason, not silently dropped.
@@ -434,6 +437,22 @@ so the question only costs them a click. A pass that finds new blockers is progr
 to say you're stuck. The daemon refuses a `gate` while the latest pass is blocking and no
 `reviewFixes` has addressed it. A finding that can't be fixed inside this step at all (it lives
 in another repo, say) is a `replan` with that reason, not a gate.
+
+**A loop that isn't converging is a replan.** Once four passes have come back blocking and the
+latest found no fewer errors than an earlier one, or six have come back blocking whatever the
+trend, the daemon refuses the next fix round and re-review. `replan` with `reason` starting
+`review-stalled:`, the open findings in `evidence`, and a `suggestion` for what lands now and
+which findings become a follow-up step. On a step that has already been through a replan, `gate`
+the user with the open findings as `draft` instead, asking whether to land with them as a
+follow-up or take the step over. Either answer starts a fresh run of passes.
+
+**An oversized diff is a replan too.** Before each new pass the daemon measures the worktree's
+uncommitted hand-written change. Past 12 files or 750 added lines it refuses the review: `replan`
+with `reason` starting `oversized: <n> files, <m> lines` and a `suggestion` splitting the step
+as in *An oversized plan*. When the planner keeps this step, its spec, plan, implementation and
+review are cleared but the code stays in the worktree. The re-run specs and plans the narrowed
+goal, and its implement round keeps the code that serves it and reverts the rest (later steps
+build that part) rather than writing it again.
 
 ### 3c. The visual loop — only when `inputs.lenses` includes `visual`
 
