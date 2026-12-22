@@ -1,14 +1,17 @@
 import { homedir } from 'node:os';
-import type { ProjectRegistry } from '../storage/project-registry.js';
+import { normalizeProjectPath, type ProjectRegistry } from '../storage/project-registry.js';
 import type { WorktreeManager } from './worktree-manager.js';
 
 // Shared gate for any operation that shells out or spawns a session against a caller-supplied
 // path (schedules, /api/files, ...): true only if `cwd` is a path the daemon already knows
 // about — a registered project or a tracked worktree (current or archived project dir).
+// Both sides are normalized: the registry stores `/x`, but a schedule or worktree record may
+// still hold `/x/`, which names the same folder.
 export function isKnownCwd(cwd: string, projectRegistry: ProjectRegistry, worktreeManager: WorktreeManager): boolean {
-  if (projectRegistry.list().some((p) => p.cwd === cwd)) return true;
+  const target = normalizeProjectPath(cwd);
+  if (projectRegistry.list().some((p) => p.cwd === target)) return true;
   for (const rec of worktreeManager.list()) {
-    if (rec.worktreePath === cwd || rec.projectCwd === cwd) return true;
+    if (normalizeProjectPath(rec.worktreePath) === target || normalizeProjectPath(rec.projectCwd) === target) return true;
   }
   return false;
 }
@@ -18,5 +21,5 @@ export function isKnownCwd(cwd: string, projectRegistry: ProjectRegistry, worktr
 // so it doesn't need to resolve to a project/worktree). Both the /test preflight and the real
 // inline-run guard share this so the two can't drift and pass-then-fail a home-cwd script.
 export function homeOrKnownCwd(cwd: string, projectRegistry: ProjectRegistry, worktreeManager: WorktreeManager): boolean {
-  return cwd === homedir() || isKnownCwd(cwd, projectRegistry, worktreeManager);
+  return normalizeProjectPath(cwd) === normalizeProjectPath(homedir()) || isKnownCwd(cwd, projectRegistry, worktreeManager);
 }
