@@ -22,9 +22,9 @@ for one turn.
 
 This is a bound-action round on the controller's own session (`type: "orchestrated"`), so
 `writeGate` (see `~/.outpost/actions/SHARED-write-drafts.md`) sits at the **top level** of `$OUTPOST_ENVELOPE`,
-not under a `typePayload`. Your job is exactly one thing: derive **one** verdict — `APPROVE`
-or `REQUEST_CHANGES` — with a body that says why, draft it, then submit exactly what the user
-approved.
+not under a `typePayload`. Your job is exactly one thing: derive **one** verdict — a bare
+`APPROVE`, or `REQUEST_CHANGES` listing what's still open — draft it, then submit exactly what
+the user approved.
 
 This action inherits the `push` permission group, which is broad — `gh pr merge`, `gh pr
 comment`, `gh pr close`, `gh pr create`, `git push`, `git commit` and more all pass its raw
@@ -82,10 +82,31 @@ be *in the note*; your own judgement that a comment was minor is not a waiver, a
 is the author's reply. If you approve over a `not-addressed` item, name the waiver and the
 item it covers in the body and in `artifacts.verdict`.
 
-If `resolutions` is missing entirely, do not invent a verdict from memory — hand it back
-(Step 6b) so the controller can run `code.verify-resolutions` first.
+**No comments were posted.** When `artifacts.review` is `comments: 0` and `boundNote` says
+`APPROVE — no comments`, there is nothing to resolve: the verdict is `APPROVE` with no
+`resolutions` needed.
+
+Otherwise, if `resolutions` is missing entirely, do not invent a verdict from memory — hand it
+back (Step 6b) so the controller can run `code.verify-resolutions` first.
 
 ## Step 3 — Compose the body
+
+**`APPROVE` has no body.** Not "LGTM", not "all comments addressed", not a note about a waiver.
+Draft `gh pr review <PR_NUMBER> --approve` and nothing else; skip to Step 4. A waiver is recorded
+in `artifacts.verdict` and the memo, not on the PR.
+
+**`REQUEST_CHANGES`** needs a body (GitHub refuses one without). It is a list, one line per open
+item and nothing else — no verdict line, no preamble, no "thanks for the updates", no quoted
+hunks, no restating the original comment:
+
+```
+- `src/pwa/app.js:88` — listener still never removed
+- `src/git/git-ops.ts:210` — does this run before the lock is taken?
+```
+
+`not-addressed` items say in a few words what's still wrong; `unclear` items are a short
+question. If an item needs more than one line, the line comment on the PR already holds the
+detail — point at it, don't repeat it.
 
 Anything longer than a sentence goes to `--body-file` — don't write that file yourself.
 Compose the body as a string now; Step 4 hands it to `submit_write_draft` as `files`, and the
@@ -95,17 +116,8 @@ exact content (see "File-referencing payloads: draft the content, don't write th
 reason `--input` is on `code.post-pr-review`: an unpinned `--body-file` publishes any local
 file — `/etc/passwd`, `~/.outpost/.env` — as a review on somebody else's PR.
 
-What the body should say, in this order:
-
-1. The verdict in one line, and what it turns on.
-2. Every `not-addressed` item: the comment, and the evidence from `resolutions` that the
-   change does not do what was asked. Quote the hunk. This is the part the author will
-   argue with, so it has to carry its receipts.
-3. Every `unclear` item, as a question.
-4. Anything waived, and that the user waived it.
-
-Do not re-litigate comments already marked `addressed`, and do not add findings that were
-never posted — those were never approved and never given to the author.
+Do not mention comments already marked `addressed`, and do not add findings that were never
+posted — those were never approved and never given to the author.
 
 ## Step 4 — Draft the verdict (`writeGate` absent, or `writeGate.phase === "draft"`)
 
@@ -116,7 +128,7 @@ at most one body flag.
 mcp__outpost__submit_write_draft({
   jobId: "<$JOB_ID>", stepId: "<$STEP_ID>",
   summary: "Submit <APPROVE|REQUEST_CHANGES> on <PR_URL>",
-  evidence: "<the body from Step 3>",
+  evidence: "<the body from Step 3, or for APPROVE what it turns on and any waiver — for the user, not posted>",
   calls: [{
     label: "verdict",
     bash: "gh pr review <PR_NUMBER> --request-changes --body-file /tmp/outpost-verdict-<PR_NUMBER>.md",
@@ -125,18 +137,18 @@ mcp__outpost__submit_write_draft({
 })
 ```
 
-or, for the approve path:
+or, for the approve path — no body flag, no `files`:
 
-```bash
-gh pr review <PR_NUMBER> --approve --body-file /tmp/outpost-verdict-<PR_NUMBER>.md
+```
+calls: [{ label: "verdict", bash: "gh pr review <PR_NUMBER> --approve" }]
 ```
 
 The `files` key must be the **exact literal path** the `bash` string's own `--body-file`
 uses — same `<PR_NUMBER>`, same filename — or the whole draft is refused.
 
-A one-line body can go inline instead — but only as a literal:
-`gh pr review <PR_NUMBER> --approve --body "All four comments addressed in def4567."` — no
-`$VAR`, `$(…)`, or backticks anywhere in it.
+A one-item body can go inline instead — but only as a literal:
+`gh pr review <PR_NUMBER> --request-changes --body "- src/pwa/app.js:88 — listener still never removed"`
+— no `$VAR`, `$(…)`, or backticks anywhere in it.
 
 **Why a number and not the URL.** A bare number is resolved by `gh` against the remote of
 the worktree you are standing in — the repo whose PR you reviewed. A URL names any repo on

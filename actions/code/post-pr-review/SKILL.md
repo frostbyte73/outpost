@@ -28,8 +28,10 @@ review on the PR they belong to.
 
 - **Do not re-review.** You are not deciding what is wrong with the PR on this turn; that
   decision is upstream, already in `boundNote`.
-- **Do not soften.** Not a hedge, not a "nit:" prefix that was not there, not an added
-  compliment — draft exactly what `boundNote` says.
+- **Do not soften or pad.** Not a hedge, not a "nit:" prefix that was not there, not an added
+  compliment, not a lead-in sentence — draft exactly what `boundNote` says. You may only cut:
+  if a body in `boundNote` is longer than two sentences or carries praise or a general remark,
+  trim it to the defect and the fix.
 - **Do not add comments that were not in `boundNote`** — including one you notice now. If
   something new matters, say so in the memo and let the controller run another round.
 
@@ -96,12 +98,15 @@ The payload shape:
 {
   "commit_id": "<headRefOid from Step 2>",
   "event": "COMMENT",
-  "body": "<the approved summary line, if boundNote has one — otherwise omit>",
   "comments": [
     { "path": "src/work/orchestrator.ts", "line": 412, "side": "RIGHT", "body": "<approved body, verbatim>" }
   ]
 }
 ```
+
+**No `"body"`.** The review is its line comments and nothing else — no summary, no overall
+assessment, no greeting or sign-off, even if `boundNote` carries one. The only thing that ever
+goes in `body` is a comment Step 6 had to move there.
 
 **`"event"` is always `"COMMENT"` on this round.** `APPROVE` and `REQUEST_CHANGES` are
 verdicts, and the verdict is `code.submit-pr-verdict`'s round, drafted and approved
@@ -121,7 +126,7 @@ left (deleted) side use `"side": "LEFT"`. Do not invent `position` offsets — `
 mcp__outpost__submit_write_draft({
   jobId: "<$JOB_ID>", stepId: "<$STEP_ID>",
   summary: "Post <n> review comments on <PR_URL>",
-  evidence: "<the comment set rendered as markdown — file, line, body, one per comment, plus the summary line if any>",
+  evidence: "<the comment set rendered as markdown — file, line, body, one per comment>",
   calls: [{
     label: "post review",
     bash: "gh api --method POST \"repos/{owner}/{repo}/pulls/<PR_NUMBER>/reviews\" --input /tmp/outpost-review-<PR_NUMBER>.json",

@@ -212,12 +212,13 @@ of its condition.
 | 2 | `pr.prState` is `"merged"` or `"closed"` | — (terminal) | `resolve` — the verdict if you have one, otherwise "PR \<state\> before the review finished" | `done` |
 | 3 | No `artifacts.lenses` | this turn's submit writes it | triage the PR **on this turn**, then `dispatch` the lenses you picked, recording them in `artifacts.lenses` | `lenses` |
 | 4 | A lens dispatch is `failed` and your memo does not record giving up on it | it settles `done`, or the memo records the decision | §7 — retry, re-brief, or stop | `lenses` |
-| 5 | Every lens dispatch settled, no `artifacts.review` | this turn's submit writes it | synthesize **on this turn**, write `artifacts.review`, and `self-round` as `code.post-pr-review` with the whole comment set in `note` | `synthesis` |
-| 6 | `artifacts.review` present, no `artifacts.postedReview`, and your memo does **not** record a post round that handed back unable to post | the post round writes `postedReview` | `self-round` as `code.post-pr-review`, whole comment set in `note` | keep |
-| 7 | `artifacts.review` present, no `artifacts.postedReview`, and your memo **does** record a post round that handed back | — (terminal) | `fail` with `gh`'s reason verbatim | `failed` |
+| 5 | Every lens dispatch settled, no `artifacts.review` | this turn's submit writes it | synthesize **on this turn**, write `artifacts.review`, and `self-round` as `code.post-pr-review` with the whole comment set in `note` — or, when the set is empty, as `code.submit-pr-verdict` with `note: "APPROVE — no comments"` | `synthesis` |
+| 6 | `artifacts.review` has at least one comment, no `artifacts.postedReview`, and your memo does **not** record a post round that handed back unable to post | the post round writes `postedReview` | `self-round` as `code.post-pr-review`, whole comment set in `note` | keep |
+| 6a | `artifacts.review` first line is `comments: 0`, no `artifacts.verdict`, and your memo records no verdict round that handed back | the verdict round writes `verdict` | `self-round` as `code.submit-pr-verdict`, `note: "APPROVE — no comments"` | keep |
+| 7 | `artifacts.review` has at least one comment, no `artifacts.postedReview`, and your memo **does** record a post round that handed back | — (terminal) | `fail` with `gh`'s reason verbatim | `failed` |
 | 8 | `artifacts.postedReview` present, no `artifacts.verdict`, and `pr.headRefOid` differs from the **last verified head** (§4) | the verify round writes `resolutions` with the new head on its first line | `self-round` as `code.verify-resolutions` | keep |
 | 9 | `artifacts.resolutions` has a verdict line for every comment in `postedReview`; no `artifacts.verdict`; your memo records no verdict round that handed back; **and** either nothing is `not-addressed`/`unclear`, or the user waived what is left | the verdict round writes `verdict` | `self-round` as `code.submit-pr-verdict`, the verdict and every unresolved item in `note` | keep |
-| 10 | No `artifacts.verdict` and your memo records a verdict round that handed back without submitting | — (terminal) | `resolve` if `artifacts.postedReview` exists (the comments reached the author; only the verdict didn't), else `fail` — with `gh`'s reason either way | `done` / `failed` |
+| 10 | No `artifacts.verdict` and your memo records a verdict round that handed back without submitting | — (terminal) | `resolve` if `artifacts.postedReview` exists (the comments reached the author; only the verdict didn't) or `artifacts.review` is `comments: 0` (nothing to say but the approval), else `fail` — with `gh`'s reason either way | `done` / `failed` |
 | 11 | `artifacts.verdict` present and `inputs.until !== "closed"` | — (terminal) | `resolve` with the verdict and the PR URL | `done` |
 | 12 | `artifacts.verdict` present and `inputs.until === "closed"` | `pr.prState` reaches `merged`/`closed` (row 2), or the user marks the step resolved | `wait` on `["pr-state"]` | `watching` |
 | 13 | Nothing above matches | a delivery wakes you | `wait` on `["head-moved","pr-comments","ci","pr-state"]` | `awaiting_response` |
@@ -255,11 +256,12 @@ undoes them.
 
 **Rows below the one that matched still matter next turn.** The ladder is a priority order
 re-evaluated from scratch on every decision turn, not a script you walk once. An author who
-pushes after your verdict sends you back up it. Rows 8-12 all presuppose
-`artifacts.postedReview`; until it exists only rows 1-7 can match.
+pushes after your verdict sends you back up it. Rows 8-9 presuppose `artifacts.postedReview`,
+and rows 10-12 presuppose it or a `comments: 0` review; until one exists only rows 1-7 can match.
 
 The happy path walks it once: 3 → (lenses run) → 5 → (draft, post) → 13 → the author pushes
-(`head-moved`) → 8 → 9 → (draft, verdict) → 11. If you find yourself on a row you were on two turns ago with
+(`head-moved`) → 8 → 9 → (draft, verdict) → 11. A PR with nothing worth saying walks 3 → 5 →
+(draft, bare approve) → 11. If you find yourself on a row you were on two turns ago with
 nothing new written, the row is missing its falsifier — say so in `memo` and take row 13
 rather than running it again.
 
@@ -281,8 +283,8 @@ when, the user has asked for it, in `inputs.goal` or a `user-message` ("security
 one", "check the UI"). Do not infer the request from the file list. "Always run the security
 lens on somebody else's PR" and "run the UI lens whenever the diff touches `src/pwa/**`" both
 read as prudent and in practice fire on nearly every PR, which turns a review the user wanted
-once into a standing cost. If a diff looks to you like it warrants one, put that in the review
-you post and let the user call it.
+once into a standing cost. If a diff looks to you like it warrants one, say so in
+`artifacts.lenses` and let the user call it — never on the PR.
 
 Then dispatch what you picked **in one move** — in parallel if the user asked for more than
 one:
@@ -343,16 +345,38 @@ self-round to go think.
   not change the code if the author agreed with it should not be posted. House-style opinions
   the repo's own CLAUDE.md/AGENTS.md doesn't hold go too, and so does any "add a test" for
   basic logic — ask for a test only where the Tests bar in `SHARED-style.md` is met.
-- **Rank by severity**, and say which are blocking. The verdict later is mechanical from
-  `resolutions`, but the author needs to know now which comments are the ones that matter.
+- **Rank by severity in `artifacts.review`** — that ranking is for the user, not the author.
+  Everything that survives the cut above is something the author has to change, so don't label
+  comments "blocking" / "non-blocking" on the PR.
 - **Anchor each to a file and a line that are in the diff.** A comment on a line the PR did
   not touch is rejected by GitHub and degraded into the review body (see
   `code.post-pr-review` Step 6) — usable, but weaker. Check against the diff you already read.
 
+**Line comments only — never a general comment.** No summary, no overall assessment, no
+"nice work", no "the general fix is right", no "just a few blockers", no closing thanks. Nobody
+writes these and the user deletes every one. The review body stays empty.
+
+**Write every comment terse.** One sentence, two at most: what's wrong, and the fix if it
+isn't obvious. No preamble, no praise, no hedging ("might want to consider", "I wonder if"),
+no restating what the line does — the author wrote it. No `nit:` prefixes; a nit isn't posted
+at all. If a comment needs a paragraph, it's two comments or it isn't worth posting. The user
+approves the draft as written far more often than they edit it down, so write the version they
+would have cut it to:
+
+- ✗ "I noticed that this function doesn't seem to handle the case where `conn` is nil, which
+  could potentially lead to a panic if `Dial` fails earlier. It might be worth adding a nil
+  check here to be safe."
+- ✓ "Panics when `Dial` failed — `conn` is nil here."
+
+**No comments means no review — just approve.** When synthesis leaves nothing worth posting,
+write `artifacts.review` as `comments: 0` plus a line on what the lenses covered, skip the post
+round, and bind `code.submit-pr-verdict` with `note: "APPROVE — no comments"` (row 5/6a). An
+approval carries no body.
+
 Write the whole set into `artifacts.review`, then move to the post round in the same submit,
-with every comment in `note`: file, line, and the exact body, plus the summary line if you
-want one. The user reads `note` at the post round's draft and approves that text. Nothing you
-leave out of `note` gets posted.
+with every comment in `note`: file, line, and the exact body — nothing else. The user reads
+`note` at the post round's draft and approves that text. Nothing you leave out of `note` gets
+posted.
 
 ### Rungs 8, 9, 13 in detail — the response loop and its budget
 
@@ -528,8 +552,8 @@ the failed lens's `failure` and decide which of these it is.
    same way. Write a better brief and dispatch that; a materially different brief needs no
    `retryOf`.
 3. **Neither — go on with the lenses you have.** Record in `artifacts.lenses` which one you
-   gave up on and what it would have covered, say so in the review's summary line so the author
-   knows that pass didn't run, and take rung 5. A review that never gets posted because one lens
+   gave up on and what it would have covered (the user sees it there; the author doesn't need
+   to), and take rung 5. A review that never gets posted because one lens
    wouldn't start is worth less than a review with a stated gap. If the lens that failed was
    `code.review-diff` — the only one that runs by default — there is no review without it: say
    so and `fail` rather than posting a security-only pass as if it were the review.
