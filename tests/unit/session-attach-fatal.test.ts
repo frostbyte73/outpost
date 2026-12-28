@@ -71,7 +71,7 @@ describe('session-ws reconnect', () => {
     FakeWs.instances = [];
     const g = globalThis as { WebSocket?: unknown; location?: unknown };
     g.WebSocket = FakeWs;
-    g.location = { protocol: 'https:', host: 'daemon.test' };
+    g.location = { origin: 'https://daemon.test' };
     vi.resetModules();
     // @ts-expect-error PWA modules are plain JS.
     ({ openSessionWs } = await import('../../src/pwa/components/session-view/session-ws.js'));

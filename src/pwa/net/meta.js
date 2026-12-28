@@ -6,6 +6,8 @@
 // the only explanation a user ever gets, so MetaApiError carries the response body through
 // verbatim: callers render `err.body`, never a message of their own invention.
 
+import { apiFetch } from './backend.js';
+
 export class MetaApiError extends Error {
   constructor(status, body) {
     super(body || `meta api ${status}`);
@@ -16,7 +18,7 @@ export class MetaApiError extends Error {
 }
 
 async function request(path, init) {
-  const res = await fetch(path, init);
+  const res = await apiFetch(path, init);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new MetaApiError(res.status, text.trim());

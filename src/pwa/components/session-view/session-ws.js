@@ -16,6 +16,7 @@
 import { sessions, reconcileTurnState } from '../../state/sessions.js';
 import { conn } from '../../state/conn.js';
 import { catchUpFromDisk, openSession, refreshSessions } from '../../app-bridge.js';
+import { wsUrl } from '../../net/backend.js';
 
 const BACKOFF_MS = 750;
 const MAX_BACKOFF_MULT = 6;
@@ -62,7 +63,7 @@ function republishConn() {
   conn.setSession(worst);
 }
 
-function wsUrl(id, sinceSeq, spawn, epoch) {
+function sessionWsUrl(id, sinceSeq, spawn, epoch) {
   const params = new URLSearchParams();
   params.set('since', String(sinceSeq | 0));
   if (epoch) params.set('epoch', epoch);
@@ -76,8 +77,7 @@ function wsUrl(id, sinceSeq, spawn, epoch) {
   if (spawn?.runtime)     params.set('runtime', spawn.runtime);
   if (spawn?.approvalMode) params.set('mode', spawn.approvalMode);
   const q = params.toString();
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${location.host}/ws/sessions/${id}${q ? `?${q}` : ''}`;
+  return wsUrl(`/ws/sessions/${id}${q ? `?${q}` : ''}`);
 }
 
 // Detach a socket being replaced. iOS can deliver a severed socket's onclose long after
@@ -94,7 +94,7 @@ function connect(id) {
   if (info.ws) abandon(info.ws);
   const slice = sessions.getSlice(id);
   const since = slice?.lastSeenSeq ?? 0;
-  const ws = new WebSocket(wsUrl(id, since, info.spawn, info.epoch));
+  const ws = new WebSocket(sessionWsUrl(id, since, info.spawn, info.epoch));
   info.ws = ws;
   let replayBuffer;
   let refreshingEpoch;

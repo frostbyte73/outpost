@@ -10,6 +10,7 @@
 // the disconnect banner see updates without polling this module.
 
 import { conn } from './conn.js';
+import { wsUrl } from '../net/backend.js';
 
 const BACKOFF_MS = 1500;
 const FAIL_THRESHOLD = 3;
@@ -35,8 +36,7 @@ export function openNotifyWs() {
   if (ws && ws.readyState === WebSocket.OPEN) return;
   if (timer) { clearTimeout(timer); timer = null; }
   publish();
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const socket = new WebSocket(`${scheme}://${location.host}/ws/notifications`);
+  const socket = new WebSocket(wsUrl('/ws/notifications'));
   ws = socket;
   socket.onmessage = (e) => {
     let msg;

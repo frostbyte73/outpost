@@ -102,12 +102,18 @@ describe('queue control requests', () => {
   it('hit the daemon\'s launch-queue routes', async () => {
     const urls: string[] = [];
     globalThis.fetch = (async (url: string) => { urls.push(url); return new Response('{}', { status: 200 }); }) as never;
+    (globalThis as { location?: unknown }).location = { origin: 'https://daemon.test' };
     // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
     const { workApi } = await import('../../src/pwa/net/work.js');
     await workApi.runAllQueued();
     await workApi.pauseQueue();
     await workApi.resumeQueue();
     await workApi.ignoreQueueBudget(true);
-    expect(urls).toEqual(['/api/work/launch-queue/run-all', '/api/work/launch-queue/pause', '/api/work/launch-queue/resume', '/api/work/launch-queue/ignore-budget']);
+    expect(urls).toEqual([
+      'https://daemon.test/api/work/launch-queue/run-all',
+      'https://daemon.test/api/work/launch-queue/pause',
+      'https://daemon.test/api/work/launch-queue/resume',
+      'https://daemon.test/api/work/launch-queue/ignore-budget',
+    ]);
   });
 });

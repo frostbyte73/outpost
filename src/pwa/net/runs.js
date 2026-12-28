@@ -1,7 +1,9 @@
+import { apiFetch, apiUrl } from './backend.js';
+
 const BASE = '/api/runs';
 
 async function request(path, init = {}) {
-  const res = await fetch(path, {
+  const res = await apiFetch(path, {
     ...init,
     headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
   });
@@ -30,6 +32,6 @@ function queryString(filters = {}) {
 
 export const runsApi = {
   list(filters)          { return request(`${BASE}${queryString(filters)}`); },
-  csvUrl(filters)         { return `${BASE}.csv${queryString(filters)}`; },
+  csvUrl(filters)         { return apiUrl(`${BASE}.csv${queryString(filters)}`); },
   usageBreakdown(window)  { return request(`/api/usage/breakdown${window ? `?window=${encodeURIComponent(window)}` : ''}`); },
 };

@@ -13,6 +13,7 @@ function stubList(nextRunAt: number) {
     }),
   }));
   vi.stubGlobal('fetch', fetchMock);
+  vi.stubGlobal('location', { origin: 'https://daemon.test' });
   return fetchMock;
 }
 

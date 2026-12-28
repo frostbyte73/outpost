@@ -1,7 +1,9 @@
+import { apiFetch } from './backend.js';
+
 const BASE = '/api/sessions';
 
 async function request(path, init = {}) {
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await apiFetch(`${BASE}${path}`, {
     ...init,
     headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
   });
