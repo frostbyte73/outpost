@@ -1,0 +1,56 @@
+# Storage: typed SQLite tables behind one synchronous store
+
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences and session-seen are the first two stores moved. The rest follow store by store, behind their existing interfaces.
+
+## D1. Typed tables over one `DatabaseSync`, not the `Backend`
+
+`src/db/backend.ts` already had a store: generic `rows(collection, key, doc)` tables, commit batches with receipts, an event stream, and sqlite, pg and memory adapters. Nothing but the boot lease used it. It lost because its API is Promise-based, and every store the daemon calls is synchronous: `JobQueue.upsert` and `mutate` return the record and `WorkEngine` relies on it, and the `src/storage/*` stores are plain sync classes.
+
+| Alternative | Why it lost |
+|---|---|
+| Backend with write-behind: sync methods update a cache and queue an async commit | A crash loses writes the caller was told had landed. |
+| Backend with async callers | Every caller, `WorkEngine` included, becomes async. That rewrite is larger than the migration and outside it. |
+| A synchronous SQLite commit over `rows(collection, key, doc)` | Durable, but it keeps a key-value blob table with no queries or constraints (majula's ADR 0009 rejected the same table), and Postgres still can't serve sync stores. |
+
+So each record type gets its own table with real columns, and stores write through `node:sqlite`'s synchronous `DatabaseSync`. The store is SQLite only: `bootStore` refuses any `OUTPOST_STORE` but a `sqlite:` path.
+
+## D2. Boot order
+
+`bootStore` (`src/db/lease.ts`), then `runImports` (`src/daemon.ts`):
+
+1. `openOutpostDb` opens the file: WAL, `synchronous=FULL`, `fullfsync`, plus the bootstrap tables (`schema_migrations`, `cp_lease`).
+2. Take the `cp_lease` (unchanged: `cp-holder-id`, `OUTPOST_LEASE_FORCE`).
+3. Migrate. `runMigrations` refuses an unknown version or a changed checksum before doing anything. When at least one migration is pending and at least one is already applied, it copies the db to `outpost.db.bak-<highest applied version>` with `VACUUM INTO`, then applies the pending ones. A fresh db has nothing to back up. An existing `.bak-<v>` is kept, because it is the pre-migration copy from an earlier failed boot and overwriting it could save a half-migrated db. A failed backup or migration stops boot.
+4. `runImports` moves each legacy JSON store in once (D4).
+5. The stores construct, each loading its in-memory cache from its tables.
+
+## D3. Writing
+
+`OutpostDb` (`src/db/store.ts`) is the one handle every store gets. Reads are `all` and `get`. Every mutation goes through `write(fn)`:
+
+- `BEGIN IMMEDIATE`, then a check that `cp_lease.epoch` is still the one this daemon booted with. If another holder has forced the lease, it rolls back and throws `LeaseLost` rather than writing under a stale epoch.
+- `fn` is synchronous; a Promise return throws. An `await` inside would hold the write lock open across the event loop.
+- `write` does not nest. `run` outside a `write` throws.
+- It commits before returning, so a store method is durable when it returns. Update the cache only after `write` returns; a throw leaves both the db and the cache as they were.
+
+The `Backend` shares the same `DatabaseSync` (so only one connection opens the file) and still does the lease and migrations at boot. It must run no transaction after boot: its async `withTx` and a sync `write` on one handle would interleave at an `await`.
+
+## D4. Legacy imports
+
+A store that used to be a JSON file exports a `LegacyImport` and registers it in `daemon.ts`'s `runImports` list:
+
+- `parse(raw)` gets the contents of every listed file that exists, and throws on anything it can't read whole. A throw logs, leaves the files alone and retries on the next boot; the store starts empty for that boot. `LeaseLost` is the exception: it propagates and stops boot.
+- `insert(tx, data)` runs in the same `write` as the `imports` row recording it, so an import lands whole or not at all, and runs once. Use `INSERT OR IGNORE`: a value written after an earlier failed import is newer than the file's.
+- A store none of whose files exist records an import of nothing.
+- The JSON files are never modified or deleted. They stay as the backup.
+
+## Adding a store
+
+1. Add a numbered migration, `src/db/migrations/sqlite/NNNN_<name>.sql`. Never edit an applied one; the checksum check refuses it.
+2. The store's constructor takes `OutpostDb`, loads its cache, and writes through `write`. Method signatures don't change, so callers don't either.
+3. Export a `LegacyImport` for its old file(s) and add it to the `runImports` call in `daemon.ts`.
+4. Tests boot a db with `bootStore(mkdtempSync(...), {})`, never against `~/.outpost/`.
+
+## Deprecated
+
+`Backend`, its pg, pglite and memory adapters, `openStore`, and the generic `rows`, `events`, `changes`, `session_output` and `commands` tables stay only for the lease and the contract tests, until a later step removes them. No new state goes through them.

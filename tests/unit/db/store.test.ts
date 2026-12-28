@@ -1,0 +1,70 @@
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, describe, expect, it } from 'vitest';
+import { bootStore, type BootedStore } from '../../../src/db/lease.js';
+import { LeaseLost, runImports } from '../../../src/db/store.js';
+import { PreferencesStore, preferencesImport } from '../../../src/storage/preferences-store.js';
+
+const open: BootedStore[] = [];
+afterEach(async () => { for (const s of open.splice(0)) await s.backend.close(); });
+
+async function boot(dir: string): Promise<BootedStore> {
+  const s = await bootStore(dir, {});
+  open.push(s);
+  return s;
+}
+
+describe('runImports', () => {
+  it('imports all or nothing, once, and never touches the file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-import-'));
+    const { db } = await boot(dir);
+    const file = join(dir, 'preferences.json');
+
+    writeFileSync(file, '{"theme": "ink", ');
+    runImports(db, [preferencesImport(dir)]);
+    expect(db.get('SELECT 1 FROM imports WHERE store = ?', ['preferences'])).toBeUndefined();
+    expect(db.all('SELECT * FROM preferences')).toEqual([]);
+    expect(readFileSync(file, 'utf8')).toBe('{"theme": "ink", ');
+
+    writeFileSync(file, '{"theme": "ink"}');
+    runImports(db, [preferencesImport(dir)]);
+    expect(new PreferencesStore(db).get()).toEqual({ theme: 'ink' });
+
+    writeFileSync(file, '{"theme": "other"}');
+    runImports(db, [preferencesImport(dir)]);
+    expect(new PreferencesStore(db).get()).toEqual({ theme: 'ink' });
+  });
+});
+
+describe('migration backup', () => {
+  it('copies the db before a pending migration, and not on a fresh db', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-backup-'));
+    const first = await boot(dir);
+    expect(readdirSync(dir).filter((f) => f.includes('.bak-'))).toEqual([]);
+
+    first.db.write((tx) => {
+      tx.run('DELETE FROM schema_migrations WHERE version = 2');
+      for (const t of ['imports', 'preferences', 'session_seen', 'session_seen_meta']) tx.run(`DROP TABLE ${t}`);
+    });
+    await first.backend.close();
+    open.splice(0);
+
+    const second = await boot(dir);
+    const bak = new DatabaseSync(join(dir, 'outpost.db.bak-1'));
+    expect(bak.prepare('SELECT max(version) AS v FROM schema_migrations').get()).toEqual({ v: 1 });
+    expect(bak.prepare("SELECT 1 FROM sqlite_master WHERE name = 'preferences'").get()).toBeUndefined();
+    bak.close();
+    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 2 });
+  });
+});
+
+describe('OutpostDb.write', () => {
+  it('refuses to write once another holder has forced the lease', async () => {
+    const store = await boot(mkdtempSync(join(tmpdir(), 'store-fence-')));
+    await store.backend.acquireLease({ holderId: 'other', holderAddr: 'x' }, { force: true });
+    expect(() => store.db.write((tx) => tx.run("INSERT INTO preferences (key, value) VALUES ('k', '1')"))).toThrow(LeaseLost);
+    expect(store.db.get('SELECT 1 FROM preferences WHERE key = ?', ['k'])).toBeUndefined();
+  });
+});

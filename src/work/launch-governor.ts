@@ -24,7 +24,7 @@ export interface LaunchRequest {
 
 export interface LaunchGovernorDeps {
   // The user's pause (Settings-free, from the usage meter). Read through deps rather than held
-  // here so it persists in preferences.json and survives a daemon restart.
+  // here so it persists in the preferences table and survives a daemon restart.
   isPaused?: () => boolean;
   setPaused?: (paused: boolean) => void;
   getSnapshot: () => TokenUsageSnapshot | undefined;

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Server } from '../../src/server.js';
 import { registerPreferencesRoutes } from '../../src/routes/preferences.js';
+import { bootStore, type BootedStore } from '../../src/db/lease.js';
 import { PreferencesStore } from '../../src/storage/preferences-store.js';
 import { freePort } from '../e2e/harness/port.js';
 
@@ -20,10 +21,15 @@ function patch(port: number, body: unknown): Promise<number> {
 }
 
 let server: Server | undefined;
-afterEach(async () => { await server?.close(); server = undefined; });
+let booted: BootedStore | undefined;
+afterEach(async () => {
+  await server?.close(); server = undefined;
+  await booted?.backend.close(); booted = undefined;
+});
 
 async function start() {
-  const store = new PreferencesStore(join(mkdtempSync(join(tmpdir(), 'prefs-routes-')), 'preferences.json'));
+  booted = await bootStore(mkdtempSync(join(tmpdir(), 'prefs-routes-')), {});
+  const store = new PreferencesStore(booted.db);
   const port = await freePort();
   server = new Server({ httpPort: port, heartbeatMs: 0 });
   registerPreferencesRoutes(server, { preferencesStore: store, notify: () => {} });

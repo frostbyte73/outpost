@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
+import type { LegacyImport, OutpostDb } from '../db/store.js';
 import { parsePreapprovals } from '../work/preapprovals.js';
 import { isReviewerEntry } from '../git/pr-reviewers.js';
 import type { Preapprovals } from '../work/work-types.js';
@@ -14,23 +14,29 @@ export interface PrReviewIntake {
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 // Schema-light client-preferences store synced across devices. The daemon does
-// not enumerate individual preferences — it stores an opaque JSON object and
-// only guarantees it is a plain object. Per-key validation lives on the client.
+// not enumerate individual preferences — it stores one opaque JSON value per
+// top-level key. Per-key validation lives on the client.
 export class PreferencesStore {
-  private prefs: PreferencesBlob = {};
+  private prefs: PreferencesBlob;
 
-  constructor(private readonly path: string) {
-    this.load();
+  constructor(private readonly db: OutpostDb) {
+    this.prefs = Object.fromEntries(db.all<{ key: string; value: string }>('SELECT key, value FROM preferences')
+      .map((r) => [r.key, JSON.parse(r.value)]));
   }
 
   get(): PreferencesBlob {
     return { ...this.prefs };
   }
 
-  // Shallow-merges patch into the blob, persists, returns the merged result.
+  // Shallow-merges patch into the blob, persists, returns the merged result. An undefined value removes the key.
   merge(patch: PreferencesBlob): PreferencesBlob {
-    this.prefs = { ...this.prefs, ...patch };
-    this.persist();
+    this.db.write((tx) => {
+      for (const [k, v] of Object.entries(patch)) {
+        if (v === undefined) tx.run('DELETE FROM preferences WHERE key = ?', [k]);
+        else tx.run('INSERT INTO preferences (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', [k, JSON.stringify(v)]);
+      }
+    });
+    this.prefs = Object.fromEntries(Object.entries({ ...this.prefs, ...patch }).filter(([, v]) => v !== undefined));
     return this.get();
   }
 
@@ -49,7 +55,7 @@ export class PreferencesStore {
 
   // `!` in the composer runs whatever the user types with no allowlist and no approval card
   // (see session/shell-exec.ts), so it stays off until turned on in Settings > Permissions.
-  // Absent reads as off — an older preferences.json must not grant it.
+  // Absent reads as off — older stored preferences must not grant it.
   getShellCommandsEnabled(): boolean {
     return (this.get() as { shellCommands?: unknown }).shellCommands === true;
   }
@@ -94,23 +100,23 @@ export class PreferencesStore {
     const parsed = parsePreapprovals((this.get() as { preapprovalDefaults?: unknown }).preapprovalDefaults);
     return parsed.ok ? parsed.value : undefined;
   }
+}
 
-  private load(): void {
-    if (!existsSync(this.path)) return;
-    try {
-      const parsed = JSON.parse(readFileSync(this.path, 'utf8')) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        this.prefs = parsed as PreferencesBlob;
+// OR IGNORE: a value set after an earlier failed import is newer than the file's.
+export function preferencesImport(runtimeDir: string): LegacyImport<PreferencesBlob> {
+  const path = join(runtimeDir, 'preferences.json');
+  return {
+    store: 'preferences',
+    files: [path],
+    parse: (raw) => {
+      const v = JSON.parse(raw.get(path)!) as unknown;
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('preferences.json is not a JSON object');
+      return v as PreferencesBlob;
+    },
+    insert: (tx, blob) => {
+      for (const [k, v] of Object.entries(blob)) {
+        tx.run('INSERT OR IGNORE INTO preferences (key, value) VALUES (?, ?)', [k, JSON.stringify(v)]);
       }
-    } catch {
-      // Malformed → treat as empty; overwritten on next merge().
-    }
-  }
-
-  private persist(): void {
-    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-    const tmp = `${this.path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.prefs, null, 2) + '\n', { mode: 0o600 });
-    renameSync(tmp, this.path);
-  }
+    },
+  };
 }

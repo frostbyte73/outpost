@@ -3,22 +3,26 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, w
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import type { Backend, Lease } from './backend.js';
-import { openStore, parseStoreUrl } from './open.js';
+import { parseStoreUrl } from './open.js';
+import { OutpostDb, openOutpostDb } from './store.js';
 
 export interface BootedStore {
   backend: Backend;
   lease: Lease;
   currentEpoch(): number;
+  db: OutpostDb;
 }
 
-// Opens OUTPOST_STORE, takes the control-plane lease, then migrates: the daemon's boot order.
+// Opens outpost.db, takes the control-plane lease, then backs up and migrates: the daemon's boot order.
 export async function bootStore(runtimeDir: string, env: NodeJS.ProcessEnv): Promise<BootedStore> {
+  const url = parseStoreUrl(env.OUTPOST_STORE, runtimeDir);
+  if (url.kind !== 'sqlite') throw new Error(`OUTPOST_STORE ${url.kind}: is not supported; outpost.db is SQLite only (see docs/design/storage.md)`);
   const holderId = resolveHolderId(runtimeDir);
-  const backend = await openStore(parseStoreUrl(env.OUTPOST_STORE, runtimeDir), { allowTestOnly: false });
+  const { db, backend } = openOutpostDb(url.path);
   try {
     const lease = await backend.acquireLease({ holderId, holderAddr: hostname() }, { force: env.OUTPOST_LEASE_FORCE === '1' });
     await backend.migrate();
-    return { backend, lease, currentEpoch: () => lease.epoch };
+    return { backend, lease, currentEpoch: () => lease.epoch, db: new OutpostDb(db, lease.epoch) };
   } catch (err) {
     await backend.close();
     throw err;

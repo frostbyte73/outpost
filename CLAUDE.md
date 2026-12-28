@@ -22,6 +22,7 @@ Three primitives. Everything else is implementation detail.
 | `meta.orchestrate`, the action catalog / envelope, `src/schedules/`, the run ledger, `meta.improve-actions` | [`docs/design/orchestrator.md`](docs/design/orchestrator.md) |
 | `src/permissions/`, `config/permission-groups*.json`, any `allowlist.json`, the Permissions page | [`docs/design/permissions.md`](docs/design/permissions.md) |
 | `meta.session`, `meta.wait`, replan requests, a step's `delaySec`, `src/work/wait-session-context.ts` | [`docs/design/step-reports.md`](docs/design/step-reports.md) |
+| `src/db/`, `src/storage/`, `src/db/migrations/`, any store under `~/.outpost/` | [`docs/design/storage.md`](docs/design/storage.md) |
 | `src/work/author-draft.ts`, `src/routes/author-drafts.ts`, `submit_step_draft`, `outpost.conversational`, the authoring actions' draft pane | [`docs/design/conversational-steps.md`](docs/design/conversational-steps.md) |
 | `src/projects/`, `config/project-concerns.json`, `outpost.project_model`, any `project.*` or `design.*` action, the draft pane's story map, checklist and mockups, `src/routes/mockups.ts` | [`docs/design/project-planning.md`](docs/design/project-planning.md) |
 | anything listed under Gotchas below | [`docs/design/gotchas.md`](docs/design/gotchas.md) |

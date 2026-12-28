@@ -66,6 +66,7 @@ import { UsagePoller, type AccountUsageSnapshot } from './integrations/usage-pol
 import { loadConfig } from './config.js';
 import { loadEnvFile } from './env-file.js';
 import { bootStore, type BootedStore } from './db/lease.js';
+import { runImports } from './db/store.js';
 import { parseJsonObject } from './routes/util.js';
 import { parseDraftCalls, draftNotificationTag, type DraftRaisedBy } from './work/write-draft.js';
 import { handleNotificationsMessage, handleSessionMessage } from './ws/client-messages.js';
@@ -89,8 +90,8 @@ import { autoRevertIfRegressed, registerActionRevisionsRoutes } from './routes/a
 import { registerScheduleEditRoutes } from './routes/schedule-edits.js';
 import { killScripts, runScript, scriptTimeoutMs } from './schedules/script-runner.js';
 import { homeOrKnownCwd } from './git/known-cwd.js';
-import { PreferencesStore } from './storage/preferences-store.js';
-import { SessionSeenStore } from './storage/session-seen-store.js';
+import { PreferencesStore, preferencesImport } from './storage/preferences-store.js';
+import { SessionSeenStore, sessionSeenImport } from './storage/session-seen-store.js';
 import { registerPreferencesRoutes } from './routes/preferences.js';
 import { registerUpdateRoutes } from './routes/update.js';
 import { Updater, isSupervised } from './update/updater.js';
@@ -227,6 +228,7 @@ async function main() {
     console.error(`[store] ${(err as Error).message}`);
     process.exit(1);
   }
+  runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -593,7 +595,7 @@ async function main() {
     ...(process.env.LINEAR_STATE_DONE ? { done: process.env.LINEAR_STATE_DONE } : {}),
   };
   const linearWriter = new LinearWriter({ stateIds: linearStateIds });
-  const preferencesStore = new PreferencesStore(join(RUNTIME_DIR, 'preferences.json'));
+  const preferencesStore = new PreferencesStore(store.db);
   const sessionShell = new SessionShell({
     cwdFor: (id) => manager.getCwd(id),
     broadcast: (id, message) => manager.broadcast(id, message),
@@ -1126,7 +1128,7 @@ async function main() {
   const slashCommands = discoverSlashCommands();
   console.log(`[daemon] discovered ${slashCommands.length} slash commands`);
 
-  const seenStore = new SessionSeenStore(join(RUNTIME_DIR, 'session-seen.json'));
+  const seenStore = new SessionSeenStore(store.db);
   seenStore.retain(new Set(sessionStore.listProjects().flatMap((p) => p.sessions.map((s) => s.id))));
   registerSessionsRoutes(server, {
     sessionStore, manager, runtime, runtimes, worktreeManager, queue, recurrence, allowlist,

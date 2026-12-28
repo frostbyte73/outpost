@@ -1,3 +1,4 @@
+import { chmodSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import type { AdapterOptions, Backend } from '../backend.js';
 import { BOOTSTRAP_SQL } from '../migrate.js';
@@ -30,6 +31,14 @@ const DIALECT: SqlDialect = {
 
 // Opens (creating if needed) a sqlite store at `path`, or an in-memory one for ':memory:'.
 export async function openSqlite(path: string, opts?: AdapterOptions): Promise<Backend> {
+  return sqliteBackend(openSqliteDb(path), path, opts);
+}
+
+export function sqliteBackend(db: DatabaseSync, path: string, opts?: AdapterOptions): Backend {
+  return sqlBackend(sqliteConn(db), { ...DIALECT, backup: async (v) => backupDb(db, path, v) }, opts);
+}
+
+export function openSqliteDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   for (const [name, set, want] of PRAGMAS) {
     db.exec(`PRAGMA ${name} = ${set}`);
@@ -41,7 +50,21 @@ export async function openSqlite(path: string, opts?: AdapterOptions): Promise<B
     }
   }
   db.exec(BOOTSTRAP_SQL);
-  return sqlBackend(sqliteConn(db), DIALECT, opts);
+  return db;
+}
+
+// An existing .bak-<v> is the pre-migration copy from an earlier failed boot; overwriting it could save a half-migrated db.
+// Written via .tmp + rename so a killed VACUUM never leaves a partial file under the real name.
+function backupDb(db: DatabaseSync, path: string, v: number): void {
+  if (path === ':memory:') return;
+  const target = `${path}.bak-${v}`;
+  if (existsSync(target)) return;
+  const tmp = `${target}.tmp`;
+  rmSync(tmp, { force: true });
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  db.exec(`VACUUM INTO '${tmp.replaceAll("'", "''")}'`);
+  chmodSync(tmp, 0o600);
+  renameSync(tmp, target);
 }
 
 function sqliteConn(db: DatabaseSync): SqlConn {

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Server } from '../../src/server.js';
 import { registerSessionSeenRoute } from '../../src/routes/sessions.js';
+import { bootStore, type BootedStore } from '../../src/db/lease.js';
 import { SessionSeenStore } from '../../src/storage/session-seen-store.js';
 import { freePort } from '../e2e/harness/port.js';
 
@@ -21,12 +22,17 @@ function post(port: number, path: string): Promise<{ status: number; body: strin
 }
 
 let server: Server | undefined;
-afterEach(async () => { await server?.close(); server = undefined; });
+let booted: BootedStore | undefined;
+afterEach(async () => {
+  await server?.close(); server = undefined;
+  await booted?.backend.close(); booted = undefined;
+});
 
 describe('POST /api/sessions/:id/seen', () => {
   it('marks the session seen and tells every client', async () => {
     let now = 1000;
-    const seenStore = new SessionSeenStore(join(mkdtempSync(join(tmpdir(), 'seen-route-')), 'seen.json'), () => now);
+    booted = await bootStore(mkdtempSync(join(tmpdir(), 'seen-route-')), {});
+    const seenStore = new SessionSeenStore(booted.db, () => now);
     const notified: object[] = [];
     const port = await freePort();
     server = new Server({ httpPort: port, heartbeatMs: 0 });

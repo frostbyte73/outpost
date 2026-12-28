@@ -1,92 +1,71 @@
-import { describe, it, expect } from 'vitest';
-import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { bootStore, type BootedStore } from '../../src/db/lease.js';
 import { PreferencesStore } from '../../src/storage/preferences-store.js';
 
-function newPath(): string {
-  return join(mkdtempSync(join(tmpdir(), 'prefs-test-')), 'preferences.json');
-}
+let booted: BootedStore;
+beforeEach(async () => { booted = await bootStore(mkdtempSync(join(tmpdir(), 'prefs-test-')), {}); });
+afterEach(async () => { await booted.backend.close(); });
+const newStore = () => new PreferencesStore(booted.db);
 
 describe('PreferencesStore', () => {
-  it('empty object when no file exists', () => {
-    expect(new PreferencesStore(newPath()).get()).toEqual({});
+  it('empty object on a fresh db', () => {
+    expect(newStore().get()).toEqual({});
   });
 
   it('merge shallow-merges and persists across instances', () => {
-    const path = newPath();
-    const a = new PreferencesStore(path);
+    const a = newStore();
     a.merge({ theme: 'ink', mode: 'dark' });
     a.merge({ theme: 'almanac' }); // overrides theme, keeps mode
     expect(a.get()).toEqual({ theme: 'almanac', mode: 'dark' });
-    // reloads from disk in a fresh instance
-    expect(new PreferencesStore(path).get()).toEqual({ theme: 'almanac', mode: 'dark' });
+    expect(newStore().get()).toEqual({ theme: 'almanac', mode: 'dark' });
   });
 
   it('merge returns the merged blob', () => {
-    const s = new PreferencesStore(newPath());
+    const s = newStore();
     expect(s.merge({ a: 1 })).toEqual({ a: 1 });
     expect(s.merge({ b: 2 })).toEqual({ a: 1, b: 2 });
   });
 
   it('get returns a copy — callers cannot mutate internal state', () => {
-    const s = new PreferencesStore(newPath());
+    const s = newStore();
     s.merge({ theme: 'ink' });
     s.get().theme = 'tampered';
     expect(s.get().theme).toBe('ink');
   });
 
-  it('malformed file is treated as empty', () => {
-    const path = newPath();
-    writeFileSync(path, '{ not json');
-    expect(new PreferencesStore(path).get()).toEqual({});
-  });
-
-  it('a JSON array on disk is rejected (not a plain object)', () => {
-    const path = newPath();
-    writeFileSync(path, '[1,2,3]');
-    expect(new PreferencesStore(path).get()).toEqual({});
-  });
-
-  it('persists via a tmp file + rename (final file exists, tmp does not)', () => {
-    const path = newPath();
-    new PreferencesStore(path).merge({ theme: 'ink' });
-    expect(existsSync(path)).toBe(true);
-    expect(existsSync(`${path}.tmp`)).toBe(false);
-    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ theme: 'ink' });
-  });
-
   describe('getLaunchConcurrency', () => {
     it('defaults to 5 when absent', () => {
-      expect(new PreferencesStore(newPath()).getLaunchConcurrency()).toBe(5);
+      expect(newStore().getLaunchConcurrency()).toBe(5);
     });
 
     it.each([0, -1, 2.5, 'x', null, {}])('defaults to 5 for invalid value %p', (bad) => {
-      const s = new PreferencesStore(newPath());
+      const s = newStore();
       s.merge({ launchConcurrency: bad });
       expect(s.getLaunchConcurrency()).toBe(5);
     });
 
     it('passes through a valid integer', () => {
-      const s = new PreferencesStore(newPath());
+      const s = newStore();
       s.merge({ launchConcurrency: 4 });
       expect(s.getLaunchConcurrency()).toBe(4);
     });
 
-    it('reflects a prior merge across instances (reloaded from disk)', () => {
-      const path = newPath();
-      new PreferencesStore(path).merge({ launchConcurrency: 3 });
-      expect(new PreferencesStore(path).getLaunchConcurrency()).toBe(3);
+    it('reflects a prior merge across instances', () => {
+      newStore().merge({ launchConcurrency: 3 });
+      expect(newStore().getLaunchConcurrency()).toBe(3);
     });
   });
 
   describe('getPrReviewIntake', () => {
     it('defaults to both modes off', () => {
-      expect(new PreferencesStore(newPath()).getPrReviewIntake()).toEqual({ repos: [], reviewRequested: false });
+      expect(newStore().getPrReviewIntake()).toEqual({ repos: [], reviewRequested: false });
     });
 
     it('drops malformed values', () => {
-      const s = new PreferencesStore(newPath());
+      const s = newStore();
       s.merge({ prReviewIntake: 'yes' });
       expect(s.getPrReviewIntake()).toEqual({ repos: [], reviewRequested: false });
       s.merge({ prReviewIntake: { repos: 'a/b', reviewRequested: 'true' } });
@@ -94,7 +73,7 @@ describe('PreferencesStore', () => {
     });
 
     it('keeps valid repos, lowercased and deduped', () => {
-      const s = new PreferencesStore(newPath());
+      const s = newStore();
       s.merge({ prReviewIntake: { repos: ['Frostbyte73/Outpost', 'frostbyte73/outpost', 'nope', 3, ' a.b/c_d '], reviewRequested: true } });
       expect(s.getPrReviewIntake()).toEqual({ repos: ['frostbyte73/outpost', 'a.b/c_d'], reviewRequested: true });
     });
