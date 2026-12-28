@@ -1,6 +1,10 @@
 // What the file viewer shows for a response: which renderer, the title, the size gate and the copy.
 import { MAX_WINDOW } from '../net/files.js';
 
+// Every link, #x included, opens a popup the sandbox (no allow-popups) refuses, so links can't navigate the frame.
+const FRAME_HEAD = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'">` +
+  '<base href="about:srcdoc" target="_blank"><style>:where(:root){color-scheme:light}</style>';
+
 export function fileTitle(path) {
   const i = path.lastIndexOf('/');
   return { name: path.slice(i + 1) || path, dir: i > 0 ? path.slice(0, i) : '' };
@@ -9,9 +13,37 @@ export function fileTitle(path) {
 // The daemon sniffs png/jpeg/pdf from bytes and markdown/html from the extension; an svg arrives as text.
 export function pickRenderer(mediaType, path) {
   if (mediaType === 'text/markdown') return 'markdown';
+  if (mediaType === 'text/html') return 'html';
+  if (mediaType === 'application/pdf') return 'pdf';
   if (mediaType === 'image/png' || mediaType === 'image/jpeg') return 'image';
   if (mediaType.startsWith('text/')) return /\.svg$/i.test(path) ? 'svg' : 'source';
   return 'binary';
+}
+
+// A meta policy covers only what follows it, so it goes first; a srcdoc document is never in quirks mode.
+export function frameDoc(html) {
+  const at = html.startsWith('﻿') ? 1 : 0;
+  return html.slice(0, at) + FRAME_HEAD + html.slice(at);
+}
+
+// How many bytes of a window to show while more follows: whole lines, or with no newline, whole UTF-8 characters.
+export function pageCut(bytes, more) {
+  if (!more) return bytes.length;
+  const i = bytes.lastIndexOf(10);
+  if (i >= 0) return i + 1;
+  let end = bytes.length;
+  while (end > 0 && (bytes[end - 1] & 0xc0) === 0x80) end--;
+  return end > 0 && bytes[end - 1] >= 0xc0 ? end - 1 : bytes.length;
+}
+
+export function blockedNote({ inlined, blocked, blockedTotal }) {
+  if (inlined === false) return { failed: true };
+  if (!blockedTotal) return null;
+  return { count: blockedTotal, refs: blocked, more: blockedTotal - blocked.length };
+}
+
+export function pageLabel(offset, length, size) {
+  return `Showing ${offset ? formatBytes(offset) : '0'}–${formatBytes(offset + length)} of ${formatBytes(size)}`;
 }
 
 // Null when the first window held the whole file.
@@ -36,6 +68,6 @@ export function formatBytes(n) {
   return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function binaryLabel(mediaType, size) {
-  return `${mediaType === 'application/pdf' ? 'PDF' : 'Binary file'}, ${formatBytes(size)}`;
+export function binaryLabel(size) {
+  return `Binary file, ${formatBytes(size)}`;
 }

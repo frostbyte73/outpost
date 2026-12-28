@@ -142,7 +142,8 @@ async function captureCell(
   const context = await browser.newContext({ viewport, colorScheme: scheme });
   // tsx's keepNames helper (see rendered.ts), and the PWA's own mode key, which wins over colorScheme.
   await context.addInitScript('window.__name = (f) => f');
-  await context.addInitScript(`localStorage.setItem('cr:mode', '${scheme}')`);
+  // Init scripts run in every frame, and a sandboxed one has no storage to write.
+  await context.addInitScript(`try { localStorage.setItem('cr:mode', '${scheme}'); } catch {}`);
   const held: Route[] = [];
   const settlesOffline = state === 'loading' || state === 'error';
   if (state === 'loading') {
@@ -176,6 +177,8 @@ async function captureCell(
       await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 5000 }).catch(() => {});
     }
     if (settlesOffline) await page.waitForTimeout(500);
+    // A sandboxed frame (the file viewer's HTML page) may never report idle; an opened overlay already said it landed.
+    else if (args.open) await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     else await page.waitForLoadState('networkidle');
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const mode = await page.evaluate(() => document.documentElement.dataset.mode);

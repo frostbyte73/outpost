@@ -327,6 +327,8 @@
     /* Sized to the file up to a cap; fit-content, since a modal dialog is inset 0 and auto would stretch it full height. */
     @media (min-width: 768px) {
       .file-viewer { height: fit-content; max-height: calc(100dvh - 2 * var(--gap-4)); }
+      /* A frame has no content height of its own, so a page or PDF gets the whole dialog. */
+      .file-viewer.is-framed { height: calc(100dvh - 2 * var(--gap-4)); }
     }
     @media (min-width: 1024px) {
       .file-viewer { width: min(960px, calc(100vw - 2 * var(--gap-4))); }
@@ -347,7 +349,42 @@
     .file-viewer-note, .file-viewer-error { margin: 0; padding: var(--gap-4); font-size: 13px; color: var(--text-mute); }
     .file-viewer-error { color: var(--text); overflow-wrap: anywhere; }
     .file-viewer-gate { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-3); padding-bottom: var(--gap-4); }
-    .file-viewer-gate .o-btn { margin-left: var(--gap-4); }
+    .file-viewer-gate > .o-btn { margin-left: var(--gap-4); }
+    .file-viewer-actions { display: flex; flex-wrap: wrap; gap: var(--gap-2); padding: 0 var(--gap-4); }
+    .file-viewer.is-framed .file-viewer-body { display: flex; flex-direction: column; overflow: hidden; }
+    .file-viewer-bar {
+      display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-2) var(--gap-3);
+      padding: var(--gap-2) var(--gap-4); border-bottom: 1px solid var(--line-soft);
+    }
+    .file-viewer-toggle { display: inline-flex; gap: var(--gap-1); }
+    /* A bordered fill, so the pressed view never looks like a focused or hovered ghost button */
+    .file-viewer-toggle .o-btn[aria-pressed="true"] { color: var(--text); background: var(--bg); border-color: var(--line); }
+    /* A page with no background of its own reads as a light document, never dark-on-dark; its body background still fills the frame. */
+    .file-viewer-frame { display: block; flex: 1; min-height: 0; width: 100%; border: 0; color-scheme: light; background: Canvas; }
+    .file-viewer-frame:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .file-viewer-frame[hidden], .file-viewer-source[hidden] { display: none; }
+    .file-viewer-source { flex: 1; min-height: 0; overflow: auto; }
+    .file-viewer-bar-note, .file-viewer-blocked { margin: 0; font-size: 12px; color: var(--text-mute); }
+    .file-viewer-blocked summary { cursor: pointer; list-style: none; }
+    .file-viewer-blocked summary::-webkit-details-marker { display: none; }
+    .file-viewer-blocked summary::before {
+      content: "›"; display: inline-block; margin-right: var(--gap-1); color: var(--text-dim);
+      transition: transform var(--dur-1) var(--ease);
+    }
+    .file-viewer-blocked[open] summary::before { transform: rotate(90deg); }
+    .file-viewer-tail-head {
+      position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--gap-3);
+      padding: var(--gap-2) var(--gap-4); background: var(--bg-elev); border-bottom: 1px solid var(--line-soft);
+    }
+    .file-viewer-tail-head .file-viewer-bar-note { flex: 1; min-width: 0; }
+    .file-viewer .tool-write .write-body.is-plain .write-line { grid-template-columns: 1fr; padding: 0 var(--gap-4); }
+    .file-viewer-blocked ul { margin: var(--gap-2) 0 0; padding-left: var(--gap-4); font-family: var(--font-mono); overflow-wrap: anywhere; }
+    .file-viewer-blocked p { margin: var(--gap-1) 0 0; }
+    .file-viewer-pager {
+      display: flex; align-items: center; gap: var(--gap-2); padding: var(--gap-3) var(--gap-4);
+      font-size: 12px; color: var(--text-mute); font-variant-numeric: tabular-nums;
+    }
+    .file-viewer-pager-label { flex: 1; min-width: 0; }
     .file-viewer-img { display: block; margin: var(--gap-4) auto; max-width: calc(100% - 2 * var(--gap-4)); }
     .file-viewer .tool-write .write-line { font-size: 12px; }
     .file-viewer .tool-write .write-ln { color: var(--text-mute); }

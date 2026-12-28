@@ -88,14 +88,66 @@ if (prev === 'MERGEABLE' && next === 'UNKNOWN') return prev;
 \`\`\`
 `;
 
-// Completed file tool rows: a markdown Write, a Read from line 40, and a Read of a file that no longer exists.
+// A page with a local stylesheet and image the daemon inlines, and a remote image it leaves blocked.
+const REPORT_HTML = `<!doctype html>
+<html><head><title>Watcher report</title><link rel="stylesheet" href="report.css"></head>
+<body><h1>Watcher report</h1><p>Mergeable flips per hour, before and after the fix.</p>
+<img class="chart" src="chart.png" alt="chart"><img src="https://example.com/remote.png" alt="remote">
+<table><tr><th>Run</th><th>Flips</th></tr><tr><td>before</td><td>14</td></tr><tr><td>after</td><td>0</td></tr></table>
+</body></html>
+`;
+const REPORT_CSS = `body { font: 15px/1.5 Georgia, serif; background: #f6f1e7; color: #2b2b2b; margin: 24px; }
+h1 { color: #7a2e1d; } .chart { width: 160px; height: 48px; background: #d9cdb4; display: block; }
+table { border-collapse: collapse; } td, th { border: 1px solid #b9ad94; padding: 4px 12px; }
+`;
+const CHART_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+// One page reading "Runbook", with a correct xref so every viewer opens it without repair.
+function guidePdf(): Buffer {
+  const text = 'BT /F1 24 Tf 72 720 Td (Runbook) Tj ET';
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${text.length} >>\nstream\n${text}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = objs.map((body, i) => {
+    const at = out.length;
+    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    return at;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}`;
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'latin1');
+}
+
+// Past the 10 MB window, so the viewer gates it, tails it and pages it.
+function serverLog(): string {
+  const line = (i: number) => `2026-12-28T10:00:00.000Z INFO req=${String(i).padStart(7, '0')} GET /api/sessions 200 12ms`;
+  return Array.from({ length: 160_000 }, (_, i) => line(i + 1)).join('\n') + '\n';
+}
+
+// Completed file tool rows: a markdown Write, a Read from line 40, a Read of a file that no longer exists,
+// an HTML page, a PDF and a large log.
 function seedFileRows(repo: string, long: boolean): string {
   const plan = join(repo, 'docs', long ? `${'a'.repeat(60)}-plan.md` : 'plan.md');
   const watcher = join(repo, 'src', 'watcher.js');
+  const report = join(repo, 'docs', 'report.html');
+  const guide = join(repo, 'docs', 'guide.pdf');
+  const log = join(repo, 'logs', 'server.log');
   mkdirSync(join(repo, 'docs'), { recursive: true });
   mkdirSync(join(repo, 'src'), { recursive: true });
+  mkdirSync(join(repo, 'logs'), { recursive: true });
   writeFileSync(plan, PLAN_MD);
   writeFileSync(watcher, Array.from({ length: 80 }, (_, i) => `const step${i + 1} = poll(${i + 1});`).join('\n') + '\n');
+  writeFileSync(report, REPORT_HTML);
+  writeFileSync(join(repo, 'docs', 'report.css'), REPORT_CSS);
+  writeFileSync(join(repo, 'docs', 'chart.png'), Buffer.from(CHART_PNG, 'base64'));
+  writeFileSync(guide, guidePdf());
+  writeFileSync(log, serverLog());
   const at = `${new Date().toISOString().slice(0, 10)}T10:00:0`;
   const usage = { input_tokens: 5, output_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const call = (n: number, id: string, name: string, input: object) => ({
@@ -113,5 +165,16 @@ function seedFileRows(repo: string, long: boolean): string {
     result(5, 'toolu_seed_r'),
     call(6, 'toolu_seed_gone', 'Read', { file_path: join(repo, 'notes', 'deleted.md') }),
     result(7, 'toolu_seed_gone'),
+    // The page's stylesheet and image are inlined only from paths the session touched.
+    call(8, 'toolu_seed_css', 'Read', { file_path: join(repo, 'docs', 'report.css') }),
+    result(9, 'toolu_seed_css'),
+    call(8, 'toolu_seed_png', 'Read', { file_path: join(repo, 'docs', 'chart.png') }),
+    result(9, 'toolu_seed_png'),
+    call(8, 'toolu_seed_html', 'Write', { file_path: report, content: REPORT_HTML }),
+    result(9, 'toolu_seed_html'),
+    call(8, 'toolu_seed_pdf', 'Read', { file_path: guide }),
+    result(9, 'toolu_seed_pdf'),
+    call(8, 'toolu_seed_log', 'Read', { file_path: log }),
+    result(9, 'toolu_seed_log'),
   ].map((l) => JSON.stringify(l)).join('\n') + '\n';
 }

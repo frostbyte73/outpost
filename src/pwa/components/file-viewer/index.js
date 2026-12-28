@@ -2,12 +2,15 @@
 import { escapeHtml } from '../../util.js';
 import { renderMarkdown } from '../../markdown.js';
 import { noteSheetClose, noteSheetOpen } from '../sheet-utils.js';
-import { filesApi, FIRST_WINDOW, MAX_WINDOW } from '../../net/files.js';
-import { binaryLabel, errorCopy, fileTitle, formatBytes, lineTarget, pickRenderer, sizeGate } from '../../vm/file-viewer.js';
+import { filesApi, FIRST_WINDOW, MAX_WINDOW, TAIL_LINES } from '../../net/files.js';
+import { binaryLabel, errorCopy, fileTitle, formatBytes, lineTarget, pageCut, pageLabel, pickRenderer, sizeGate } from '../../vm/file-viewer.js';
+import { renderHtml, renderPdf } from './frame.js';
 
 let dialog = null;
 let seq = 0;
 let blobUrl = null;
+// The open file, Previous's offset stack, and the control to refocus once its window lands.
+let view = null;
 
 // A tool row's path as a button the viewer opens; plain text when the row has no session to read through.
 export function fileLinkHtml(ctx, rawPath, labelHtml, line) {
@@ -36,6 +39,8 @@ function build() {
     // cockpit/keyboard.js yields to any [aria-modal="true"], so it must not outlive the open dialog.
     el.removeAttribute('aria-modal');
     dropBlob();
+    // A frame left in a closed dialog keeps its joint session history, which the mobile shell's back stack can't unwind.
+    el.querySelector('.file-viewer-body').replaceChildren();
     noteSheetClose();
   });
   document.body.appendChild(el);
@@ -51,8 +56,10 @@ function open({ sessionId, path, line }) {
   dialog ??= build();
   const token = ++seq;
   const { name, dir } = fileTitle(path);
+  view = { sessionId, path, line, name, pages: [], refocus: null };
   dialog.querySelector('.file-viewer-name').textContent = name;
   dialog.querySelector('.file-viewer-dir').textContent = dir;
+  dialog.setAttribute('aria-label', name);
   dialog.querySelector('.file-viewer-body').setAttribute('aria-label', name);
   setBody(`<p class="file-viewer-note">Loading ${escapeHtml(name)}…</p>`, true);
   if (!dialog.open) {
@@ -60,79 +67,169 @@ function open({ sessionId, path, line }) {
     dialog.showModal();
     noteSheetOpen(() => dialog.close());
   }
-  load(token, sessionId, path, line, FIRST_WINDOW);
+  // The daemon decides what's HTML from the realpath and ignores inline for anything else.
+  load(token, { length: FIRST_WINDOW, inline: true });
 }
 
-async function load(token, sessionId, path, line, length) {
+async function load(token, req) {
+  await show(token, req);
+  if (token === seq && view.refocus !== null) restoreFocus();
+}
+
+async function show(token, req) {
   let file;
   try {
-    file = await filesApi.read(sessionId, path, { length });
+    file = await filesApi.read(view.sessionId, view.path, req);
   } catch (e) {
     if (token === seq) setBody(`<p class="file-viewer-error" role="alert">${escapeHtml(errorCopy(e))}</p>`);
     return;
   }
   if (token !== seq) return;
-  const kind = pickRenderer(file.mediaType, path);
-  const { name } = fileTitle(path);
-  if (kind === 'binary') return setBody(`<p class="file-viewer-note">${binaryLabel(file.mediaType, file.size)}</p>`);
-  // A cut image can't decode, so one larger than a whole window is reported, never offered.
-  if ((kind === 'image' || kind === 'svg') && file.size > MAX_WINDOW) {
-    return setBody(`<p class="file-viewer-note">Image too large to show, ${formatBytes(file.size)}</p>`);
+  const kind = pickRenderer(file.mediaType, view.path);
+  const { name } = view;
+  if (kind === 'binary') return setBody(`<p class="file-viewer-note">${binaryLabel(file.size)}</p>`);
+  // A cut image or PDF can't decode, so one larger than a whole window is reported, never offered.
+  if ((kind === 'image' || kind === 'svg' || kind === 'pdf') && file.size > MAX_WINDOW) {
+    return setBody(`<p class="file-viewer-note">${kind === 'pdf' ? 'PDF' : 'Image'} too large to show, ${formatBytes(file.size)}</p>`);
   }
-  const gate = length === FIRST_WINDOW ? sizeGate(file) : null;
-  if (!gate) return render(file, kind, name, line);
+  const first = req.length === FIRST_WINDOW && !req.offset && !req.tailLines;
+  const gate = first ? sizeGate(file) : null;
+  if (!gate) return render(token, file, kind, req);
+  const textual = kind === 'source' || kind === 'markdown' || kind === 'html';
   setBody(
     `<div class="file-viewer-gate"><p class="file-viewer-note">${escapeHtml(name)} is ${formatBytes(gate.size)}.</p>` +
-    `<button type="button" class="o-btn sm" data-file-load>${gate.capped ? 'Load the first 10 MB' : 'Load it'}</button></div>`,
+    `<div class="file-viewer-actions">${textual ? `<button type="button" class="o-btn o-btn--default sm" data-file-tail>Last ${TAIL_LINES.toLocaleString('en-US')} lines</button>` : ''}` +
+    `<button type="button" class="o-btn o-btn--default sm" data-file-load>${gate.capped ? 'Load the first 10 MB' : 'Load it'}</button></div></div>`,
   );
-  dialog.querySelector('[data-file-load]').addEventListener('click', (e) => {
-    e.currentTarget.disabled = true;
+  const whole = { length: Math.min(gate.size, MAX_WINDOW), inline: req.inline };
+  wire('[data-file-tail]', () => load(token, { tailLines: TAIL_LINES }));
+  wire('[data-file-load]', () => load(token, whole));
+  dialog.querySelector('.file-viewer-gate .o-btn')?.focus();
+}
+
+// A button that swaps the body for another window: every action button disables, and the pressed one says so.
+function wire(selector, next) {
+  dialog.querySelector(selector)?.addEventListener('click', (e) => {
+    const body = dialog.querySelector('.file-viewer-body');
+    for (const b of body.querySelectorAll('button[data-file-tail], button[data-file-load], button[data-file-page]')) b.disabled = true;
     e.currentTarget.textContent = 'Loading…';
-    dialog.querySelector('.file-viewer-body').setAttribute('aria-busy', 'true');
-    load(token, sessionId, path, line, Math.min(gate.size, MAX_WINDOW));
+    body.setAttribute('aria-busy', 'true');
+    view.refocus = selector;
+    next();
   });
 }
 
-function render(file, kind, name, line) {
-  const footer = file.more
-    ? `<p class="file-viewer-note">Showing the first ${formatBytes(file.length)} of ${formatBytes(file.size)}</p>`
-    : '';
-  if (kind === 'image' || kind === 'svg') {
+function restoreFocus() {
+  const same = dialog.querySelector(`.file-viewer-body ${view.refocus}:not(:disabled)`);
+  view.refocus = null;
+  (same ?? dialog.querySelector('.file-viewer-body')).focus({ preventScroll: true });
+}
+
+function render(token, file, kind, req) {
+  const { name } = view;
+  if (kind === 'image' || kind === 'svg' || kind === 'pdf') {
     dropBlob();
-    blobUrl = URL.createObjectURL(new Blob([file.bytes], { type: kind === 'svg' ? 'image/svg+xml' : file.mediaType }));
+    const type = kind === 'svg' ? 'image/svg+xml' : file.mediaType;
+    blobUrl = URL.createObjectURL(new Blob([file.bytes], { type }));
+    if (kind === 'pdf') {
+      setBody('');
+      const framed = renderPdf(dialog.querySelector('.file-viewer-body'), { name, url: blobUrl });
+      dialog.classList.toggle('is-framed', framed);
+      return;
+    }
     setBody(`<img class="file-viewer-img" src="${blobUrl}" alt="${escapeHtml(name)}">`);
-    const token = seq;
     dialog.querySelector('.file-viewer-img').addEventListener('error', () => {
       if (token === seq) setBody(`<p class="file-viewer-error" role="alert">Couldn't show ${escapeHtml(name)} as an image</p>`);
     });
     return;
   }
+  if (req.tailLines) return renderTail(token, file);
+  if (file.more || req.offset) return renderPage(token, file, kind, req);
   const text = new TextDecoder('utf-8').decode(file.bytes);
-  if (kind === 'markdown') {
-    return setBody(`<div class="tool-write"><div class="write-md">${renderMarkdown(text)}</div></div>${footer}`);
+  if (kind === 'html' && req.inline) {
+    setBody('', false, true);
+    return renderHtml(dialog.querySelector('.file-viewer-body'), {
+      name, text, file,
+      fetchSource: () => readOriginal(token),
+      renderSource: (t, more) => (more ? `<p class="file-viewer-note">Showing the first 10 MB</p>` : '') + sourceHtml(t, view.line, more),
+    });
   }
-  setBody(sourceHtml(text, line, file.more) + footer);
+  if (kind === 'markdown') {
+    return setBody(`<div class="tool-write"><div class="write-md">${renderMarkdown(text)}</div></div>`);
+  }
+  showSource(sourceHtml(text, view.line, false));
+}
+
+// The inlined response replaced the file, so Source reads the bytes as they are on disk.
+async function readOriginal(token) {
+  const file = await filesApi.read(view.sessionId, view.path, { length: MAX_WINDOW });
+  return token === seq ? { text: new TextDecoder('utf-8').decode(file.bytes), more: file.more } : null;
+}
+
+// Reached from the gate, so the file is always past the first window and Load is always offered.
+function renderTail(token, file) {
+  const text = new TextDecoder('utf-8').decode(file.bytes);
+  const lines = text.replace(/\n$/, '').split('\n').length.toLocaleString('en-US');
+  const what = file.offset > 0 ? `Last ${lines} lines of ${formatBytes(file.size)}` : `All ${lines} lines, ${formatBytes(file.size)}`;
+  const label = file.size > MAX_WINDOW ? 'Load the first 10 MB' : 'Load it';
+  const head = `<div class="file-viewer-tail-head"><p class="file-viewer-bar-note">${what}</p>` +
+    `<button type="button" class="o-btn o-btn--default sm" data-file-load>${label}</button></div>`;
+  setBody(head + sourceHtml(text, 0, false, { numbered: false }));
+  wire('[data-file-load]', () => load(token, { length: Math.min(file.size, MAX_WINDOW), inline: true }));
+  scrollToEnd();
+}
+
+// One window of a file too large to show whole, cut on a line so the next page starts on one.
+function renderPage(token, file, kind, req) {
+  const bytes = new Uint8Array(file.bytes);
+  const cut = pageCut(bytes, file.more);
+  const text = new TextDecoder('utf-8').decode(bytes.subarray(0, cut));
+  const numbered = !req.offset;
+  const end = file.offset + cut;
+  const note = kind === 'html' ? `<p class="file-viewer-note">Too large to render; showing source</p>` : '';
+  const prev = `<button type="button" class="o-btn o-btn--default sm" data-file-page="prev"${view.pages.length ? '' : ' disabled'}>Previous</button>`;
+  const next = end < file.size ? `<button type="button" class="o-btn o-btn--default sm" data-file-page="next">Next 10 MB</button>` : '';
+  const pager = `<div class="file-viewer-pager"><span class="file-viewer-pager-label">${pageLabel(file.offset, cut, file.size)}</span>${prev}${next}</div>`;
+  showSource(note + sourceHtml(text, numbered ? view.line : 0, end < file.size, { numbered }) + pager);
+  wire('[data-file-page="prev"]', () => load(token, { length: MAX_WINDOW, offset: view.pages.pop() }));
+  wire('[data-file-page="next"]', () => {
+    view.pages.push(file.offset);
+    load(token, { length: MAX_WINDOW, offset: end });
+  });
+}
+
+function showSource(html) {
+  setBody(html);
   requestAnimationFrame(() => dialog.querySelector('.write-line.is-target')?.scrollIntoView({ block: 'center' }));
 }
 
+function scrollToEnd() {
+  const body = dialog.querySelector('.file-viewer-body');
+  requestAnimationFrame(() => { body.scrollTop = body.scrollHeight; });
+}
+
 // Every line becomes a row, so a file near the 10 MB window renders slowly; virtualise if that bites.
-function sourceHtml(text, line, more) {
+function sourceHtml(text, line, more, { numbered = true } = {}) {
   const lines = text.replace(/\n$/, '').split('\n');
-  const target = lineTarget(line, lines.length);
+  const target = numbered ? lineTarget(line, lines.length) : null;
   const rows = lines.map((t, i) => {
     const n = i + 1;
     const mark = target && !target.past && n === target.line ? ' is-target' : '';
-    return `<div class="write-line${mark}"><span class="write-ln">${n}</span><span class="write-text">${escapeHtml(t || ' ')}</span></div>`;
+    const ln = numbered ? `<span class="write-ln">${n}</span>` : '';
+    return `<div class="write-line${mark}">${ln}<span class="write-text">${escapeHtml(t || ' ')}</span></div>`;
   }).join('');
   const end = more ? "what's loaded" : `the file (${lines.length} lines)`;
   const past = target?.past ? `<p class="file-viewer-note">Line ${target.line} is past the end of ${end}.</p>` : '';
-  return `${past}<div class="tool-write"><div class="write-body">${rows}</div></div>`;
+  return `${past}<div class="tool-write"><div class="write-body${numbered ? '' : ' is-plain'}">${rows}</div></div>`;
 }
 
-function setBody(html, busy = false) {
+// `framed`: the body holds a frame that fills the dialog, so the dialog keeps its full height on wide screens.
+function setBody(html, busy = false, framed = false) {
   const body = dialog.querySelector('.file-viewer-body');
   body.innerHTML = html;
   body.setAttribute('aria-busy', String(busy));
+  body.scrollTop = 0;
+  dialog.classList.toggle('is-framed', framed);
 }
 
 // A mouse drag across the path selects it to copy; that click isn't a request to open. Keys always open.

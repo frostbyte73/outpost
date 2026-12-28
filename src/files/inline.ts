@@ -176,11 +176,14 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
     pending = [];
     pendingCost = 0;
   };
-  // An attribute's range, when its source really spans `name=value`: parse5 ends it at the name when no space follows the value
+  // An attribute's `name=value` range, measured from the source: parse5 ends it at the name when no space follows the value
   const attrRange = (loc: T.Element['sourceCodeLocation'], name: string): Range | undefined => {
-    const range = loc?.attrs?.[name];
-    const source = range && html.slice(range.startOffset + bom, range.endOffset + bom);
-    return source && new RegExp(`^${name}[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"[^"]*"|'[^']*'|[^\\t\\n\\f\\r >]+)$`, 'i').test(source) ? range : undefined;
+    const start = loc?.attrs?.[name]?.startOffset;
+    const tagEnd = loc?.startTag?.endOffset;
+    if (start === undefined || tagEnd === undefined) return undefined;
+    const source = html.slice(start + bom, tagEnd + bom);
+    const m = new RegExp(`^${name}[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"[^"]*"|'[^']*'|[^\\t\\n\\f\\r >]+)`, 'i').exec(source);
+    return m ? { startOffset: start, endOffset: start + m[0].length } : undefined;
   };
   // parse5 rebuilds a misnested formatting element with its original's location, so one source element can be visited twice
   const seen = new Set<number>();
