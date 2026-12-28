@@ -14,7 +14,9 @@ import { orchestratorStepShim } from '../tracked/session-mounts.js';
 import { actionCategory, actionDisplayName } from './action-icon.js';
 import { readPreapprovalsControl, renderPreapprovalsControl, wirePreapprovalsControl, clearPreapprovalsScope } from './preapprovals-control.js';
 import { effective, loosened } from '../../vm/preapprovals.js';
-import { settings } from '../../state/settings.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
+import { workspace } from '../../state/workspace.js';
+import { daemonPrefsNote } from '../../vm/settings.js';
 import { apiUrl } from '../../net/backend.js';
 
 const diagramUrl = (j) => apiUrl(`/api/work/jobs/${encodeURIComponent(j.id)}/diagram.svg`);
@@ -82,6 +84,7 @@ export function renderReconciliation(j) {
       </div>
     `;
   }).join('');
+  const gate = prefsGate(recon.proposed.some((p) => p.type === 'orchestrated' && diffKindFor(p, current) !== 'done'));
 
   const cancelledRows = cancelled.map((s) => {
     const idx = String(current.indexOf(s) + 1).padStart(2, '0');
@@ -111,7 +114,7 @@ export function renderReconciliation(j) {
       </div>
       <div class="plan-card-foot">
         <button class="o-btn o-btn--default" type="button" data-job-action="recon-discard" aria-expanded="false">Discard</button>
-        <button class="o-btn o-btn--primary" type="button" data-job-action="recon-apply">Apply changes</button>
+        ${gate.note}<button class="o-btn o-btn--primary" type="button" data-job-action="recon-apply"${gate.attr}>Apply changes</button>
       </div>
       ${renderDiscardComposer()}
     </div>
@@ -165,16 +168,24 @@ export async function submitDiscard(root, jobId) {
   }
 }
 
+// Step pre-approvals are seeded from this daemon's defaults, so they can't be submitted before it answers.
+function prefsGate(needed) {
+  const p = daemonPrefs.get();
+  if (!needed || p.loaded) return { attr: '', note: '' };
+  return { attr: ' disabled', note: `<span class="plan-review-note" data-role="prefs-note">${escapeHtml(daemonPrefsNote(p))}</span>` };
+}
+
 function planApproveButton(j) {
   if (j.state !== 'plan_pending_review' || j.pendingReconciliation) return '';
-  return `<button class="o-btn o-btn--primary" type="button" data-job-action="approve-plan">Approve plan</button>`;
+  const gate = prefsGate((j.steps ?? []).some((s) => !s.cancelled && s.type === 'orchestrated'));
+  return `${gate.note}<button class="o-btn o-btn--primary" type="button" data-job-action="approve-plan"${gate.attr}>Approve plan</button>`;
 }
 
 // Seeded from the planner's proposal; only the user's Approve makes it real.
 function stepPreapprovalsHtml(j, proposed, current, name) {
   if (proposed?.type !== 'orchestrated') return '';
   const proposal = proposed.proposedPreapprovals;
-  const global = settings.get().preapprovalDefaults;
+  const global = daemonPrefs.get().preapprovalDefaults;
   const value = current?.preapprovals ?? effective(global, j.preapprovals, proposal);
   return `<div class="plan-row-preapprovals">${renderPreapprovalsControl(value, { name, loosened: loosened(proposal, global, j.preapprovals) })}</div>`;
 }
@@ -364,11 +375,12 @@ export function wirePlanActions(root, job) {
     if (!PLAN_ACTIONS.has(action)) return;
     el.addEventListener('click', (e) => {
       if (el.closest('summary')) { e.preventDefault(); e.stopPropagation(); }
+      const backendId = workspace.get().activeId;
       if (action === 'approve-plan') {
         void work.approve(job.id, { gate: 'plan', stepPreapprovals: collectPlanPreapprovals(root) })
-          .then(() => clearPreapprovalsScope(scope));
+          .then(() => clearPreapprovalsScope(scope, backendId));
       } else if (action === 'recon-apply') {
-        void work.applyReconciliation(job.id, collectPlanPreapprovals(root)).then(() => clearPreapprovalsScope(scope));
+        void work.applyReconciliation(job.id, collectPlanPreapprovals(root)).then(() => clearPreapprovalsScope(scope, backendId));
       } else if (action === 'recon-discard') toggleDiscardComposer(root, true);
       else if (action === 'recon-discard-cancel') toggleDiscardComposer(root, false);
       else if (action === 'recon-discard-submit') void submitDiscard(root, job.id);

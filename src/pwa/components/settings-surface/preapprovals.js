@@ -1,7 +1,8 @@
 import { escapeHtml } from '../../util.js';
-import { settings } from '../../state/settings.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
+import { workspace } from '../../state/workspace.js';
 import { PRESETS, effective } from '../../vm/preapprovals.js';
-import { detailShell, block } from './detail-shell.js';
+import { detailShell, block, DAEMON_NOTE_HTML, paintDaemonGate } from './detail-shell.js';
 import {
   WRITES, clearPreapprovalsScope, currentPresets, readPreapprovalsControl, renderPreapprovalsControl, wirePreapprovalsControl,
 } from '../work/preapprovals-control.js';
@@ -23,11 +24,12 @@ export function renderPreapprovalDefaults(mount) {
     'Pre-approvals',
     'Writes every job may run without asking you first. A job, schedule or step that sets its own value overrides these, and changes reach jobs already running.',
   );
+  const defaultsSection = block(body, 'Defaults', `<div data-role="form"></div>${DAEMON_NOTE_HTML}`);
   const paints = [
-    editor(block(body, 'Defaults', '<div data-role="form"></div>'), {
+    editor(defaultsSection, {
       scope: `${SCOPE}\ndefaults`,
-      current: () => settings.get().preapprovalDefaults,
-      save: (v) => settings.setPreapprovalDefaults(v),
+      current: () => daemonPrefs.get().preapprovalDefaults,
+      save: (prefs, v) => prefs.set('preapprovalDefaults', v),
     }),
     ...Object.entries(PRESET_NAMES).map(([id, label]) => editor(
       block(body, `${label} preset`, '<div data-role="form"></div>'),
@@ -36,10 +38,10 @@ export function renderPreapprovalDefaults(mount) {
         presetPicker: false,
         savedText: 'Saved — the preset applies wherever you pick it next',
         current: () => currentPresets()[id],
-        save: (v) => settings.setPreapprovalPresets({ ...settings.get().preapprovalPresets, [id]: v }),
-        reset: () => {
-          const { [id]: _, ...rest } = settings.get().preapprovalPresets;
-          return settings.setPreapprovalPresets(rest);
+        save: (prefs, v) => prefs.set('preapprovalPresets', { ...prefs.get().preapprovalPresets, [id]: v }),
+        reset: (prefs) => {
+          const { [id]: _, ...rest } = prefs.get().preapprovalPresets;
+          return prefs.set('preapprovalPresets', rest);
         },
         isBuiltIn: () => sameValue(currentPresets()[id], PRESETS[id]),
       },
@@ -53,36 +55,51 @@ export function renderPreapprovalDefaults(mount) {
     <p class="settings-note">Anything outside these shapes — another branch, a compound command, a risky flag — still comes to you as a card.</p>
   `);
 
-  for (const paint of paints) paint();
-  return settings.subscribe(() => { for (const paint of paints) paint(); });
+  const paintAll = () => {
+    for (const paint of paints) paint();
+    paintDaemonGate(defaultsSection, daemonPrefs.get(), []);
+  };
+  void daemonPrefs.ensureLoaded();
+  paintAll();
+  return daemonPrefs.subscribe(paintAll);
 }
 
 // One Save-able pre-approvals form; returns its repaint.
 function editor(section, { scope, current, save, reset, isBuiltIn, presetPicker = true, savedText = STATUS_TEXT.saved }) {
   const form = section.querySelector('[data-role="form"]');
   let status = 'idle';
+  let paintedFor = workspace.get().activeId;
   const fieldset = () => form.querySelector('fieldset.o-preapprovals');
 
   function sync() {
     const saveBtn = form.querySelector('[data-role="save"]');
+    const resetBtn = form.querySelector('[data-role="reset"]');
     const statusEl = form.querySelector('[data-role="status"]');
+    const { loaded } = daemonPrefs.get();
     const dirty = !sameValue(readPreapprovalsControl(fieldset()), current());
-    saveBtn.disabled = status === 'saving' || !dirty;
+    saveBtn.disabled = !loaded || status === 'saving' || !dirty;
     saveBtn.textContent = status === 'saving' ? 'Saving…' : 'Save';
+    if (resetBtn) resetBtn.disabled = !loaded || status === 'saving';
     statusEl.dataset.state = status;
     statusEl.textContent = status === 'saved' ? savedText : STATUS_TEXT[status];
   }
 
   async function run(action) {
+    const backendId = workspace.get().activeId;
     status = 'saving';
     sync();
-    const ok = await action();
-    if (ok) clearPreapprovalsScope(scope);
-    status = ok ? 'saved' : 'failed';
+    const ok = await action(daemonPrefs.forBackend(backendId));
+    if (ok) clearPreapprovalsScope(scope, backendId);
+    if (workspace.get().activeId === backendId) status = ok ? 'saved' : 'failed';
     paint();
   }
 
   function paint() {
+    const backendId = workspace.get().activeId;
+    if (backendId !== paintedFor) {
+      paintedFor = backendId;
+      status = 'idle';
+    }
     form.innerHTML = `
       ${renderPreapprovalsControl(current(), { name: 'form', presetPicker })}
       <div class="settings-save-row">
@@ -91,7 +108,7 @@ function editor(section, { scope, current, save, reset, isBuiltIn, presetPicker 
         <span class="settings-save-status" data-role="status" role="status"></span>
       </div>`;
     wirePreapprovalsControl(form, scope);
-    form.querySelector('[data-role="save"]').addEventListener('click', () => run(() => save(readPreapprovalsControl(fieldset()))));
+    form.querySelector('[data-role="save"]').addEventListener('click', () => run((prefs) => save(prefs, readPreapprovalsControl(fieldset()))));
     form.querySelector('[data-role="reset"]')?.addEventListener('click', () => run(reset));
     sync();
   }

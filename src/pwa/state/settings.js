@@ -51,41 +51,11 @@ function loadDefaultModel() {
   const v = localStorage.getItem('cr:defaultModel');
   return VALID_DEFAULT_MODELS.includes(v) ? v : 'default';
 }
-const DEFAULT_PR_REVIEW_INTAKE = { repos: [], reviewRequested: false };
-function validPrReviewIntake(v) {
-  return v && typeof v === 'object' && Array.isArray(v.repos)
-    && v.repos.every((r) => typeof r === 'string') && typeof v.reviewRequested === 'boolean';
-}
-function loadPrReviewIntake() {
-  try {
-    const v = JSON.parse(localStorage.getItem('cr:prReviewIntake') ?? 'null');
-    return validPrReviewIntake(v) ? v : DEFAULT_PR_REVIEW_INTAKE;
-  } catch { return DEFAULT_PR_REVIEW_INTAKE; }
-}
-
-function loadPrReviewers() {
-  try {
-    const v = JSON.parse(localStorage.getItem('cr:prReviewers') ?? 'null');
-    return Array.isArray(v) && v.every((r) => typeof r === 'string') ? v : [];
-  } catch { return []; }
-}
-
-function loadObjectPref(lsKey) {
-  try {
-    const v = JSON.parse(localStorage.getItem(lsKey) ?? 'null');
-    return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-  } catch { return {}; }
-}
-
 const store = createStore({
   theme: loadTheme(),
   mode: loadMode(),
   defaultApprovalMode: loadDefaultApprovalMode(),
   defaultModel: loadDefaultModel(),
-  prReviewIntake: loadPrReviewIntake(),
-  prReviewers: loadPrReviewers(),
-  preapprovalDefaults: loadObjectPref('cr:preapprovalDefaults'),
-  preapprovalPresets: loadObjectPref('cr:preapprovalPresets'),
   acceptEdits: false,
   modePopoverOpen: false,
   pushPermission: typeof Notification === 'undefined' ? 'unsupported' : Notification.permission,
@@ -126,37 +96,10 @@ function applyDefaultModel(model) {
   try { localStorage.setItem('cr:defaultModel', model); } catch {}
   store.set((s) => (s.defaultModel === model ? s : { ...s, defaultModel: model }));
 }
-function applyPrReviewIntake(v) {
-  if (!validPrReviewIntake(v)) return;
-  try { localStorage.setItem('cr:prReviewIntake', JSON.stringify(v)); } catch {}
-  store.set((s) => ({ ...s, prReviewIntake: v }));
-}
-
-function applyPrReviewers(v) {
-  if (!Array.isArray(v) || !v.every((r) => typeof r === 'string')) return;
-  try { localStorage.setItem('cr:prReviewers', JSON.stringify(v)); } catch {}
-  store.set((s) => ({ ...s, prReviewers: v }));
-}
-
-// The daemon validates and enforces these; the mirror only seeds the Settings form and step cards.
-function objectPrefApplier(key) {
-  return (v) => {
-    if (!v || typeof v !== 'object' || Array.isArray(v)) return;
-    try { localStorage.setItem(`cr:${key}`, JSON.stringify(v)); } catch {}
-    store.set((s) => ({ ...s, [key]: v }));
-  };
-}
-const applyPreapprovalDefaults = objectPrefApplier('preapprovalDefaults');
-const applyPreapprovalPresets = objectPrefApplier('preapprovalPresets');
-
 register({ key: 'theme', apply: applyTheme, current: () => store.get().theme });
 register({ key: 'mode', apply: applyMode, current: () => store.get().mode });
 register({ key: 'defaultApprovalMode', apply: applyDefaultApprovalMode, current: () => store.get().defaultApprovalMode });
 register({ key: 'defaultModel', apply: applyDefaultModel, current: () => store.get().defaultModel });
-register({ key: 'prReviewIntake', apply: applyPrReviewIntake, current: () => store.get().prReviewIntake });
-register({ key: 'prReviewers', apply: applyPrReviewers, current: () => store.get().prReviewers });
-register({ key: 'preapprovalDefaults', apply: applyPreapprovalDefaults, current: () => store.get().preapprovalDefaults });
-register({ key: 'preapprovalPresets', apply: applyPreapprovalPresets, current: () => store.get().preapprovalPresets });
 
 export const settings = {
   get: store.get,
@@ -178,32 +121,6 @@ export const settings = {
   setDefaultModel(model) {
     applyDefaultModel(model);
     push('defaultModel', store.get().defaultModel);
-  },
-  setPrReviewIntake(v) {
-    applyPrReviewIntake(v);
-    push('prReviewIntake', store.get().prReviewIntake);
-  },
-  async setPrReviewers(v) {
-    const prev = store.get().prReviewers;
-    applyPrReviewers(v);
-    const ok = await push('prReviewers', v);
-    if (!ok) applyPrReviewers(prev);
-    return ok;
-  },
-  // The daemon enforces these, so a value it refused must not linger locally looking saved.
-  async setPreapprovalDefaults(v) {
-    const prev = store.get().preapprovalDefaults;
-    applyPreapprovalDefaults(v);
-    const ok = await push('preapprovalDefaults', v);
-    if (!ok) applyPreapprovalDefaults(prev);
-    return ok;
-  },
-  async setPreapprovalPresets(v) {
-    const prev = store.get().preapprovalPresets;
-    applyPreapprovalPresets(v);
-    const ok = await push('preapprovalPresets', v);
-    if (!ok) applyPreapprovalPresets(prev);
-    return ok;
   },
   setAcceptEdits(v) {
     store.set((s) => ({ ...s, acceptEdits: !!v }));

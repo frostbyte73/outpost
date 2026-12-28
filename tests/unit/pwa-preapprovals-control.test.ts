@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
 import { renderPreapprovalsControl, readPreapprovalsControl, wirePreapprovalsControl } from '../../src/pwa/components/work/preapprovals-control.js';
+// @ts-expect-error PWA modules are plain JS; tests import them at runtime.
+import { daemonPrefs } from '../../src/pwa/state/daemon-prefs.js';
+
+// The control stays disabled until the active daemon's prefs are in.
+beforeAll(async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
+  await daemonPrefs.load();
+});
+afterAll(() => { vi.unstubAllGlobals(); });
 
 function mount(value: unknown, opts: Record<string, unknown> = {}) {
   const root = document.createElement('div');

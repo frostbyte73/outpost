@@ -5,11 +5,20 @@ import { DEFAULT_EDITOR_COMMAND } from './settings.js';
 
 // Fallbacks mirror how src/storage/preferences-store.ts reads an absent key.
 const bool = (v) => (typeof v === 'boolean' ? v : undefined);
+const strings = (v) => Array.isArray(v) && v.every((r) => typeof r === 'string');
+const plainObject = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
 const KEYS = {
   shellCommands: { fallback: false, parse: bool },
   improverAutoApply: { fallback: false, parse: bool },
   launchConcurrency: { fallback: 5, parse: (v) => (Number.isInteger(v) && v >= 1 ? v : undefined) },
   editorCommand: { fallback: DEFAULT_EDITOR_COMMAND, parse: (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined) },
+  prReviewIntake: {
+    fallback: { repos: [], reviewRequested: false },
+    parse: (v) => (plainObject(v) && strings(v.repos) && typeof v.reviewRequested === 'boolean' ? v : undefined),
+  },
+  prReviewers: { fallback: [], parse: (v) => (strings(v) ? v : undefined) },
+  preapprovalDefaults: { fallback: {}, parse: plainObject },
+  preapprovalPresets: { fallback: {}, parse: plainObject },
 };
 
 const RETRY_MIN_MS = 2000;
@@ -135,3 +144,11 @@ function createDaemonPrefsStore(backend) {
 }
 
 export const daemonPrefs = perBackend(createDaemonPrefsStore);
+
+// Part of a paint key for anything that renders pre-approval controls; `err` only shows while loading.
+export function preapprovalPrefsKey() {
+  const p = daemonPrefs.get();
+  return p.loaded
+    ? `1:${JSON.stringify(p.preapprovalDefaults)}:${JSON.stringify(p.preapprovalPresets)}`
+    : `0:${p.err}`;
+}

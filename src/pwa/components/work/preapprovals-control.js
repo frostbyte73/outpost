@@ -1,5 +1,6 @@
 import { escapeHtml } from '../../util.js';
-import { settings } from '../../state/settings.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
+import { workspace } from '../../state/workspace.js';
 import { effective, presetOf, resolvePresets, summaryLabel } from '../../vm/preapprovals.js';
 
 const PRESET_LABELS = { gated: 'Gated', routine: 'Routine', personal: 'Personal', custom: 'Custom' };
@@ -21,7 +22,7 @@ function options(labels, selected) {
 }
 
 export function currentPresets() {
-  return resolvePresets(settings.get().preapprovalPresets);
+  return resolvePresets(daemonPrefs.get().preapprovalPresets);
 }
 
 export function preapprovalsLabel(value) {
@@ -32,8 +33,10 @@ export function preapprovalsLabel(value) {
 export function renderPreapprovalsControl(value, { name, loosened = [], presetPicker = true } = {}) {
   const e = effective(value);
   const flag = (k) => (loosened.includes(k) ? ' data-loosened="true" title="The planner proposed this past the job’s settings"' : '');
+  // Not editable until this daemon's prefs are in, so no edit or draft sits on fallback values.
+  const gate = daemonPrefs.get().loaded ? '' : ' disabled title="Loading from this daemon…"';
   return `
-    <fieldset class="o-preapprovals" data-name="${escapeHtml(name ?? '')}">
+    <fieldset class="o-preapprovals" data-name="${escapeHtml(name ?? '')}"${gate}>
       ${presetPicker ? `<label class="o-preapprovals-row"><span class="k">Pre-approvals</span>
         <select data-pre="preset">${options(PRESET_LABELS, presetOf(value, currentPresets()))}</select>
       </label>` : ''}
@@ -78,22 +81,46 @@ function apply(fieldset, value) {
   }
 }
 
-// Unsubmitted edits, kept across the innerHTML repaint every store update triggers.
+// Unsaved edits, keyed by backend because job, step and schedule ids mean nothing on another daemon.
 const pending = new Map();
+// A caller that clears after an await would otherwise clear under whichever backend is active by then.
+const wiredOn = new Map();
 
-export function clearPreapprovalsScope(scope) {
-  for (const key of [...pending.keys()]) if (key.startsWith(`${scope}\n`)) pending.delete(key);
+export function clearPreapprovalsScope(scope, backendId = wiredOn.get(scope) ?? workspace.get().activeId) {
+  const prefix = `${backendId}\n${scope}\n`;
+  for (const key of [...pending.keys()]) if (key.startsWith(prefix)) pending.delete(key);
+}
+
+// For surfaces that don't repaint on prefs (palette, schedule card), whose values don't come from them.
+function enableOnLoad(fieldset, backendId) {
+  const prefs = daemonPrefs.forBackend(backendId);
+  if (!prefs) return;
+  const unsub = prefs.subscribe((p) => {
+    if (!fieldset.isConnected) { unsub(); return; }
+    if (!p.loaded) return;
+    unsub();
+    fieldset.disabled = false;
+    fieldset.removeAttribute('title');
+    const preset = fieldset.querySelector('[data-pre="preset"]');
+    if (preset) preset.value = presetOf(readPreapprovalsControl(fieldset), resolvePresets(p.preapprovalPresets));
+  });
+  // Once a load has failed the store retries on its own backoff; don't start another per repaint.
+  if (!prefs.get().err) void prefs.ensureLoaded();
 }
 
 export function wirePreapprovalsControl(root, scope) {
+  const backendId = workspace.get().activeId;
+  if (scope) wiredOn.set(scope, backendId);
   for (const fieldset of root.querySelectorAll('fieldset.o-preapprovals')) {
+    if (fieldset.disabled) enableOnLoad(fieldset, backendId);
     const preset = fieldset.querySelector('[data-pre="preset"]');
-    const key = scope ? `${scope}\n${fieldset.dataset.name}` : undefined;
+    const key = scope ? `${backendId}\n${scope}\n${fieldset.dataset.name}` : undefined;
     if (key && pending.has(key)) {
       apply(fieldset, pending.get(key));
       if (preset) preset.value = presetOf(pending.get(key), currentPresets());
     }
     fieldset.addEventListener('change', (ev) => {
+      if (!daemonPrefs.forBackend(backendId)?.get().loaded) return;
       const presets = currentPresets();
       if (preset && ev.target === preset) {
         if (presets[preset.value]) apply(fieldset, presets[preset.value]);

@@ -1,6 +1,7 @@
 import { escapeHtml } from '../../util.js';
-import { settings } from '../../state/settings.js';
-import { detailShell, block } from './detail-shell.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
+import { workspace } from '../../state/workspace.js';
+import { detailShell, block, DAEMON_NOTE_HTML, paintDaemonGate } from './detail-shell.js';
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 // Mirrors isReviewerEntry in src/git/pr-reviewers.ts
@@ -26,6 +27,7 @@ export function renderPrReviews(mount) {
       <button type="button" data-value="on">On</button>
     </div>
     <p class="settings-note">Any open PR, in any repo, that requests your review by name. Requests to a team you're on don't count.</p>
+    ${DAEMON_NOTE_HTML}
   `);
   const reposSection = block(body, 'Watched repos', `
     <div class="settings-projects" data-role="intake-repos"></div>
@@ -50,8 +52,12 @@ export function renderPrReviews(mount) {
   const reviewerRowsEl = reviewersSection.querySelector('[data-role="pr-reviewers"]');
   const reviewerInput = reviewersSection.querySelector('#settings-pr-reviewer');
 
+  // One instance per edit, so the value merged into and the daemon it's saved to are the same backend.
+  const activePrefs = () => daemonPrefs.forBackend(workspace.get().activeId);
+
   function paint() {
-    const { repos, reviewRequested } = settings.get().prReviewIntake;
+    const p = daemonPrefs.get();
+    const { repos, reviewRequested } = p.prReviewIntake;
     for (const btn of requestedSection.querySelectorAll('button[data-value]')) {
       btn.classList.toggle('active', btn.dataset.value === (reviewRequested ? 'on' : 'off'));
     }
@@ -62,14 +68,18 @@ export function renderPrReviews(mount) {
           <button type="button" class="o-btn o-btn--default sm settings-project-remove" data-repo="${escapeHtml(r)}">Remove</button>
         </div>`).join('')
       : '<p class="settings-note">No repos watched.</p>';
-    const reviewers = settings.get().prReviewers;
-    reviewerRowsEl.innerHTML = reviewers.length
-      ? reviewers.map((r) => `
+    reviewerRowsEl.innerHTML = p.prReviewers.length
+      ? p.prReviewers.map((r) => `
         <div class="settings-project-row">
           <span class="settings-project-cwd">${escapeHtml(r)}</span>
           <button type="button" class="o-btn o-btn--default sm settings-project-remove" data-reviewer="${escapeHtml(r)}">Remove</button>
         </div>`).join('')
       : '<p class="settings-note">No reviewers requested.</p>';
+    paintDaemonGate(requestedSection, p, [
+      ...requestedSection.querySelectorAll('button[data-value]'),
+      input, reposSection.querySelector('[data-role="intake-add"]'), ...rowsEl.querySelectorAll('button'),
+      reviewerInput, reviewersSection.querySelector('[data-role="reviewer-add"]'), ...reviewerRowsEl.querySelectorAll('button'),
+    ]);
   }
 
   function addReviewer() {
@@ -81,12 +91,14 @@ export function renderPrReviews(mount) {
     }
     reviewerInput.setCustomValidity('');
     reviewerInput.value = '';
-    const reviewers = settings.get().prReviewers;
-    if (!reviewers.some((r) => r.toLowerCase() === reviewer.toLowerCase())) settings.setPrReviewers([...reviewers, reviewer]);
+    const prefs = activePrefs();
+    const reviewers = prefs.get().prReviewers;
+    if (!reviewers.some((r) => r.toLowerCase() === reviewer.toLowerCase())) void prefs.set('prReviewers', [...reviewers, reviewer]);
   }
 
   function update(patch) {
-    settings.setPrReviewIntake({ ...settings.get().prReviewIntake, ...patch });
+    const prefs = activePrefs();
+    void prefs.set('prReviewIntake', { ...prefs.get().prReviewIntake, ...patch });
   }
 
   function addRepo() {
@@ -98,7 +110,7 @@ export function renderPrReviews(mount) {
     }
     input.setCustomValidity('');
     input.value = '';
-    const { repos } = settings.get().prReviewIntake;
+    const { repos } = daemonPrefs.get().prReviewIntake;
     if (!repos.includes(repo)) update({ repos: [...repos, repo] });
   }
 
@@ -109,18 +121,21 @@ export function renderPrReviews(mount) {
   reposSection.addEventListener('click', (e) => {
     if (e.target.closest('[data-role="intake-add"]')) { addRepo(); return; }
     const remove = e.target.closest('[data-repo]');
-    if (remove) update({ repos: settings.get().prReviewIntake.repos.filter((r) => r !== remove.dataset.repo) });
+    if (remove) update({ repos: daemonPrefs.get().prReviewIntake.repos.filter((r) => r !== remove.dataset.repo) });
   });
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') addRepo(); });
   input.addEventListener('input', () => input.setCustomValidity(''));
   reviewersSection.addEventListener('click', (e) => {
     if (e.target.closest('[data-role="reviewer-add"]')) { addReviewer(); return; }
     const remove = e.target.closest('[data-reviewer]');
-    if (remove) settings.setPrReviewers(settings.get().prReviewers.filter((r) => r !== remove.dataset.reviewer));
+    if (!remove) return;
+    const prefs = activePrefs();
+    void prefs.set('prReviewers', prefs.get().prReviewers.filter((r) => r !== remove.dataset.reviewer));
   });
   reviewerInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') addReviewer(); });
   reviewerInput.addEventListener('input', () => reviewerInput.setCustomValidity(''));
 
+  void daemonPrefs.ensureLoaded();
   paint();
-  return settings.subscribe(paint);
+  return daemonPrefs.subscribe(paint);
 }

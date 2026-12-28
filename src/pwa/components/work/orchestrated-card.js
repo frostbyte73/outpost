@@ -29,7 +29,9 @@
 // Everything is still its own stacked row. Never one crammed eyebrow line.
 
 import { work } from '../../state/work.js';
-import { settings } from '../../state/settings.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
+import { workspace } from '../../state/workspace.js';
+import { daemonPrefsNote } from '../../vm/settings.js';
 import { orchestratedRows } from '../../vm/tracked.js';
 import { actionCategory, actionDisplayName, actionIconHtml } from './action-icon.js';
 import { hasPrBlock, renderPrBlockHtml, wirePrBlockActions } from './pr-block.js';
@@ -113,14 +115,16 @@ function metaRowHtml(s, vm, launch) {
 
 function preapprovalsHtml(job, s) {
   if (s.state === 'resolved' || s.state === 'failed' || s.cancelled) return '';
-  const value = effective(settings.get().preapprovalDefaults, job?.preapprovals, s.preapprovals);
+  const p = daemonPrefs.get();
+  const value = effective(p.preapprovalDefaults, job?.preapprovals, s.preapprovals);
   return `
     <details class="orc-preapprovals orc-preapprovals-${domId(s.id)}">
       <summary><span class="o-microhead">Pre-approvals</span> <span class="orc-preapprovals-label">${escapeHtml(preapprovalsLabel(value))}</span></summary>
       <div class="orc-preapprovals-body">
         ${renderPreapprovalsControl(value, { name: s.id })}
         <div class="step-actions">
-          <button type="button" class="o-btn o-btn--primary" data-orc-preapprovals="save">Save</button>
+          ${p.loaded ? '' : `<span class="plan-review-note" data-role="prefs-note">${escapeHtml(daemonPrefsNote(p))}</span>`}
+          <button type="button" class="o-btn o-btn--primary" data-orc-preapprovals="save"${p.loaded ? '' : ' disabled'}>Save</button>
         </div>
       </div>
     </details>`;
@@ -271,8 +275,9 @@ function wireStepPreapprovals(card, job, step) {
     e.stopPropagation();
     const fs = card.querySelector('.orc-preapprovals fieldset.o-preapprovals');
     if (!fs) return;
+    const backendId = workspace.get().activeId;
     void work.setStepPreapprovals(job.id, step.id, readPreapprovalsControl(fs))
-      .then(() => clearPreapprovalsScope(scope));
+      .then(() => clearPreapprovalsScope(scope, backendId));
   });
 }
 

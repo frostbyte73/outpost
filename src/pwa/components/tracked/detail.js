@@ -9,6 +9,7 @@ import { work } from '../../state/work.js';
 import { nav } from '../../state/nav.js';
 import { prPatches } from '../../state/pr-patches.js';
 import { worktreeChanges } from '../../state/worktree-changes.js';
+import { preapprovalPrefsKey } from '../../state/daemon-prefs.js';
 import { renderPlanSection, wirePlanPreapprovals, PLAN_ACTIONS, wirePlanActions } from '../work/plan-section.js';
 import { planIsLive, isTerminalStep } from '../../vm/work-predicates.js';
 import { renderTimelineStep, wireTimelineStep, computeGroupPositions } from '../work/step-card.js';
@@ -217,8 +218,9 @@ export function renderTrackedDetail(root, jobId) {
   // prPatches.version is folded in for the same reason as `live`: PR file diffs land after the
   // job record and change what the comment threads render, without touching job.updatedAt.
   // worktreeChanges.version is the same story for the diff button's variant, and only moves
-  // when a re-read actually returns a different count.
-  const paintKey = `${job.id}:${job.updatedAt}:${work.get().syncingJobId === job.id}:${editing}:${job.highPriority}:${JSON.stringify(job.launchStatus ?? null)}:${JSON.stringify(job.live ?? null)}:${prPatches.get().version}:${worktreeChanges.get().version}:${[...work.get().openingWaits].join(',')}`;
+  // when a re-read actually returns a different count. The daemon's pre-approval prefs seed the
+  // plan and step cards and gate their buttons, and arrive apart from the job too.
+  const paintKey = `${job.id}:${job.updatedAt}:${work.get().syncingJobId === job.id}:${editing}:${job.highPriority}:${JSON.stringify(job.launchStatus ?? null)}:${JSON.stringify(job.live ?? null)}:${prPatches.get().version}:${worktreeChanges.get().version}:${[...work.get().openingWaits].join(',')}:${preapprovalPrefsKey()}`;
   if (root.__tkPaintKey === paintKey && root.querySelector('.tk-shell')) return;
   root.__tkPaintKey = paintKey;
 

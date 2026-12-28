@@ -175,3 +175,41 @@ describe('daemon prefs store', () => {
     expect(daemonPrefs.get().launchConcurrency).toBe(9);
   });
 });
+
+describe('pre-approval drafts', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('keeps an unsaved edit on the backend it was made on', async () => {
+    vi.resetModules();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 200 })));
+    // @ts-expect-error PWA modules are plain JS.
+    const { backends, servingId } = await import('../../src/pwa/state/backends.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { workspace } = await import('../../src/pwa/state/workspace.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { daemonPrefs } = await import('../../src/pwa/state/daemon-prefs.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { renderPreapprovalsControl, wirePreapprovalsControl, clearPreapprovalsScope } = await import('../../src/pwa/components/work/preapprovals-control.js');
+    backends.add({ origin: PEER });
+    const serving = servingId();
+    await daemonPrefs.forBackend(serving).load();
+    await daemonPrefs.forBackend(PEER).load();
+    const pushBox = () => {
+      // Attached, because a detached checkbox fires no change event on click.
+      const el = document.body.appendChild(document.createElement('div'));
+      el.innerHTML = renderPreapprovalsControl(undefined, { name: 's1' });
+      wirePreapprovalsControl(el, 'plan:j');
+      return el.querySelector('[data-pre="push"]') as HTMLInputElement;
+    };
+
+    pushBox().click();
+    workspace.switchTo(PEER);
+    expect(pushBox().checked).toBe(false);
+
+    pushBox().click();
+    clearPreapprovalsScope('plan:j', serving);
+    expect(pushBox().checked).toBe(true);
+    workspace.switchTo(serving);
+    expect(pushBox().checked).toBe(false);
+  });
+});

@@ -16,6 +16,7 @@ import { createInlineMounts } from '../tracked/session-mounts.js';
 import { snapshotUi, restoreUi } from '../work/repaint-ui.js';
 import { prPatches } from '../../state/pr-patches.js';
 import { worktreeChanges } from '../../state/worktree-changes.js';
+import { daemonPrefs, preapprovalPrefsKey } from '../../state/daemon-prefs.js';
 import { stepDotState } from '../work/ticket-row.js';
 import { actionCategory, actionDisplayName } from '../work/action-icon.js';
 import { openAddStepDialog } from '../work/add-step-dialog.js';
@@ -184,11 +185,14 @@ function fieldKey(f, i) {
 }
 
 // Typed text, checkbox state and focus must survive a body rebuild on a live job.
+// Pre-approval drafts are kept per backend by preapprovals-control, not restored by position.
+const KEPT_FIELDS = ':is(textarea, input):not(fieldset.o-preapprovals *)';
+
 function rerender(el, html, wire) {
   const saved = new Map();
   let focusKey = null;
   let selection = null;
-  el.querySelectorAll('textarea, input').forEach((f, i) => {
+  el.querySelectorAll(KEPT_FIELDS).forEach((f, i) => {
     const key = fieldKey(f, i);
     saved.set(key, f.type === 'checkbox' ? { checked: f.checked } : { value: f.value });
     if (f === document.activeElement) {
@@ -198,7 +202,7 @@ function rerender(el, html, wire) {
   });
   el.innerHTML = html;
   wire();
-  el.querySelectorAll('textarea, input').forEach((f, i) => {
+  el.querySelectorAll(KEPT_FIELDS).forEach((f, i) => {
     const key = fieldKey(f, i);
     const prev = saved.get(key);
     if (prev) {
@@ -289,11 +293,13 @@ function wireActionBody(el, root, entries, sessionMounts, kept) {
 function mountActionBody(el, model) {
   const sessionMounts = new Map();
   let sig = null;
+  let current = model;
   const paint = (m) => {
+    current = m;
     const job = work.get().byId.get(m.id);
     if (!job) return;
     const entries = openableEntries(job, m.actions);
-    const next = entries.map(({ job: j, a }) => `${j.id}:${JSON.stringify(a)}:${(stepOf(j, a.stepId)?.gate?.draft ?? '').length}`).join('|');
+    const next = entries.map(({ job: j, a }) => `${j.id}:${JSON.stringify(a)}:${(stepOf(j, a.stepId)?.gate?.draft ?? '').length}${a.kind === 'plan-review' ? `:${preapprovalPrefsKey()}` : ''}`).join('|');
     if (next === sig) return;
     sig = next;
     const kept = new Map(sessionMounts);
@@ -302,9 +308,10 @@ function mountActionBody(el, model) {
     for (const h of kept.values()) h.unmount();
   };
   paint(model);
+  const unsubPrefs = daemonPrefs.subscribe(() => paint(current));
   return {
     update: paint,
-    unmount() { for (const h of sessionMounts.values()) h.unmount(); el.textContent = ''; },
+    unmount() { unsubPrefs(); for (const h of sessionMounts.values()) h.unmount(); el.textContent = ''; },
   };
 }
 
@@ -316,7 +323,7 @@ function isPlanView(job) {
 // and typing survives everything else.
 function stepsPaintKey(job) {
   const tree = jobTree(job).map((j) => `${j.id}@${j.updatedAt}${JSON.stringify(j.live ?? null)}`).join('|');
-  return [tree, prPatches.get().version, worktreeChanges.get().version, [...work.get().openingWaits].join(',')].join(':');
+  return [tree, prPatches.get().version, worktreeChanges.get().version, [...work.get().openingWaits].join(','), preapprovalPrefsKey()].join(':');
 }
 
 // One reconciler per job in the tree, so a child's sessions are matched against the child's steps.
@@ -393,8 +400,8 @@ function mountCaretBody(el, model) {
     });
   };
   paint(model);
-  // PR file diffs and the worktree change count land outside the job record, like in Tracked.
-  const unsubs = [prPatches, worktreeChanges].map((store) => store.subscribe(() => paint(current)));
+  // PR file diffs, the worktree change count and the daemon's prefs land outside the job record, like in Tracked.
+  const unsubs = [prPatches, worktreeChanges, daemonPrefs].map((store) => store.subscribe(() => paint(current)));
   return {
     update: paint,
     unmount() { for (const u of unsubs) u(); teardownTreeMounts(mounts); el.textContent = ''; },
