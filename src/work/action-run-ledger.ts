@@ -14,8 +14,9 @@ import type { RunOutput } from '../eval/run-output.js';
 // than needing a call at each of the engine's ~20 spawn/settle seams.
 //
 // Cost and denials accumulate in memory on the open run and are written once, in the
-// close patch — a JSONL line per statusline turn would be far too chatty. Losing them
-// to a crash is fine: that run reconciles to `interrupted` anyway.
+// close patch — a write per statusline turn would be far too chatty, and patch() persists
+// only the fields it is given. Losing them to a crash is fine: that run reconciles to
+// `interrupted` anyway.
 
 export interface ActionRunLedgerDeps {
   store: ActionRunsStore;

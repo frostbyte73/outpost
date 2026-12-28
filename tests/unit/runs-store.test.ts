@@ -1,12 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { appendFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { openScratchDb } from '../../src/db/store.js';
 import { RunsStore, type RunRecord } from '../../src/storage/runs-store.js';
-
-function tmpPath(): string {
-  return join(mkdtempSync(join(tmpdir(), 'runs-store-')), 'runs.jsonl');
-}
 
 let idCounter = 0;
 function newId(): string { return `id-${idCounter++}`; }
@@ -15,7 +9,7 @@ function newId(): string { return `id-${idCounter++}`; }
 // window never interferes with tests that aren't specifically about retention.
 const NOW = 10_000_000;
 function store(maxEntries?: number, maxAgeMs?: number): RunsStore {
-  return new RunsStore(tmpPath(), newId, () => NOW, maxEntries, maxAgeMs);
+  return new RunsStore(openScratchDb(), newId, () => NOW, maxEntries, maxAgeMs);
 }
 
 function row(over: Partial<Omit<RunRecord, 'id'>> = {}): Omit<RunRecord, 'id'> {
@@ -36,11 +30,11 @@ describe('RunsStore', () => {
     expect(s.list().map((r) => r.title)).toEqual(['third', 'second', 'first']);
   });
 
-  it('persists across instances (reloads from JSONL)', () => {
-    const path = mkdtempSync(join(tmpdir(), 'runs-store-')) + '/runs.jsonl';
-    const s1 = new RunsStore(path, newId, () => NOW);
+  it('persists across instances', () => {
+    const db = openScratchDb();
+    const s1 = new RunsStore(db, newId, () => NOW);
     s1.append(row({ title: 'persisted' }));
-    const s2 = new RunsStore(path, newId, () => NOW);
+    const s2 = new RunsStore(db, newId, () => NOW);
     expect(s2.list().map((r) => r.title)).toEqual(['persisted']);
   });
 
@@ -97,7 +91,7 @@ describe('RunsStore', () => {
 
   it('retention: drops entries older than maxAgeMs from the in-memory index', () => {
     let now = 10_000_000;
-    const s = new RunsStore(tmpPath(), newId, () => now, 20_000, 2_000);
+    const s = new RunsStore(openScratchDb(), newId, () => now, 20_000, 2_000);
     s.append(row({ title: 'old', startedAt: now }));
     now += 3_000; // past maxAgeMs; the *next* append re-evaluates retention against current now()
     s.append(row({ title: 'new', startedAt: now }));
@@ -105,7 +99,7 @@ describe('RunsStore', () => {
   });
 
   it('retention: caps in-memory index at maxEntries, keeping the newest', () => {
-    const s = new RunsStore(tmpPath(), newId, () => NOW, 3, 1000 * 60 * 60 * 24 * 365);
+    const s = new RunsStore(openScratchDb(), newId, () => NOW, 3, 1000 * 60 * 60 * 24 * 365);
     for (let i = 0; i < 5; i++) s.append(row({ title: `r${i}`, startedAt: i }));
     expect(s.list().map((r) => r.title)).toEqual(['r4', 'r3', 'r2']);
   });
@@ -117,14 +111,5 @@ describe('RunsStore', () => {
     const lines = csv.trim().split('\n');
     expect(lines[0]).toBe('id,kind,title,sub,cwd,verdict,startedAt,durationMs,costUsd,sessionId,jobId,stepId,scheduleId,prUrl');
     expect(lines[1]).toContain('"Fix ""the"" bug, please"');
-  });
-
-  it('recovers gracefully from a corrupt JSONL line', () => {
-    const path = mkdtempSync(join(tmpdir(), 'runs-store-')) + '/runs.jsonl';
-    const s1 = new RunsStore(path, newId, () => NOW);
-    s1.append(row({ title: 'good' }));
-    appendFileSync(path, 'not json\n');
-    const s2 = new RunsStore(path, newId, () => NOW);
-    expect(s2.list().map((r) => r.title)).toEqual(['good']);
   });
 });

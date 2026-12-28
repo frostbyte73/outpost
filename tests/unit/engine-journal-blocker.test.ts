@@ -14,7 +14,7 @@ const actionRegistry = {
 function makeEngine() {
   const dir = mkdtempSync(join(tmpdir(), 'engine-journal-'));
   const queue = new JobQueue(dir);
-  const journalStore = new JournalStore(join(dir, 'journal'));
+  const journalStore = new JournalStore();
   const engine = new WorkEngine({
     queue,
     sessionManager: { spawnDetached() {}, sendTurn() {}, isWorking: () => false, sendOrResume() {} } as never,

@@ -1,8 +1,5 @@
 import { createHash } from 'node:crypto';
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { ActionRunLedger } from '../../src/work/action-run-ledger.js';
 import { ActionRunsStore } from '../../src/storage/action-runs-store.js';
 import { BlobStore } from '../../src/storage/blob-store.js';
@@ -26,8 +23,7 @@ const step = (over: Partial<ActionStep> = {}): ActionStep => ({
 const job = (s: ActionStep, id = 'j1'): JobRecord => ({ id, source: 'manual', title: 't', description: '', state: 'executing', steps: [s], createdAt: 0, updatedAt: 0 });
 
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
-  const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
+  const store = new ActionRunsStore();
   const ledger = new ActionRunLedger({ store, blobs: new BlobStore() });
   const q = fakeQueue();
   ledger.attach(q as never);
@@ -64,8 +60,7 @@ describe('ledger verdict detail', () => {
 
 describe('ledger round snapshots', () => {
   function withSkill() {
-    const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
-    const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
+    const store = new ActionRunsStore();
     const ledger = new ActionRunLedger({ store, blobs: new BlobStore(), skillFor: () => 'SKILL BODY' });
     const q = fakeQueue();
     ledger.attach(q as never);
@@ -91,8 +86,7 @@ describe('ledger round snapshots', () => {
 
 describe('ledger recorded reads', () => {
   it('accumulates reads on the open run, deduped, and writes them when the round closes', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
-    const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
+    const store = new ActionRunsStore();
     const ledger = new ActionRunLedger({ store });
     const q = fakeQueue();
     ledger.attach(q as never);
@@ -108,8 +102,7 @@ describe('ledger recorded reads', () => {
 
 describe('ledger downstream links', () => {
   it('patches a link onto the newest code round on the step', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
-    const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
+    const store = new ActionRunsStore();
     const ledger = new ActionRunLedger({ store, blobs: new BlobStore() });
     const q = fakeQueue();
     ledger.attach(q as never);
@@ -127,8 +120,7 @@ describe('ledger downstream links', () => {
 
 describe('ledger snapshots on mid-turn rounds', () => {
   it('stamps a draft round that opens mid-turn with the snapshot its session launched under', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
-    const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
+    const store = new ActionRunsStore();
     const ledger = new ActionRunLedger({ store, skillFor: () => 'SKILL' });
     const q = fakeQueue();
     ledger.attach(q as never);
@@ -141,8 +133,7 @@ describe('ledger snapshots on mid-turn rounds', () => {
   });
 
   it('keeps the skill hash from launch even if SKILL.md changes before the draft opens', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
-    const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
+    const store = new ActionRunsStore();
     let skill = 'BODY A';
     const ledger = new ActionRunLedger({ store, skillFor: () => skill });
     const q = fakeQueue();

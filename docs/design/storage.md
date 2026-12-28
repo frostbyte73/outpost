@@ -86,6 +86,16 @@ Revision bodies and run blobs are both content-addressed but sit in separate tab
 
 Only `actionsImport` is D4's plain default. The edits and blobs imports set `skipUnreadable` and drop a file that doesn't parse or hash to its name, the two revision imports skip lines they can't parse or that lack a field they bind, and the action-revisions import skips a body it can't read. The file stores also treated an unreadable entry as absent (the revision bodies lazily, on each read), and one bad entry would otherwise keep the whole store out on every boot. Installed action directories (`~/.outpost/actions/<cat>/<name>/`) and the `SKILL.md` that `applyWrite` writes are installed actions, not records, and stay files.
 
+## D9. Ledgers
+
+Three append-mostly stores keep their methods over `0007_ledgers.sql`. Each row holds the record as JSON (`doc`) beside the few columns a load filters on:
+
+- `RunsStore`: `runs`, one row per finished session, job or schedule run. `runsImport` reads `runs.jsonl` and is `fatal`: with the table empty, `runs-capture` finds no `existsByRef` hit for jobs and sessions that already finished and appends them again under new ids, beside the originals the import later adds.
+- `ActionRunsStore`: `action_runs`, one row per round. `open` inserts it and `patch` merges only the fields it is given into `doc` (`json_patch`), so a row always holds the folded record and there are no patch lines. Merging the whole in-memory record instead would persist the cost and denial totals `ActionRunLedger` accumulates on it before the close patch. `actionRunsImport` reads `action-runs.jsonl`, folding its `patch` lines onto their `run` line and dropping a patch whose run is gone, as the file loader did. It is `fatal`: with the table empty, that boot's run-blob prune finds no references and deletes every blob `runBlobsImport` just imported, and the boot-time reconcile never sees the legacy rounds left open.
+- `JournalStore`: `journal`, one row per lesson. `recent` returns the newest N oldest-first, ordered by `at, rowid`: lines imported after a failed-import boot still sort ahead of lines that boot wrote, and same-millisecond entries keep their append order. `journalImport` lists `journal/*.jsonl` and sets `skipUnreadable`, since each action's file stands alone. A line is filed under its file's action, whatever its own `action` field says, because that is what the file store's `recent` read.
+
+Rows are never deleted. Runs and action-runs load only the newest rows inside their retention window (`WHERE started_at >= ? … LIMIT ?`) into the in-memory index their readers use, and retention trims that index, as it trimmed the files' served view. All three imports skip lines they can't parse or that lack a field they bind.
+
 ## Adding a store
 
 1. Add a numbered migration, `src/db/migrations/sqlite/NNNN_<name>.sql`. Never edit an applied one; the checksum check refuses it.

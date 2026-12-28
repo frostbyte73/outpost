@@ -1,23 +1,21 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { appendFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { openScratchDb, type OutpostDb } from '../../src/db/store.js';
 import { ActionRunsStore, type ActionRunRecord } from '../../src/storage/action-runs-store.js';
 import { ActionRunLedger } from '../../src/work/action-run-ledger.js';
 import type { ActionStep, JobRecord } from '../../src/work/work-types.js';
 
 const NOW = 1_700_000_000_000;
 
-let path: string;
+let db: OutpostDb;
 let seq: number;
 
 beforeEach(() => {
-  path = join(mkdtempSync(join(tmpdir(), 'action-runs-')), 'action-runs.jsonl');
+  db = openScratchDb();
   seq = 0;
 });
 
 function store(now = NOW): ActionRunsStore {
-  return new ActionRunsStore(path, () => `r${++seq}`, () => now);
+  return new ActionRunsStore(db, () => `r${++seq}`, () => now);
 }
 
 function open(s: ActionRunsStore, over: Partial<ActionRunRecord> = {}): ActionRunRecord {
@@ -45,16 +43,13 @@ describe('ActionRunsStore fold', () => {
     });
   });
 
-  it('drops a patch whose base record is gone', () => {
-    appendFileSync(path, JSON.stringify({ t: 'patch', id: 'ghost', outcome: 'accepted' }) + '\n');
-    expect(store().listByAction('code.spec')).toEqual([]);
-  });
-
-  it('skips corrupt lines', () => {
+  it('persists only the patched fields, not totals accumulated on the in-memory record', () => {
     const s = store();
-    open(s);
-    appendFileSync(path, 'not json\n');
-    expect(store().listByAction('code.spec')).toHaveLength(1);
+    const run = open(s);
+    run.costUsd = 2;
+    s.patch(run.id, { model: 'm' });
+    expect(store().get(run.id)).toMatchObject({ model: 'm' });
+    expect(store().get(run.id)?.costUsd).toBeUndefined();
   });
 });
 
@@ -64,10 +59,10 @@ describe('ActionRunsStore retention', () => {
     open(s, { startedAt: NOW - 10_000 });
     open(s, { startedAt: NOW - 200 * 24 * 60 * 60 * 1000 });
 
-    const aged = new ActionRunsStore(path, () => 'x', () => NOW, 100, 24 * 60 * 60 * 1000);
+    const aged = new ActionRunsStore(db, () => 'x', () => NOW, 100, 24 * 60 * 60 * 1000);
     expect(aged.listByAction('code.spec')).toHaveLength(1);
 
-    const capped = new ActionRunsStore(path, () => 'x', () => NOW, 1);
+    const capped = new ActionRunsStore(db, () => 'x', () => NOW, 1);
     expect(capped.listByAction('code.spec')).toHaveLength(1);
   });
 });
@@ -152,7 +147,7 @@ describe('ActionRunLedger.reconcileAtBoot', () => {
 
 describe('ActionRunsStore blob references', () => {
   it('lists every blob a retained row references', () => {
-    const s = new ActionRunsStore(join(mkdtempSync(join(tmpdir(), 'r-')), 'r.jsonl'), () => 'id1', () => 10);
+    const s = new ActionRunsStore(openScratchDb(), () => 'id1', () => 10);
     s.open({
       action: 'a', round: 'r', attempt: 1, jobId: 'j', startedAt: 5, envelopeRef: 'e', editDiffRef: 'd',
       reads: [{ tool: 't', inputKey: 'k', responseRef: 'x' }], links: [{ kind: 'reviewFindings', at: 1, ref: 'v' }],

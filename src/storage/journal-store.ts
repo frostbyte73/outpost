@@ -1,10 +1,9 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { listLegacyDir, openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 
-// Per-action journal: append-only JSONL at <runtimeDir>/journal/<action>.jsonl.
-// Each line is one session's takeaway — what happened and one short lesson the
-// next run should know. Bounded by READ_LIMIT (recent lines surfaced to the next
-// session); the file grows linearly but stays small in practice (KB per action).
+// Per-action journal: one row per session takeaway — what happened and one short
+// lesson the next run should know. recent() reads the newest by `at, rowid`, so
+// imported lines sort ahead of ones written while their import was still pending.
 
 export interface JournalEntry {
   at: number;
@@ -17,10 +16,11 @@ export interface JournalEntry {
 
 const READ_LIMIT = 10;
 // Tail scanned by hasEntryForStep. Wider than READ_LIMIT so a busy action's
-// dedupe still sees this step's own entry; the file is KB-sized either way.
+// dedupe still sees this step's own entry.
 const DEDUPE_SCAN = 50;
 const MAX_LESSON_LEN = 400;
 const MAX_OUTCOME_LEN = 80;
+const INSERT_SQL = 'INSERT INTO journal (action, at, job_id, step_id, outcome, lesson) VALUES (?, ?, ?, ?, ?, ?)';
 
 function sanitizeAction(name: string): string | null {
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(name)) return null;
@@ -28,19 +28,10 @@ function sanitizeAction(name: string): string | null {
 }
 
 export class JournalStore {
-  constructor(private readonly rootDir: string) {
-    mkdirSync(rootDir, { recursive: true, mode: 0o700 });
-  }
-
-  private fileFor(action: string): string | null {
-    const safe = sanitizeAction(action);
-    if (!safe) return null;
-    return join(this.rootDir, `${safe}.jsonl`);
-  }
+  constructor(private readonly db: OutpostDb = openScratchDb()) {}
 
   append(entry: Omit<JournalEntry, 'at'> & { at?: number }): JournalEntry | null {
-    const path = this.fileFor(entry.action);
-    if (!path) return null;
+    if (!sanitizeAction(entry.action)) return null;
     const lesson = entry.lesson.trim().slice(0, MAX_LESSON_LEN);
     const outcome = entry.outcome.trim().slice(0, MAX_OUTCOME_LEN);
     if (!lesson || !outcome) return null;
@@ -52,7 +43,7 @@ export class JournalStore {
       outcome,
       lesson,
     };
-    appendFileSync(path, JSON.stringify(row) + '\n', { mode: 0o600 });
+    this.db.write((tx) => tx.run(INSERT_SQL, [row.action, row.at, row.jobId, row.stepId ?? null, row.outcome, row.lesson]));
     return row;
   }
 
@@ -81,15 +72,47 @@ export class JournalStore {
     });
   }
 
+  // The newest `limit` entries, oldest first.
   recent(action: string, limit: number = READ_LIMIT): JournalEntry[] {
-    const path = this.fileFor(action);
-    if (!path || !existsSync(path)) return [];
-    const lines = readFileSync(path, 'utf8').split('\n').filter(Boolean);
-    const tail = lines.slice(-limit);
-    const out: JournalEntry[] = [];
-    for (const line of tail) {
-      try { out.push(JSON.parse(line) as JournalEntry); } catch { /* skip */ }
-    }
-    return out;
+    if (!sanitizeAction(action)) return [];
+    return this.db.all<{ at: number; job_id: string; step_id: string | null; outcome: string; lesson: string }>(
+      'SELECT at, job_id, step_id, outcome, lesson FROM journal WHERE action = ? ORDER BY at DESC, rowid DESC LIMIT ?',
+      [action, limit],
+    ).reverse().map((r) => ({
+      at: r.at,
+      jobId: r.job_id,
+      ...(r.step_id !== null ? { stepId: r.step_id } : {}),
+      action,
+      outcome: r.outcome,
+      lesson: r.lesson,
+    }));
   }
+}
+
+const isEntry = (e: JournalEntry | null | undefined): e is JournalEntry =>
+  !!e && typeof e.at === 'number' && typeof e.jobId === 'string'
+  && typeof e.outcome === 'string' && typeof e.lesson === 'string';
+
+export function journalImport(runtimeDir: string): LegacyImport<JournalEntry[]> {
+  const dir = join(runtimeDir, 'journal');
+  return {
+    store: 'journal',
+    files: () => listLegacyDir(dir)
+      .filter((e) => e.isFile() && e.name.endsWith('.jsonl') && sanitizeAction(basename(e.name, '.jsonl')))
+      .map((e) => join(dir, e.name)),
+    skipUnreadable: true,
+    // A line belongs to the file it sits in, whatever its own `action` says: that is what recent() read.
+    parse: (raw) => [...raw].flatMap(([path, text]) => {
+      const action = basename(path, '.jsonl');
+      return text.split('\n').flatMap((line): JournalEntry[] => {
+        if (!line) return [];
+        let e: JournalEntry;
+        try { e = JSON.parse(line) as JournalEntry; } catch { return []; }
+        return isEntry(e) ? [{ ...e, action }] : [];
+      });
+    }),
+    insert: (tx, entries) => {
+      for (const e of entries) tx.run(INSERT_SQL, [e.action, e.at, e.jobId, e.stepId ?? null, e.outcome, e.lesson]);
+    },
+  };
 }

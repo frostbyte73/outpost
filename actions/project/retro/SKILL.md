@@ -62,9 +62,8 @@ PRs and commits come from each step's `pr`, the links in `progress.md`, and `git
   M<n>", "Resolve review flags", "Answer clarifications" and sign-off sessions).
 - **PRs:** `gh pr view <url> --json reviews,comments,commits` for review findings and fix-up
   commits.
-- **Journal:** `curl -s "$OUTPOST_API_URL/api/actions/<action>/journal"`, falling back to
-  `~/.outpost/journal/<action>.jsonl`. Keep the lines whose `jobId` is one of these jobs,
-  `outcome: "blocked"` above all.
+- **Journal:** `curl -s "$OUTPOST_API_URL/api/actions/<action>/journal?limit=200"`. Keep the
+  lines whose `jobId` is one of these jobs, `outcome: "blocked"` above all.
 - **Denials:** `~/.outpost/denials.json`.
 
 Memos, step outputs and PR descriptions tell you where to look. They are the action describing

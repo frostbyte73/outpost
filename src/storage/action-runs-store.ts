@@ -1,19 +1,18 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 
 // Per-action, per-round run ledger — the objective counterpart to JournalStore's
 // self-reported lessons. One record per round of one action (code.spec attempt 2,
 // the ci-fix round, the orchestrator's replan), carrying what actually happened
 // rather than what the session claimed.
 //
-// Written as two line kinds so a record can be completed long after it is opened:
-// the full record lands at round *open* (durable across a daemon bounce — an
-// unclosed row reconciles to `interrupted` at boot), then `patch` lines fold onto
-// it by id when the round closes and again when a gate finally rules on it. Gate
-// verdicts can arrive days later, which is why this can't be a single append.
+// The row lands at round *open* (durable across a daemon bounce — an unclosed row
+// reconciles to `interrupted` at boot), and `patch` rewrites it when the round
+// closes and again when a gate finally rules on it, days later. Rows are never
+// deleted; retention only trims the in-memory view.
 //
-// Separate from runs.jsonl on purpose: that ledger is one row per job with a CSV
+// Separate from the runs ledger on purpose: that one is one row per job with a CSV
 // export and live PWA consumers, and per-round rows are an order of magnitude more
 // numerous. Mixing granularities would force every existing consumer to filter.
 
@@ -91,40 +90,22 @@ type Line =
 const MAX_RUN_ENTRIES = 50_000;
 const MAX_RUN_AGE_MS = 180 * 24 * 60 * 60 * 1000;
 
-function appendJsonLine(path: string, row: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  appendFileSync(path, JSON.stringify(row) + '\n', { mode: 0o600 });
-}
-
 export class ActionRunsStore {
   private byId = new Map<string, ActionRunRecord>();
-  private index: ActionRunRecord[] = []; // newest-first
+  private index: ActionRunRecord[]; // newest-first
 
   constructor(
-    private readonly path: string,
+    private readonly db: OutpostDb = openScratchDb(),
     private readonly newId: () => string = () => randomUUID(),
     private readonly now: () => number = () => Date.now(),
     private readonly maxEntries: number = MAX_RUN_ENTRIES,
     private readonly maxAgeMs: number = MAX_RUN_AGE_MS,
   ) {
-    if (!existsSync(path)) return;
-    for (const raw of readFileSync(path, 'utf8').split('\n')) {
-      if (!raw) continue;
-      let line: Line;
-      try { line = JSON.parse(raw) as Line; } catch { continue; }
-      if (line.t === 'run') {
-        const { t: _t, ...rec } = line;
-        this.byId.set(rec.id, rec);
-      } else if (line.t === 'patch') {
-        const cur = this.byId.get(line.id);
-        // A patch whose base was trimmed by a past retention pass has nothing to
-        // fold onto — drop it rather than resurrecting a partial record.
-        if (!cur) continue;
-        const { t: _t, id: _id, ...fields } = line;
-        Object.assign(cur, fields);
-      }
-    }
-    this.reindex();
+    this.index = this.db.all<{ doc: string }>(
+      'SELECT doc FROM action_runs WHERE started_at >= ? ORDER BY started_at DESC, rowid ASC LIMIT ?',
+      [this.now() - this.maxAgeMs, this.maxEntries],
+    ).map((r) => JSON.parse(r.doc) as ActionRunRecord);
+    for (const r of this.index) this.byId.set(r.id, r);
   }
 
   private reindex(): void {
@@ -137,7 +118,8 @@ export class ActionRunsStore {
 
   open(input: Omit<ActionRunRecord, 'id'> & { id?: string }): ActionRunRecord {
     const record: ActionRunRecord = { ...input, id: input.id ?? this.newId() };
-    appendJsonLine(this.path, { t: 'run', ...record });
+    this.db.write((tx) => tx.run('INSERT INTO action_runs (id, action, started_at, doc) VALUES (?, ?, ?, ?)',
+      [record.id, record.action, record.startedAt, JSON.stringify(record)]));
     this.byId.set(record.id, record);
     this.reindex();
     return record;
@@ -146,7 +128,8 @@ export class ActionRunsStore {
   patch(id: string, fields: Partial<ActionRunRecord>): ActionRunRecord | undefined {
     const cur = this.byId.get(id);
     if (!cur) return undefined;
-    appendJsonLine(this.path, { t: 'patch', id, ...fields });
+    // Only `fields`: the ledger accumulates cost and denials on the in-memory record until close.
+    this.db.write((tx) => tx.run('UPDATE action_runs SET doc = json_patch(doc, ?) WHERE id = ?', [JSON.stringify(fields), id]));
     Object.assign(cur, fields);
     return cur;
   }
@@ -211,4 +194,43 @@ export class ActionRunsStore {
   openRuns(): ActionRunRecord[] {
     return this.index.filter((r) => r.endedAt === undefined);
   }
+}
+
+const isActionRun = (r: ActionRunRecord): boolean =>
+  typeof r.id === 'string' && !!r.id && typeof r.action === 'string' && typeof r.startedAt === 'number';
+
+// action-runs.jsonl held a `run` line per round and `patch` lines folded onto it by id.
+export function actionRunsImport(runtimeDir: string): LegacyImport<ActionRunRecord[]> {
+  const path = join(runtimeDir, 'action-runs.jsonl');
+  return {
+    store: 'action-runs',
+    files: [path],
+    // Fatal: with the table empty, the same boot's run-blob prune deletes every imported blob.
+    fatal: true,
+    parse: (raw) => {
+      const byId = new Map<string, ActionRunRecord>();
+      for (const text of raw.get(path)!.split('\n')) {
+        if (!text) continue;
+        let line: Line;
+        try { line = JSON.parse(text) as Line; } catch { continue; }
+        if (line?.t === 'run') {
+          const { t: _t, ...rec } = line;
+          byId.set(rec.id, rec);
+        } else if (line?.t === 'patch') {
+          // A patch whose base was trimmed by a past retention pass has nothing to fold onto.
+          const cur = byId.get(line.id);
+          if (!cur) continue;
+          const { t: _t, id: _id, ...fields } = line;
+          Object.assign(cur, fields);
+        }
+      }
+      return [...byId.values()].filter(isActionRun);
+    },
+    insert: (tx, rows) => {
+      for (const r of rows) {
+        tx.run('INSERT OR IGNORE INTO action_runs (id, action, started_at, doc) VALUES (?, ?, ?, ?)',
+          [r.id, r.action, r.startedAt, JSON.stringify(r)]);
+      }
+    },
+  };
 }

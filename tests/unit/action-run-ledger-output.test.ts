@@ -1,7 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { ActionRunLedger } from '../../src/work/action-run-ledger.js';
 import { ActionRunsStore } from '../../src/storage/action-runs-store.js';
 import { BlobStore } from '../../src/storage/blob-store.js';
@@ -23,8 +20,7 @@ const step: ActionStep = {
 const job: JobRecord = { id: 'j1', source: 'manual', title: 't', description: '', state: 'executing', steps: [step], createdAt: 0, updatedAt: 0 };
 
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), 'ledger-out-'));
-  const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
+  const store = new ActionRunsStore();
   const blobs = new BlobStore();
   const ledger = new ActionRunLedger({ store, blobs });
   const q = fakeQueue();

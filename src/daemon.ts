@@ -17,7 +17,7 @@ import { handleMcpRequest, OUTPOST_MCP_TOOLS } from './mcp-server.js';
 import { discoverTailscaleEnv } from './tailscale.js';
 import { JobQueue, jobsImport } from './work/work-queue.js';
 import { serializeJob } from './work/job-liveness.js';
-import { JournalStore } from './storage/journal-store.js';
+import { JournalStore, journalImport } from './storage/journal-store.js';
 import { LinearWriter } from './integrations/linear-writer.js';
 import { PrWatcher } from './integrations/pr-watcher.js';
 import { PrFilePatches } from './integrations/pr-file-patches.js';
@@ -99,8 +99,8 @@ import { registerPreferencesRoutes } from './routes/preferences.js';
 import { registerUpdateRoutes } from './routes/update.js';
 import { Updater, isSupervised } from './update/updater.js';
 import { registerEvalsRoutes } from './routes/evals.js';
-import { RunsStore } from './storage/runs-store.js';
-import { ActionRunsStore, type ActionRunRecord } from './storage/action-runs-store.js';
+import { RunsStore, runsImport } from './storage/runs-store.js';
+import { ActionRunsStore, actionRunsImport, type ActionRunRecord } from './storage/action-runs-store.js';
 import { DenialsStore } from './storage/denials-store.js';
 import { ActionRevisionsStore, actionRevisionsImport } from './storage/action-revisions-store.js';
 import { PermissionGroupRevisionsStore, permissionGroupRevisionsImport } from './storage/permission-group-revisions-store.js';
@@ -235,7 +235,8 @@ async function main() {
   runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR), jobsImport(RUNTIME_DIR),
     sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR), schedulesImport(RUNTIME_DIR),
     actionsImport(RUNTIME_DIR), actionRevisionsImport(RUNTIME_DIR), actionEditsImport(RUNTIME_DIR),
-    permissionGroupRevisionsImport(RUNTIME_DIR), runBlobsImport(RUNTIME_DIR)]);
+    permissionGroupRevisionsImport(RUNTIME_DIR), runBlobsImport(RUNTIME_DIR), runsImport(RUNTIME_DIR),
+    actionRunsImport(RUNTIME_DIR), journalImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -593,7 +594,7 @@ async function main() {
   });
 
   const jobQueue = new JobQueue(RUNTIME_DIR, store.db);
-  const journalStore = new JournalStore(join(RUNTIME_DIR, 'journal'));
+  const journalStore = new JournalStore(store.db);
   // Optional per-installation overrides. When unset (the default), LinearWriter
   // resolves the target state from each issue's own team — correct across teams,
   // which a single global UUID can never be. Only forward keys that are actually set.
@@ -638,9 +639,9 @@ async function main() {
     prReviewers: () => preferencesStore.getPrReviewers(),
     onDraftVerdict: (jobId, stepId, detail) => actionRunLedger.noteVerdict(jobId, stepId, detail),
   });
-  const runsStore = new RunsStore(join(RUNTIME_DIR, 'runs.jsonl'));
+  const runsStore = new RunsStore(store.db);
   const usageLedger = new UsageLedger(join(RUNTIME_DIR, 'usage-ledger.json'));
-  const actionRunsStore = new ActionRunsStore(join(RUNTIME_DIR, 'action-runs.jsonl'));
+  const actionRunsStore = new ActionRunsStore(store.db);
   const denialsStore = new DenialsStore(join(RUNTIME_DIR, 'denials.json'));
   const groupRevisions = new PermissionGroupRevisionsStore(store.db);
   const runBlobs = new BlobStore(store.db);
