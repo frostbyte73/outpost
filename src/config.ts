@@ -17,6 +17,26 @@ export interface DaemonConfig {
   pushSubscriptionsPath: string;
   stopHookThresholdMs: number;
   pushTtlSeconds: number;
+  peerOrigins: string[];
+}
+
+// Exact origins only: the tailnet is the sole auth boundary.
+export function parsePeerOrigins(raw: string | undefined, warn: (msg: string) => void): string[] {
+  const out = new Set<string>();
+  for (const part of (raw ?? '').split(',')) {
+    const entry = part.trim().replace(/\/$/, '');
+    if (!entry) continue;
+    let url: URL | undefined;
+    try { url = new URL(entry); } catch { /* reported below */ }
+    const httpish = url?.protocol === 'https:' || url?.protocol === 'http:';
+    if (!url || !httpish || url.origin !== entry) {
+      const hint = httpish ? ` (did you mean ${url!.origin}?)` : '';
+      warn(`OUTPOST_PEER_ORIGINS: ignoring ${JSON.stringify(part.trim())} — must be an exact http(s)://host[:port] origin${hint}`);
+      continue;
+    }
+    out.add(entry);
+  }
+  return [...out];
 }
 
 function readPort(envName: string, defaultValue: number): number {
@@ -77,5 +97,6 @@ export function loadConfig(): DaemonConfig {
     pushSubscriptionsPath: process.env.OUTPOST_PUSH_SUBS_PATH ?? join(runtimeDir, 'push-subscriptions.json'),
     stopHookThresholdMs: readMs('OUTPOST_STOP_THRESHOLD_MS', 30 * 1000),
     pushTtlSeconds: readPositiveInt('OUTPOST_PUSH_TTL_SECONDS', 60),
+    peerOrigins: parsePeerOrigins(process.env.OUTPOST_PEER_ORIGINS, (m) => console.warn(`[config] ${m}`)),
   };
 }

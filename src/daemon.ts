@@ -802,6 +802,7 @@ async function main() {
 
   const server = new Server({
     httpPort: config.httpPort,
+    peerOrigins: config.peerOrigins,
     ...(tsEnv ? {
       https: {
         certPath: tsEnv.certPath,
@@ -1585,6 +1586,7 @@ async function main() {
   if (tsEnv) {
     console.log(`[daemon] listening on https://${config.host ?? tsEnv.hostname}:${config.httpsPort} (${config.bindAddress ?? tsEnv.ipv4})`);
   }
+  if (config.peerOrigins.length) console.log(`[daemon] peer origins: ${config.peerOrigins.join(', ')}`);
   console.log(`[daemon] hook server on http://127.0.0.1:${HOOK_PORT} (loopback only)`);
 
   // Must precede anything that can mutate a job (the scheduler's first fire,

@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { loadConfig } from '../../src/config.js';
+import { loadConfig, parsePeerOrigins } from '../../src/config.js';
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -115,6 +115,25 @@ describe('loadConfig', () => {
     process.env.OUTPOST_HTTP_PORT = '70000';
     expect(() => loadConfig()).toThrow(/OUTPOST_HTTP_PORT/);
   });
+});
+
+describe('parsePeerOrigins', () => {
+  it('normalizes trailing slashes, trims and dedupes valid origins', () => {
+    const warn = vi.fn();
+    expect(parsePeerOrigins(' https://a.ts.net:8443/ , http://127.0.0.1:8080, https://a.ts.net:8443', warn))
+      .toEqual(['https://a.ts.net:8443', 'http://127.0.0.1:8080']);
+    expect(warn).not.toHaveBeenCalled();
+    expect(parsePeerOrigins(undefined, warn)).toEqual([]);
+  });
+
+  it.each(['*', 'https://h.ts.net/path', 'ftp://h.ts.net', 'https://h.ts.net:443', 'https://H.ts.net', 'https://u@h.ts.net'])(
+    'drops and warns on %s',
+    (entry) => {
+      const warn = vi.fn();
+      expect(parsePeerOrigins(entry, warn)).toEqual([]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    },
+  );
 });
 
 describe('loadConfig push knobs', () => {

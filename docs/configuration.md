@@ -15,6 +15,9 @@ GITHUB_TOKEN=ghp_...
 # Turns on the built-in hourly Linear intake routine (one job per issue assigned to you).
 LINEAR_API_TOKEN=lin_api_...
 
+# Let the PWA served by another of your daemons talk to this one (exact origins, comma-separated).
+# OUTPOST_PEER_ORIGINS=https://work-laptop.tailXXXX.ts.net:8443
+
 # Any other secrets your MCP servers or hooks expect.
 ```
 
@@ -61,6 +64,7 @@ Precedence: **plist `EnvironmentVariables` > `~/.outpost/.env` > built-in defaul
 | `OUTPOST_PROJECTS_ROOT` | `~/.claude/projects` | Where the daemon scans for projects/sessions. |
 | `OUTPOST_HOST` | auto-detected | Tailnet hostname used to locate the TLS cert+key in `OUTPOST_RUNTIME_DIR`. Override if auto-detection picks the wrong one. |
 | `OUTPOST_BIND_ADDRESS` | auto-detected | Address the HTTPS listener binds. |
+| `OUTPOST_PEER_ORIGINS` | unset | Comma-separated exact origins of your other Outpost daemons whose PWA may call this daemon's `/api` and open its WebSockets, e.g. `https://work-laptop.tailXXXX.ts.net:8443`. Each entry must be `http(s)://host[:port]` with no path or wildcard; invalid entries are logged and ignored. Other cross-origin pages can't read `/api` responses or open WebSockets. |
 | `OUTPOST_APPROVAL_TIMEOUT_MS` | `600000` (10 min) | How long a pending approval card waits before the hook auto-rejects. |
 | `OUTPOST_STOP_THRESHOLD_MS` | `30000` | How long a session must be idle before a stop-hook counts it as done (drives "needs you" notifications). |
 | `OUTPOST_PUSH_TTL_SECONDS` | `60` | TTL on outgoing Web Push messages. |

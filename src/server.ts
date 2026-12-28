@@ -20,6 +20,8 @@ export interface ServerOpts {
   // Reap policy: a client that didn't pong since the previous tick is terminated.
   // Default 30_000 → up to 60s to detect a silently dead connection (iOS background, etc.).
   heartbeatMs?: number;
+  // Exact origins of other daemons' PWAs allowed to call /api and open /ws cross-origin.
+  peerOrigins?: readonly string[];
 }
 
 export type RouteHandler = (req: IncomingMessage, res: ServerResponse) => Promise<void> | void;
@@ -38,8 +40,10 @@ export class Server {
   private fallbackMethod: string | null = null;
   private fallbackHandler: RouteHandler | null = null;
   private heartbeatTimer?: NodeJS.Timeout;
+  private readonly peers: Set<string>;
 
   constructor(private opts: ServerOpts) {
+    this.peers = new Set(opts.peerOrigins ?? []);
     if (opts.httpPort === null && !opts.https) {
       throw new Error('Server: at least one listener (httpPort or https) must be configured');
     }
@@ -57,6 +61,11 @@ export class Server {
     // (1009) before any handler can answer, so it's sized to the largest message we accept.
     this.wss = new WebSocketServer({ noServer: true, maxPayload: MAX_USER_MESSAGE_FRAME_BYTES });
     const upgrade = (req: IncomingMessage, socket: import('node:net').Socket, head: Buffer) => {
+      if (!this.originAllowed(req)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       this.wss.handleUpgrade(req, socket, head, (ws) => this.wss.emit('connection', ws, req));
     };
     if (this.http) this.http.on('upgrade', upgrade);
@@ -128,9 +137,34 @@ export class Server {
     return Promise.all(listens).then(() => undefined);
   }
 
+  // Browsers send Origin on every WS upgrade; same-origin compares Host so the tailnet IP and hostname both work.
+  private originAllowed(req: IncomingMessage): boolean {
+    const origin = req.headers.origin;
+    if (origin === undefined) return true;
+    if (this.peers.has(origin)) return true;
+    try {
+      return new URL(origin).host === req.headers.host?.toLowerCase();
+    } catch {
+      return false;
+    }
+  }
+
   private async handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = (req.url ?? '').split('?')[0]!;
     const method = req.method ?? 'GET';
+    res.setHeader('Vary', 'Origin');
+    const origin = req.headers.origin;
+    if (origin && this.peers.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      if (method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE');
+        res.setHeader('Access-Control-Allow-Headers', 'content-type');
+        res.setHeader('Access-Control-Max-Age', '600');
+        res.end();
+        return;
+      }
+    }
     const match = this.routes.find((r) => r.method === method && r.pattern.test(path));
     const handler = match?.handler ?? (this.fallbackMethod === method ? this.fallbackHandler : null);
     if (handler) {
