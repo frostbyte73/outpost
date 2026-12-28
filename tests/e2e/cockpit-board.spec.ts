@@ -197,3 +197,55 @@ childTest('a child job’s plan is approved from its root’s cockpit row', asyn
   const parent = await (await outpostPage.request.get(`${daemon.baseUrl}/api/work/jobs/${PARENT_ID}`)).json();
   expect(parent.job.state).toBe('executing');
 });
+
+const LONG_ID = 'ckb-long';
+
+function seedLongJob(repoCwd: string) {
+  const now = Date.now();
+  const line = (id: string, title: string, state: string) => ({
+    id, type: 'action', action: 'read.investigate', title, description: '', goal: 'g', inputs: {}, state, createdAt: now, updatedAt: now,
+  });
+  const job = seedJob(repoCwd);
+  return {
+    ...job, id: LONG_ID, title: 'A long plan',
+    steps: [
+      line('d1', 'Done one', 'resolved'), line('d2', 'Done two', 'resolved'), line('d3', 'Done three', 'resolved'),
+      { ...job.steps[0], id: 'cur', title: 'The current step', workspace: { ...job.steps[0].workspace, branch: 'outpost/ckb-long' } },
+      line('u1', 'Next one', 'pending'), line('u2', 'Next two', 'pending'),
+    ],
+  };
+}
+
+const longTest = test.extend<{ seedRepo: string; daemon: DaemonHandle }>({
+  seedRepo: async ({}, use) => {
+    const repo = mkdtempSync(join(tmpdir(), 'outpost-e2e-ckb-long-'));
+    execFileSync('git', ['init', '-q', '-b', 'main', repo]);
+    execFileSync('git', ['-C', repo, 'config', 'user.email', 'test@example']);
+    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Test']);
+    execFileSync('git', ['-C', repo, 'commit', '--allow-empty', '-q', '-m', 'init']);
+    await use(repo);
+  },
+  daemon: async ({ seedRepo }, use) => {
+    const handle = await startDaemon({ fixturePath: FIXTURE, initialJobs: [seedLongJob(seedRepo)] });
+    await use(handle);
+    await handle.stop();
+  },
+});
+
+longTest('a job’s finished and upcoming steps fold to counts around the current one', async ({ outpostPage }) => {
+  await openCockpit(outpostPage);
+  const row = outpostPage.locator(`.ckb-item[data-row-key="job:${LONG_ID}"]`);
+  await row.locator('.ckb-caret').click();
+  const tl = row.locator('.ckb-body .ckb-tl');
+  await expect(tl.locator('.tl-step[data-step-id="cur"]')).toBeVisible();
+  const done = tl.locator('details.ckb-tl-fold').first();
+  const next = tl.locator('details.ckb-tl-fold').last();
+  await expect(done.locator('summary')).toHaveText('3 completed steps');
+  await expect(next.locator('summary')).toHaveText('2 upcoming steps');
+  await expect(tl.getByText('Done one')).toBeHidden();
+  await expect(tl.getByText('Next two')).toBeHidden();
+
+  await done.locator('summary').click();
+  await expect(tl.getByText('Done one')).toBeVisible();
+  await expect(tl.getByText('Next two')).toBeHidden();
+});

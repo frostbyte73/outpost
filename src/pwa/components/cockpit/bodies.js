@@ -120,24 +120,46 @@ function childJobOf(s) {
   return s.type === 'action' && s.action === 'meta.job' && s.childJobId ? work.get().byId.get(s.childJobId) ?? null : null;
 }
 
+function stepLineHtml(job, s, now) {
+  const action = s.type === 'action' ? s.action : s.controller;
+  return `
+    <span class="step-dot" data-state="${stepDotState(s)}"></span>
+    <span>${escapeHtml(s.title ?? '')}</span>
+    <span class="type-mono" data-cat="${escapeHtml(actionCategory(action))}">${escapeHtml(actionDisplayName(action))}</span>
+    <span class="ckb-tl-age">${escapeHtml(relPast(s.updatedAt ?? job.updatedAt, now) ?? '')}</span>`;
+}
+
+// A long plan would otherwise spend most of the body on finished and not-yet-started steps, so
+// each run of them folds to a count. data-details-key lets restoreUi keep a fold open across repaints.
+function foldHtml(job, kind, label, lines) {
+  if (lines.length < 2) return lines.join('');
+  const n = lines.length;
+  return `<details class="ckb-tl-fold" data-details-key="ckb-tl-${kind}:${escapeHtml(job.id)}">
+    <summary><span class="ckb-tl-fold-caret" aria-hidden="true"></span>${n} ${label} steps</summary>
+    <div class="ckb-tl-rows">${lines.join('')}</div>
+  </details>`;
+}
+
 function timelineHtml(job, now) {
   const steps = (job.steps ?? []).filter((s) => !s.cancelled);
   if (!steps.length) return '';
   const current = currentStepIds(steps);
   const positions = computeGroupPositions(steps);
-  const rows = steps.map((s, i) => {
+  const first = steps.findIndex((s) => current.has(s.id));
+  const last = first < 0 ? steps.length - 1 : steps.findLastIndex((s) => current.has(s.id));
+  const before = [];
+  const middle = [];
+  const after = [];
+  steps.forEach((s, i) => {
     if (current.has(s.id)) {
       const child = childJobOf(s);
       const nested = child ? `<div class="ckb-tl-child">${childHtml(child, now)}</div>` : '';
-      return `<div class="ckb-tl-current">${renderTimelineStep(job, s, i, positions[i])}${nested}</div>`;
-    }
-    const action = s.type === 'action' ? s.action : s.controller;
-    return `
-      <span class="step-dot" data-state="${stepDotState(s)}"></span>
-      <span>${escapeHtml(s.title ?? '')}</span>
-      <span class="type-mono" data-cat="${escapeHtml(actionCategory(action))}">${escapeHtml(actionDisplayName(action))}</span>
-      <span class="ckb-tl-age">${escapeHtml(relPast(s.updatedAt ?? job.updatedAt, now) ?? '')}</span>`;
-  }).join('');
+      middle.push(`<div class="ckb-tl-current">${renderTimelineStep(job, s, i, positions[i])}${nested}</div>`);
+    } else if (first < 0 || i < first) before.push(stepLineHtml(job, s, now));
+    else if (i > last) after.push(stepLineHtml(job, s, now));
+    else middle.push(stepLineHtml(job, s, now));
+  });
+  const rows = foldHtml(job, 'done', 'completed', before) + middle.join('') + foldHtml(job, 'next', 'upcoming', after);
   return `<div class="ckb-tl" data-tl-job="${escapeHtml(job.id)}">${rows}</div>`;
 }
 
