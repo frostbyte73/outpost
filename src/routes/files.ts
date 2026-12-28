@@ -1,11 +1,16 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { dirname } from 'node:path';
 import type { Server } from '../server.js';
-import { MAX_CALL, MAX_TAIL, readSessionFile, type FileRead, type ReadWindow } from '../files/read.js';
-import { FileError, sessionRoots, type RootsDeps } from '../files/roots.js';
+import { inlineAssets } from '../files/inline.js';
+import { isUtf8, MAX_CALL, MAX_TAIL, readRootsAsset, readSessionFile, type FileRead, type ReadWindow } from '../files/read.js';
+import { FileError, sessionRoots, type Roots, type RootsDeps } from '../files/roots.js';
 
 const ID = /^\/api\/sessions\/([\w-]+)\/file$/;
 const UINT = /^\d+$/;
-const META_HEADERS = ['x-outpost-realpath', 'x-outpost-size', 'x-outpost-offset', 'x-outpost-length', 'x-outpost-more', 'x-outpost-media-type'];
+const META_HEADERS = ['x-outpost-realpath', 'x-outpost-size', 'x-outpost-offset', 'x-outpost-length', 'x-outpost-more', 'x-outpost-media-type',
+  'x-outpost-inlined', 'x-outpost-blocked', 'x-outpost-blocked-total'];
+// A page can name thousands of refs; the header carries the first ones and the total says how many there were
+const BLOCKED_HEADER_MAX = 8192;
 
 export function registerFileRoutes(server: Server, deps: RootsDeps): void {
   server.route('GET', '/api/sessions/:id/file', (req, res) => serveSessionFile(deps, req, res));
@@ -19,6 +24,9 @@ async function serveSessionFile(deps: RootsDeps, req: IncomingMessage, res: Serv
   if (!path) return send(res, 400, 'path is required');
   const window = parseWindow(url.searchParams);
   if (typeof window === 'string') return send(res, 400, window);
+  const inline = url.searchParams.get('inline') ?? '0';
+  if (inline !== '0' && inline !== '1') return send(res, 400, 'inline must be 0 or 1');
+  if (inline === '1' && (window.offset || window.tailLines)) return send(res, 400, 'inline needs the whole file; drop offset and tail_lines');
   const roots = sessionRoots(deps, id);
   if (!roots) return send(res, 404, 'Session not found');
   let file: FileRead;
@@ -28,6 +36,21 @@ async function serveSessionFile(deps: RootsDeps, req: IncomingMessage, res: Serv
     if (e instanceof FileError) return send(res, e.status, e.message);
     throw e;
   }
+  const out = inline === '1' ? maybeInline(roots, file) : undefined;
+  writeFile(res, out?.file ?? file, out?.blocked);
+}
+
+// The inlined document replaces the file, so size and length describe what is sent
+function maybeInline(roots: Roots, file: FileRead): { file: FileRead; blocked: string[] | null } {
+  if (file.mediaType !== 'text/html' || file.offset !== 0 || file.more || !isUtf8(file.bytes, false)) return { file, blocked: null };
+  const out = inlineAssets(file.bytes.toString('utf8'), dirname(file.realpath), (p, max) => readRootsAsset(roots, p, max), MAX_CALL);
+  if (out.html === undefined) return { file, blocked: null };
+  const bytes = Buffer.from(out.html);
+  return { file: { ...file, bytes, size: bytes.length, length: bytes.length }, blocked: out.blocked };
+}
+
+// `blocked`: undefined when inlining wasn't asked for, null when the original bytes went out
+function writeFile(res: ServerResponse, file: FileRead, blocked: string[] | null | undefined): void {
   res.statusCode = 200;
   res.setHeader('content-type', file.mediaType.startsWith('text/') ? `${file.mediaType}; charset=utf-8` : file.mediaType);
   res.setHeader('x-outpost-realpath', encodeURIComponent(file.realpath));
@@ -36,12 +59,26 @@ async function serveSessionFile(deps: RootsDeps, req: IncomingMessage, res: Serv
   res.setHeader('x-outpost-length', String(file.length));
   res.setHeader('x-outpost-more', String(file.more));
   res.setHeader('x-outpost-media-type', file.mediaType);
+  if (blocked !== undefined) res.setHeader('x-outpost-inlined', String(blocked !== null));
+  if (blocked) {
+    res.setHeader('x-outpost-blocked', blockedHeader(blocked));
+    res.setHeader('x-outpost-blocked-total', String(blocked.length));
+  }
   res.setHeader('access-control-expose-headers', META_HEADERS.join(', '));
   res.setHeader('x-content-type-options', 'nosniff');
   res.setHeader('cache-control', 'no-store');
   // The daemon's own origin serves these bytes, so an HTML file opened by URL must not run scripts with the PWA's credentials
   res.setHeader('content-security-policy', "sandbox; default-src 'none'");
   res.end(file.bytes);
+}
+
+function blockedHeader(refs: string[]): string {
+  const kept: string[] = [];
+  for (const ref of refs) {
+    if (encodeURIComponent(JSON.stringify([...kept, ref])).length > BLOCKED_HEADER_MAX) break;
+    kept.push(ref);
+  }
+  return encodeURIComponent(JSON.stringify(kept));
 }
 
 function parseWindow(q: URLSearchParams): ReadWindow | string {

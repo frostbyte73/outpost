@@ -1,7 +1,7 @@
-import { constants } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { basename, extname } from 'node:path';
-import { checkPath, FileError, resolvePath, type Roots } from './roots.js';
+import { basename, extname, sep } from 'node:path';
+import { checkPath, FileError, insideRoots, resolvePath, type Roots } from './roots.js';
 
 export const MAX_CALL = 10 * 1024 * 1024;
 export const MAX_TAIL = 2000;
@@ -83,6 +83,51 @@ export async function readSessionFile(roots: Roots, requested: string, w: ReadWi
   }
 }
 
+// An asset an inlined page names: a regular file inside the roots, at most maxBytes; undefined for anything else, so outside and missing look the same
+export function readRootsAsset(roots: Roots, abs: string, maxBytes: number): Buffer | undefined {
+  let real: string;
+  try {
+    real = realpathSync.native(abs);
+  } catch {
+    return undefined;
+  }
+  if (!insideRoots(roots, real)) return undefined;
+  let fd: number;
+  try {
+    fd = openSync(real, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+  } catch {
+    return undefined;
+  }
+  try {
+    const opened = fstatSync(fd);
+    if (!opened.isFile() || opened.size > maxBytes) return undefined;
+    // O_NOFOLLOW guards only the last component: a directory above it swapped for a link around the open would have led elsewhere
+    if (hasLink(real)) return undefined;
+    const now = statSync(real, { throwIfNoEntry: false });
+    if (!now || now.dev !== opened.dev || now.ino !== opened.ino || realpathSync.native(real) !== real) return undefined;
+    // Read by count, not to EOF, so a file still being appended to ends; one that changed size since the open is refused
+    const buf = Buffer.alloc(opened.size + 1);
+    let n = 0;
+    for (let got = 1; got > 0 && n < buf.length; n += got) got = readSync(fd, buf, n, buf.length - n, n);
+    return n === opened.size ? buf.subarray(0, n) : undefined;
+  } catch {
+    return undefined;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {}
+  }
+}
+
+function hasLink(real: string): boolean {
+  let path = '';
+  for (const part of real.split(sep).filter(Boolean)) {
+    path += sep + part;
+    if (lstatSync(path).isSymbolicLink()) return true;
+  }
+  return false;
+}
+
 // The first byte of the last n lines (at most 10 MB back); a final newline ends the last line, not starts one.
 async function tailStart(read: ReadAt, size: number, n: number): Promise<number> {
   const floor = Math.max(0, size - MAX_CALL);
@@ -113,7 +158,7 @@ function sniff(name: string, head: Buffer, cut: boolean): string {
 }
 
 // A cut sample may end mid-character, so up to 3 trailing bytes are forgiven
-function isUtf8(head: Buffer, cut: boolean): boolean {
+export function isUtf8(head: Buffer, cut: boolean): boolean {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   for (let drop = 0; drop <= (cut ? 3 : 0); drop++) {
     try {
