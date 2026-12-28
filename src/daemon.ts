@@ -14,7 +14,7 @@ import { Server } from './server.js';
 import { HookServer } from './permissions/hook-server.js';
 import { handleMcpRequest, OUTPOST_MCP_TOOLS } from './mcp-server.js';
 import { discoverTailscaleEnv } from './tailscale.js';
-import { JobQueue } from './work/work-queue.js';
+import { JobQueue, jobsImport } from './work/work-queue.js';
 import { serializeJob } from './work/job-liveness.js';
 import { JournalStore } from './storage/journal-store.js';
 import { LinearWriter } from './integrations/linear-writer.js';
@@ -229,7 +229,7 @@ async function main() {
     console.error(`[store] ${(err as Error).message}`);
     process.exit(1);
   }
-  runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR)]);
+  runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR), jobsImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -585,7 +585,7 @@ async function main() {
     },
   });
 
-  const jobQueue = new JobQueue(RUNTIME_DIR);
+  const jobQueue = new JobQueue(RUNTIME_DIR, store.db);
   const journalStore = new JournalStore(join(RUNTIME_DIR, 'journal'));
   // Optional per-installation overrides. When unset (the default), LinearWriter
   // resolves the target state from each issue's own team — correct across teams,

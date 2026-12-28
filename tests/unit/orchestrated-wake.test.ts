@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkEngine } from '../../src/work/engine.js';
 import { JobQueue } from '../../src/work/work-queue.js';
+import { dbFor } from './helpers/scratch-db.js';
 import type { JobRecord, OrchestratedStep } from '../../src/work/work-types.js';
 
 // A controller may no longer arm its own `resumeAt` (validateNext refuses it — the daemon is
@@ -11,7 +12,7 @@ import type { JobRecord, OrchestratedStep } from '../../src/work/work-types.js';
 // that cutover hold one on disk, and nothing else ticks a parked controller: there is no
 // periodic engine tick, and an empty inbox is not deliverable on its own.
 function bootedEngine(dir: string) {
-  const queue = new JobQueue(dir);
+  const queue = new JobQueue(dir, dbFor(dir));
   const resumed: string[] = [];
   const engine = new WorkEngine({
     queue,
@@ -28,7 +29,7 @@ function bootedEngine(dir: string) {
 }
 
 function seed(dir: string, over: Partial<OrchestratedStep> = {}): { jobId: string; stepId: string } {
-  const queue = new JobQueue(dir);
+  const queue = new JobQueue(dir, dbFor(dir));
   const step: OrchestratedStep = {
     id: 'step-1', title: 'shepherd', description: 'd', type: 'orchestrated',
     controller: 'code.orchestrate-pr', workspace: { kind: 'none' }, goal: 'g',

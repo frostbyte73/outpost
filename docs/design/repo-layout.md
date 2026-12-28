@@ -87,7 +87,7 @@ src/
   update/                # updater.ts: daily fetch of origin/main, ff-only pull, restart once no session is mid-turn
   storage/               # persisted stores
     {journal,project-registry,actions,runs,preferences}-store.ts, runs-capture.ts
-    stop-hook-tracker.ts, recurrence-tracker.ts, job-event-log.ts, jobs-migrate.ts
+    stop-hook-tracker.ts, recurrence-tracker.ts, jobs-migrate.ts
     action-{revisions,edits}-store.ts  # SKILL.md version history + revert; durable half of the in-flight edit map
     action-runs-store.ts, denials-store.ts  # per-round run rows + every allowlist miss — the improvement loop's evidence
   actions/               # registry + types; install.ts, scorecard.ts, improvement-pack.ts, proposal-intake.ts, skill-diff.ts

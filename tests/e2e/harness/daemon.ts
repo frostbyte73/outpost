@@ -154,8 +154,7 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
     );
   }
 
-  // Seed work-queue jobs BEFORE the daemon starts so JobQueue's constructor
-  // (which does a synchronous loadAll() of <runtimeDir>/jobs/*.json) picks them up.
+  // Seed work-queue jobs BEFORE the daemon starts: jobsImport copies <runtimeDir>/jobs/*.json into the db on first boot.
   if (opts.initialJobs?.length) {
     const jobsDir = join(runtimeDir, 'jobs');
     mkdirSync(jobsDir, { recursive: true, mode: 0o700 });

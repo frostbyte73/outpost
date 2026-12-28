@@ -4,6 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
 import { WorkEngine } from '../../src/work/engine.js';
 import { JobQueue } from '../../src/work/work-queue.js';
+import { dbFor } from './helpers/scratch-db.js';
 import { validateDispositions } from '../../src/work/reconcile.js';
 import type { ActionStep, JobRecord, JobState } from '../../src/work/work-types.js';
 
@@ -16,7 +17,7 @@ const actionRegistry = {
 } as never;
 
 function makeEngine(dir = mkdtempSync(join(tmpdir(), 'engine-job-step-'))) {
-  const queue = new JobQueue(dir);
+  const queue = new JobQueue(dir, dbFor(dir));
   const sessionManager = {
     spawnDetached() {}, sendTurn() {}, isWorking() { return false; }, sendOrResume() {},
   } as never;

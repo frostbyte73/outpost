@@ -14,7 +14,6 @@ import { isKnownCwd } from '../git/known-cwd.js';
 import { WaitSessionError } from '../work/engine.js';
 import { engagedRouter, readJsonBody, readJsonObject, sendThemedDiagram } from './util.js';
 import { serializeJob } from '../work/job-liveness.js';
-import { readJobEvents } from '../storage/job-event-log.js';
 import { parseDraftCalls } from '../work/write-draft.js';
 import type { DraftDecisionResult } from '../work/write-draft-runner.js';
 import { parsePlanReview, parsePreapprovals } from '../work/preapprovals.js';
@@ -116,7 +115,7 @@ async function handleDraftDecision(
 }
 
 export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
-  const { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir, interactive, runtimes } = deps;
+  const { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, interactive, runtimes } = deps;
 
   const serialize = (j: JobRecord) =>
     serializeJob(j, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job),
@@ -187,7 +186,7 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     const limit = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), MAX_EVENT_LIMIT) : DEFAULT_EVENT_LIMIT;
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ events: readJobEvents(jobsDir, m[1]!, limit) }));
+    res.end(JSON.stringify({ events: jobQueue.readEvents(m[1]!, limit) }));
   });
 
   // The plan's d2 diagram.

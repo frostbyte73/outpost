@@ -60,6 +60,17 @@ export function writeEnvelope(jobsDir: string, jobId: string, stepId: string | n
   return path;
 }
 
+// The orchestrator jq's into this for whole step records currentSteps only summarizes.
+export function writeJobSnapshot(jobsDir: string, job: JobRecord): void {
+  const dir = join(jobsDir, job.id, 'orchestrator');
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    atomicWrite(join(dir, 'job.json'), JSON.stringify(job));
+  } catch (e) {
+    console.warn(`[work] job snapshot ${job.id.slice(0, 8)}: ${(e as Error).message}`);
+  }
+}
+
 // Read an envelope written by a step handler, splice in recentLessons for the
 // bound agent, and write it back to the same path. Called from spawn sites.
 export function augmentEnvelopeWithLessons(path: string, lessons: JournalEntry[]): void {
@@ -74,6 +85,14 @@ export function augmentEnvelopeWithLessons(path: string, lessons: JournalEntry[]
 export function updateEnvelopeCatalog(path: string, actionCatalog: ActionCatalogEntry[]): void {
   const envelope = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
   atomicWrite(path, JSON.stringify({ ...envelope, actionCatalog }, null, 2));
+}
+
+export function repointEnvelopeJobFile(path: string, jobFile: string): void {
+  let envelope: Record<string, unknown>;
+  try { envelope = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>; }
+  catch { return; }
+  if (envelope.jobFile === undefined || envelope.jobFile === jobFile) return;
+  atomicWrite(path, JSON.stringify({ ...envelope, jobFile }, null, 2));
 }
 
 // Each action's signature as the orchestrator sees it (name + I/O schemas).

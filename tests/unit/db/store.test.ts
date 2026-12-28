@@ -45,8 +45,8 @@ describe('migration backup', () => {
     expect(readdirSync(dir).filter((f) => f.includes('.bak-'))).toEqual([]);
 
     first.db.write((tx) => {
-      tx.run('DELETE FROM schema_migrations WHERE version = 2');
-      for (const t of ['imports', 'preferences', 'session_seen', 'session_seen_meta']) tx.run(`DROP TABLE ${t}`);
+      tx.run('DELETE FROM schema_migrations WHERE version >= 2');
+      for (const t of ['imports', 'preferences', 'session_seen', 'session_seen_meta', 'jobs', 'job_events', 'jobs_meta']) tx.run(`DROP TABLE ${t}`);
     });
     await first.backend.close();
     open.splice(0);
@@ -56,7 +56,7 @@ describe('migration backup', () => {
     expect(bak.prepare('SELECT max(version) AS v FROM schema_migrations').get()).toEqual({ v: 1 });
     expect(bak.prepare("SELECT 1 FROM sqlite_master WHERE name = 'preferences'").get()).toBeUndefined();
     bak.close();
-    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 2 });
+    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 3 });
   });
 });
 

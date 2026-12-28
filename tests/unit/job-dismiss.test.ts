@@ -8,6 +8,7 @@ import { registerJobsRoutes } from '../../src/routes/jobs.js';
 import { WorkEngine } from '../../src/work/engine.js';
 import { InteractiveStore } from '../../src/session/interactive-store.js';
 import { JobQueue } from '../../src/work/work-queue.js';
+import { dbFor } from './helpers/scratch-db.js';
 import type { JobRecord, JobState } from '../../src/work/work-types.js';
 import { freePort } from '../e2e/harness/port.js';
 
@@ -38,7 +39,7 @@ const actionRegistry = {
 
 function harness(state: JobState) {
   const dir = mkdtempSync(join(tmpdir(), 'dismiss-'));
-  const queue = new JobQueue(dir);
+  const queue = new JobQueue(dir, dbFor(dir));
   const engine = new WorkEngine({
     queue,
     journalStore: { append: () => {}, recent: () => [] } as never,
@@ -119,7 +120,7 @@ describe('job dismissal', () => {
     const h = harness('executing');
     const j = h.engine.createJob({ source: 'manual', title: 'new', description: 'd' });
     h.queue.mutate(j.id, (x) => ({ ...x, state: 'done' }));
-    const reloaded = new JobQueue(dirname(h.jobsDir));
+    const reloaded = new JobQueue(dirname(h.jobsDir), dbFor(dirname(h.jobsDir)));
     expect(reloaded.get(j.id)!.state).toBe('done');
     expect(reloaded.get(j.id)!.dismissedAt).toBeUndefined();
   });

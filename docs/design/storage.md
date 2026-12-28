@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences and session-seen are the first two stores moved. The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen and jobs have moved (jobs: D5). The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -44,12 +44,24 @@ A store that used to be a JSON file exports a `LegacyImport` and registers it in
 - A store none of whose files exist records an import of nothing.
 - The JSON files are never modified or deleted. They stay as the backup.
 
+## D5. Jobs
+
+`JobQueue` (`src/work/work-queue.ts`) keeps its interface and caches every job in memory; `outpost.db` holds three tables (`0003_jobs.sql`):
+
+- `jobs`: `id`, `state`, `source`, `created_at`, `updated_at` as columns, plus `doc`, the whole `JobRecord` as JSON. Steps, with their write drafts and pins, stay inside `doc`. A `job_steps` table writing only changed steps was deferred: the cost per `mutate` is the `fullfsync` on commit, not the size of the doc. Revisit if mutate latency shows.
+- `job_events`: every event of every job. The record keeps only the newest 50. `upsert` inserts each event whose id wasn't in the previous record, in the same `write` as the job row, so an event lands exactly when the record that carries it does and costs no extra commit. `WorkEngine` just appends to `job.events`.
+- `jobs_meta`: the one `lastLinearSyncAt` row.
+
+`jobFile(id)` is `jobs/<id>/orchestrator/job.json`, a snapshot `WorkEngine` writes beside the orchestrator envelope for the envelopes that carry `jobFile` (replan, step-review). It is a spawn-time copy, like the envelope's `currentSteps`, and `meta.orchestrate` `jq`s into it unchanged.
+
+The import (`jobsImport`) reads every `jobs/<id>.json`, `jobs/meta.json` and `jobs/<id>/events.jsonl`, applying `migrateJobRecord` once. Unlike D4's default it skips a job file or log line it can't parse instead of throwing: the file-backed queue never loaded those either, and one bad file would otherwise keep every job out on every boot. `delete` removes the rows and the `jobs/<id>/` envelope dir; a legacy `jobs/<id>.json` stays as the backup.
+
 ## Adding a store
 
 1. Add a numbered migration, `src/db/migrations/sqlite/NNNN_<name>.sql`. Never edit an applied one; the checksum check refuses it.
 2. The store's constructor takes `OutpostDb`, loads its cache, and writes through `write`. Method signatures don't change, so callers don't either.
 3. Export a `LegacyImport` for its old file(s) and add it to the `runImports` call in `daemon.ts`.
-4. Tests boot a db with `bootStore(mkdtempSync(...), {})`, never against `~/.outpost/`.
+4. Tests boot a db with `bootStore(mkdtempSync(...), {})`, never against `~/.outpost/`. A store that dozens of tests construct synchronously may default its db to `openScratchDb()`, an in-memory db with every migration applied (as `JobQueue` does). It is not durable, so the daemon must always pass `store.db`.
 
 ## Deprecated
 

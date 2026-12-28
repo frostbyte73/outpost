@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkEngine } from '../../src/work/engine.js';
 import { JobQueue } from '../../src/work/work-queue.js';
+import { dbFor } from './helpers/scratch-db.js';
 import { LaunchGovernor } from '../../src/work/launch-governor.js';
 import { OUTPOST_MCP_TOOLS } from '../../src/mcp-server.js';
 import { orchestratedHandler } from '../../src/steps/orchestrated.js';
 import type { Finding, JobRecord, OrchestratedStep, ProposedStep, Step, WorkspaceRef } from '../../src/work/work-types.js';
 
 function makeEngine(dir = mkdtempSync(join(tmpdir(), 'orch-'))) {
-  const queue = new JobQueue(dir);
+  const queue = new JobQueue(dir, dbFor(dir));
   const spawned: Array<{ sessionId: string; env: Record<string, string>; action?: string; kick?: string }> = [];
   const resumed: Array<{ sessionId: string; env: Record<string, string> }> = [];
   const working = new Set<string>();
@@ -1255,7 +1256,7 @@ describe('WorkEngine.resumeControllerRound — settled while provision() was in 
 // generic step path and settled the PARENT on the child's behalf.
 describe('WorkEngine.rehydrateSessionBindings — running dispatches', () => {
   function persistedJobWithRunningDispatch(dir: string) {
-    const queue = new JobQueue(dir);
+    const queue = new JobQueue(dir, dbFor(dir));
     const step: OrchestratedStep = {
       id: 'step-1', title: 'shepherd', description: 'd', type: 'orchestrated',
       controller: 'code.orchestrate-pr', workspace: { kind: 'none' }, goal: 'g',
@@ -1273,7 +1274,7 @@ describe('WorkEngine.rehydrateSessionBindings — running dispatches', () => {
   }
 
   function bootedEngine(dir: string, unresolvedGraceMs: number) {
-    const queue = new JobQueue(dir);
+    const queue = new JobQueue(dir, dbFor(dir));
     const engine = new WorkEngine({
       queue,
       sessionManager: { spawnDetached() {}, sendTurn() {}, isWorking() { return false; }, sendOrResume() {}, close: async () => {} } as never,

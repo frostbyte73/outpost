@@ -18,10 +18,9 @@ export interface MigrationDialect {
   backup?(fromVersion: number): Promise<void>;
 }
 
-// Applies pending migrations/<dialect>/NNNN_*.sql in order, one transaction each, refusing any drift.
-export async function runMigrations(conn: SqlConn, d: MigrationDialect): Promise<void> {
-  const dir = new URL(`./migrations/${d.migrations}/`, import.meta.url);
-  const files = readdirSync(dir)
+export function migrationFiles(dialect: MigrationDialect['migrations']): { version: number; name: string; sql: string; checksum: string }[] {
+  const dir = new URL(`./migrations/${dialect}/`, import.meta.url);
+  return readdirSync(dir)
     .map((name) => ({ name, m: /^(\d{4})_(.+)\.sql$/.exec(name) }))
     .filter((f): f is { name: string; m: RegExpExecArray } => f.m !== null)
     .sort((a, b) => a.name.localeCompare(b.name))
@@ -29,6 +28,11 @@ export async function runMigrations(conn: SqlConn, d: MigrationDialect): Promise
       const sql = readFileSync(new URL(name, dir), 'utf8');
       return { version: Number(m[1]), name: m[2]!, sql, checksum: createHash('sha256').update(sql).digest('hex') };
     });
+}
+
+// Applies pending migrations/<dialect>/NNNN_*.sql in order, one transaction each, refusing any drift.
+export async function runMigrations(conn: SqlConn, d: MigrationDialect): Promise<void> {
+  const files = migrationFiles(d.migrations);
 
   const applied = new Map((await conn.query('SELECT version, checksum FROM schema_migrations'))
     .map((r) => [Number(r.version), String(r.checksum)]));

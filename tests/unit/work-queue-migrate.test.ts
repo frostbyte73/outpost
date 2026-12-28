@@ -1,96 +1,89 @@
-import { describe, it, expect } from 'vitest';
-import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync,
-} from 'node:fs';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { JobQueue } from '../../src/work/work-queue.js';
+import { bootStore, type BootedStore } from '../../src/db/lease.js';
+import { runImports } from '../../src/db/store.js';
+import { JobQueue, jobsImport } from '../../src/work/work-queue.js';
+import type { JobEvent, JobRecord } from '../../src/work/work-types.js';
 
-function tempRuntimeDir(): string {
-  return mkdtempSync(join(tmpdir(), 'outpost-jobqueue-'));
+let dir: string;
+let booted: BootedStore;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'outpost-jobqueue-'));
+  booted = await bootStore(dir, {});
+});
+afterEach(async () => { await booted.backend.close(); });
+
+const ev = (n: number): JobEvent => ({ id: `ev${n}`, at: n, kind: 'orchestrator_started', who: 'orchestrator' });
+const job = (id: string, extra: Record<string, unknown> = {}) => ({
+  id, source: 'manual', title: id, description: 'd', state: 'executing', steps: [], createdAt: 1, updatedAt: 2, ...extra,
+});
+
+function writeLegacy(): Map<string, string> {
+  const jobs = join(dir, 'jobs');
+  mkdirSync(join(jobs, 'job-a', 'planner'), { recursive: true });
+  mkdirSync(join(jobs, 'job-b'), { recursive: true });
+  mkdirSync(join(jobs, 'job-c'), { recursive: true });
+  const files = new Map<string, string>([
+    [join(jobs, 'job-a.json'), JSON.stringify(job('job-a', {
+      plannerSessionId: 'sess-legacy', events: [{ id: 'ev1', at: 1, kind: 'planner_started', who: 'planner' }],
+    }))],
+    [join(jobs, 'job-b.json'), JSON.stringify(job('job-b', { events: [ev(0), ev(4), ev(5)] }))],
+    [join(jobs, 'job-b', 'events.jsonl'), [1, 2, 3, 4, 5].map((n) => JSON.stringify(ev(n))).join('\n') + '\nnull\n{"torn\n'],
+    [join(jobs, 'job-e.json'), JSON.stringify({ ...job('job-e'), state: undefined })],
+    [join(jobs, 'job-c.json'), '{"id": "job-c", '],
+    [join(jobs, 'job-c', 'events.jsonl'), JSON.stringify(ev(9)) + '\n'],
+    [join(jobs, 'meta.json'), JSON.stringify({ lastLinearSyncAt: 777 })],
+    [join(jobs, 'job-a', 'planner', 'envelope.json'), '{}'],
+  ]);
+  for (const [path, body] of files) writeFileSync(path, body);
+  return files;
 }
 
-function writeLegacyJob(runtimeDir: string, id: string, updatedAt: number): void {
-  const jobsDir = join(runtimeDir, 'jobs');
-  mkdirSync(jobsDir, { recursive: true });
-  const record = {
-    id,
-    source: 'manual',
-    title: 'legacy job',
-    description: 'desc',
-    state: 'executing',
-    steps: [],
-    plannerSessionId: 'sess-legacy-1',
-    plannerAction: 'meta.plan-job',
-    autoReplanCount: 2,
-    events: [{ id: 'ev1', at: 1, kind: 'planner_started', who: 'planner' }],
-    createdAt: 1,
-    updatedAt,
-  };
-  writeFileSync(join(jobsDir, `${id}.json`), JSON.stringify(record, null, 2));
-  mkdirSync(join(jobsDir, id, 'planner'), { recursive: true });
-  writeFileSync(join(jobsDir, id, 'planner', 'envelope.json'), JSON.stringify({ kind: 'orchestrator' }));
-}
+describe('jobs legacy import', () => {
+  it('imports jobs, full event logs and meta once, skipping unreadable files and leaving them all in place', () => {
+    const files = writeLegacy();
+    runImports(booted.db, [jobsImport(dir)]);
+    const q = new JobQueue(dir, booted.db);
 
-describe('JobQueue legacy planner migration', () => {
-  it('migrates fields, events, on-disk record, and envelope dir without bumping updatedAt', () => {
-    const runtimeDir = tempRuntimeDir();
-    const updatedAt = 12345;
-    writeLegacyJob(runtimeDir, 'job-1', updatedAt);
+    const a = q.get('job-a') as JobRecord & { plannerSessionId?: string };
+    expect(a.orchestratorSessionId).toBe('sess-legacy');
+    expect(a.plannerSessionId).toBeUndefined();
+    expect(q.readEvents('job-a', 10).map((e) => e.who)).toEqual(['orchestrator']);
+    expect(existsSync(join(dir, 'jobs', 'job-a', 'orchestrator', 'envelope.json'))).toBe(true);
 
-    const queue = new JobQueue(runtimeDir);
-    const job = queue.get('job-1');
+    // ev0 stands for the 'created' event, which only the record ever held.
+    expect(q.readEvents('job-b', 100).map((e) => e.id)).toEqual(['ev0', 'ev1', 'ev2', 'ev3', 'ev4', 'ev5']);
+    expect(q.get('job-c')).toBeUndefined();
+    expect(q.get('job-e')).toBeUndefined();
+    expect(q.readEvents('job-c', 10)).toEqual([]);
+    expect(q.list().map((j) => j.id).sort()).toEqual(['job-a', 'job-b']);
+    expect(q.lastLinearSyncAt).toBe(777);
 
-    expect(job).toBeDefined();
-    expect((job as any).orchestratorSessionId).toBe('sess-legacy-1');
-    expect(job!.orchestratorAction).toBe('meta.orchestrate');
-    expect((job as any).plannerSessionId).toBeUndefined();
-    expect((job as any).plannerAction).toBeUndefined();
-    expect((job as any).autoReplanCount).toBeUndefined();
-    expect(job!.events).toEqual([{ id: 'ev1', at: 1, kind: 'orchestrator_started', who: 'orchestrator' }]);
-    expect(job!.updatedAt).toBe(updatedAt);
-
-    const onDisk = JSON.parse(readFileSync(join(runtimeDir, 'jobs', 'job-1.json'), 'utf8'));
-    expect(onDisk.orchestratorSessionId).toBe('sess-legacy-1');
-    expect(onDisk.orchestratorAction).toBe('meta.orchestrate');
-    expect(onDisk.plannerSessionId).toBeUndefined();
-    expect(onDisk.plannerAction).toBeUndefined();
-    expect(onDisk.autoReplanCount).toBeUndefined();
-    expect(onDisk.events).toEqual([{ id: 'ev1', at: 1, kind: 'orchestrator_started', who: 'orchestrator' }]);
-    expect(onDisk.updatedAt).toBe(updatedAt);
-
-    expect(existsSync(join(runtimeDir, 'jobs', 'job-1', 'planner'))).toBe(false);
-    expect(existsSync(join(runtimeDir, 'jobs', 'job-1', 'orchestrator', 'envelope.json'))).toBe(true);
+    writeFileSync(join(dir, 'jobs', 'job-d.json'), JSON.stringify(job('job-d')));
+    runImports(booted.db, [jobsImport(dir)]);
+    expect(new JobQueue(dir, booted.db).get('job-d')).toBeUndefined();
+    for (const [path, body] of files) if (existsSync(path)) expect(readFileSync(path, 'utf8')).toBe(body);
   });
+});
 
-  it('is a no-op for an already-migrated record (idempotent, no rewrite)', () => {
-    const runtimeDir = tempRuntimeDir();
-    const jobsDir = join(runtimeDir, 'jobs');
-    mkdirSync(jobsDir, { recursive: true });
-    const updatedAt = 999;
-    const record = {
-      id: 'job-2',
-      source: 'manual',
-      title: 'migrated job',
-      description: 'desc',
-      state: 'executing',
-      steps: [],
-      orchestratorSessionId: 'sess-2',
-      orchestratorAction: 'meta.orchestrate',
-      events: [{ id: 'ev1', at: 1, kind: 'orchestrator_started', who: 'orchestrator' }],
-      createdAt: 1,
-      updatedAt,
-    };
-    const path = join(jobsDir, 'job-2.json');
-    writeFileSync(path, JSON.stringify(record, null, 2));
-    const before = readFileSync(path, 'utf8');
+describe('JobQueue event log', () => {
+  it('keeps every event in job_events while the record holds only the newest, and delete clears them', () => {
+    const q = new JobQueue(dir, booted.db);
+    q.upsert(job('job-1') as JobRecord);
+    for (let n = 1; n <= 60; n++) {
+      q.mutate('job-1', (j) => ({ ...j, events: [...(j.events ?? []), ev(n)].slice(-50) }));
+    }
+    q.mutate('job-1', (j) => ({ ...j, title: 'renamed' }));
 
-    const queue = new JobQueue(runtimeDir);
-    const job = queue.get('job-2');
+    expect(q.get('job-1')!.events).toHaveLength(50);
+    const all = new JobQueue(dir, booted.db).readEvents('job-1', 100);
+    expect(all.map((e) => e.id)).toEqual(Array.from({ length: 60 }, (_, i) => `ev${i + 1}`));
+    expect(q.readEvents('job-1', 3).map((e) => e.id)).toEqual(['ev58', 'ev59', 'ev60']);
 
-    expect(job!.orchestratorSessionId).toBe('sess-2');
-    expect(job!.orchestratorAction).toBe('meta.orchestrate');
-    expect(job!.updatedAt).toBe(updatedAt);
-    expect(readFileSync(path, 'utf8')).toBe(before);
+    q.delete('job-1');
+    expect(q.readEvents('job-1', 100)).toEqual([]);
+    expect(new JobQueue(dir, booted.db).get('job-1')).toBeUndefined();
   });
 });

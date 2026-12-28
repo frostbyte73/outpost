@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
-import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import type { Backend } from './backend.js';
 import { openSqliteDb, sqliteBackend } from './adapters/sqlite.js';
+import { BOOTSTRAP_SQL, migrationFiles } from './migrate.js';
 
 export class LeaseLost extends Error {
   constructor(readonly holderId: string, readonly epoch: number) {
@@ -83,6 +84,15 @@ export function runImports(db: OutpostDb, imports: LegacyImport<any>[]): void {
       console.warn(`[store] import ${imp.store} failed: ${(err as Error).message}; files left in place, retrying next boot`);
     }
   }
+}
+
+// In memory and gone on exit: for sync constructions in tests. The daemon always passes its booted db.
+export function openScratchDb(): OutpostDb {
+  const db = new DatabaseSync(':memory:');
+  db.exec(BOOTSTRAP_SQL);
+  for (const m of migrationFiles('sqlite')) db.exec(m.sql);
+  db.exec("INSERT INTO cp_lease (id, holder_id, holder_addr, epoch, acquired_at) VALUES (1, 'scratch', 'scratch', 1, 0)");
+  return new OutpostDb(db, 1);
 }
 
 export function openOutpostDb(path: string): { db: DatabaseSync; backend: Backend } {

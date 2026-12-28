@@ -29,7 +29,7 @@ import type {
   WorkspaceRef,
   SessionStall,
 } from './work-types.js';
-import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, updateEnvelopeCatalog, writeEnvelope, STEP_TYPE_CATALOG, type OrchestratorEnvelope, type ActionCatalogEntry, type CatalogScope } from './envelope.js';
+import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, updateEnvelopeCatalog, repointEnvelopeJobFile, writeEnvelope, writeJobSnapshot, STEP_TYPE_CATALOG, type OrchestratorEnvelope, type ActionCatalogEntry, type CatalogScope } from './envelope.js';
 import { readonlyView, sessionWorkspaceError, workspaceError } from './workspace.js';
 import { waitSessionContext } from './wait-session-context.js';
 import { hasUserSession, type SessionReport } from './work-launch.js';
@@ -50,7 +50,6 @@ import { estimateMiss, handWrittenSize, planSize, type Size } from '../steps/pla
 import { startsReviewPass } from '../steps/review-convergence.js';
 import { reconcile, validateDispositions } from './reconcile.js';
 import { decideJobTransitions, owesStepReview, linearIssueRef, type JobTransition } from '../jobs/lifecycle.js';
-import { appendJobEvent } from '../storage/job-event-log.js';
 import { AUTH_STOP_ERRORS, currentStalls } from './job-liveness.js';
 import type { ActionsStore } from '../storage/actions-store.js';
 import type { ApprovalModeStore } from '../permissions/approval-mode.js';
@@ -605,11 +604,16 @@ export class WorkEngine {
       run: () => {
         this.roleBySession.set(sessionId, { role: 'orchestrator', jobId });
         this.bindAction(sessionId, actionName);
+        const envelopePath = join(this.ctx.jobsDir, jobId, 'orchestrator', 'envelope.json');
+        const job = this.opts.queue.get(jobId);
+        if (job) writeJobSnapshot(this.ctx.jobsDir, job);
+        // An envelope written before jobs moved to SQLite still names the frozen jobs/<id>.json.
+        repointEnvelopeJobFile(envelopePath, this.opts.queue.jobFile(jobId));
         this.opts.sessionManager.sendOrResume(
           sessionId,
           this.orchestratorCwd(),
           { text: `/${actionName}` },
-          { OUTPOST_ENVELOPE: join(this.ctx.jobsDir, jobId, 'orchestrator', 'envelope.json'), JOB_ID: jobId },
+          { OUTPOST_ENVELOPE: envelopePath, JOB_ID: jobId },
         );
         return true;
       },
@@ -1528,6 +1532,7 @@ export class WorkEngine {
       rejectedIterations: j.plan?.iterationsRejected,
       recentLessons: this.opts.journalStore?.recent(actionName) ?? [],
     };
+    writeJobSnapshot(this.ctx.jobsDir, j);
     const envelopePath = writeEnvelope(this.ctx.jobsDir, jobId, null, env);
     const midTurn = j.orchestratorSessionId && this.opts.sessionManager.isWorking(j.orchestratorSessionId)
       ? j.orchestratorSessionId : undefined;
@@ -3716,6 +3721,7 @@ export class WorkEngine {
       rejectedIterations: j.plan?.iterationsRejected,
       recentLessons: this.opts.journalStore?.recent(actionName) ?? [],
     };
+    writeJobSnapshot(this.ctx.jobsDir, j);
     const envelopePath = writeEnvelope(this.ctx.jobsDir, jobId, null, env);
     this.mutate(jobId, (jj) => this.appendEvent(
       { ...jj, reviewingStepId: completedStepId },
@@ -3851,6 +3857,7 @@ export class WorkEngine {
         }
         const catalog = this.buildActionCatalog({ kind: 'plannable' }, cur);
         if (catalog) updateEnvelopeCatalog(envelopePath, catalog);
+        writeJobSnapshot(this.ctx.jobsDir, cur);
         this.opts.sessionManager.spawnDetached(
           sessionId, cwd, { OUTPOST_ENVELOPE: envelopePath, JOB_ID: jobId }, 'default', runtime,
         );
@@ -3982,7 +3989,6 @@ export class WorkEngine {
 
   private appendEvent(j: JobRecord, evt: { kind: JobEventKind; who: JobEvent['who']; stepId?: string; body?: string }): JobRecord {
     const event: JobEvent = { id: this.ctx.newId(), at: this.ctx.now(), ...evt };
-    appendJobEvent(this.ctx.jobsDir, j.id, event);
     const events = [...(j.events ?? []), event];
     while (events.length > MAX_EVENTS_PER_JOB) events.shift();
     return { ...j, events };
