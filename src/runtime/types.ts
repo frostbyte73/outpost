@@ -213,7 +213,7 @@ export interface SessionInfo {
   // Projects view filter them out. Tracked in-memory on SessionManager; lost on
   // daemon restart (acceptable — these are short-lived sessions).
   kind?: SessionKind;
-  // Set from the durable session-meta sidecar for any session Outpost spawned to
+  // Set from the durable session metadata (outpost.db) for any session Outpost spawned to
   // run an action on the user's behalf (orchestrator, step, or action/skill edit).
   // 'action' vs a plain interactive 'session' drives the sessions-list tabs + badge.
   sessionClass?: 'action' | 'session';

@@ -47,7 +47,7 @@ src/
     screenshots.ts         # GET /api/screenshots/:name — outpost-screenshot's default outputs, by exact name only
     mockups.ts             # GET …/steps/:stepId/mockup/<screen>.{png,html} — a matrix cell, or the sandboxed click-through
   session/               # session lifecycle
-    session-{manager,store}.ts, stream-json.ts, event-log.ts, attachments.ts
+    session-{manager,store,meta-store}.ts, interactive-store.ts, stream-json.ts, event-log.ts, attachments.ts
   work/                  # job orchestration
     engine.ts, work-{queue,types}.ts, envelope.ts, reconcile.ts, write-draft{,-runner}.ts
     orchestrated-runner.ts # the controller loop's runtime (see [controller-loop.md](controller-loop.md))

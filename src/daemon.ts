@@ -8,6 +8,7 @@ import { loadRuntimePermissionGroups } from './permissions/permission-groups-loa
 import { ProjectRegistry } from './storage/project-registry.js';
 import { ApprovalQueue } from './permissions/approvals.js';
 import { SessionStore } from './session/session-store.js';
+import { SessionMetaStore, sessionMetaImport } from './session/session-meta-store.js';
 import { SessionManager } from './session/session-manager.js';
 import { SessionShell } from './session/shell-exec.js';
 import { Server } from './server.js';
@@ -49,7 +50,7 @@ import { CompositeTranscripts } from './runtime/transcripts.js';
 import { mergeMcpServers } from './integrations/mcp-config.js';
 import { pruneNdjsonLogs } from './runtime/event-ndjson.js';
 import { ActionsStore } from './storage/actions-store.js';
-import { InteractiveStore } from './session/interactive-store.js';
+import { InteractiveStore, interactiveImport } from './session/interactive-store.js';
 import { ActionRegistry } from './actions/index.js';
 import { actionDirFor } from './actions/registry.js';
 import type { PermissionGroupMap } from './actions/types.js';
@@ -229,7 +230,8 @@ async function main() {
     console.error(`[store] ${(err as Error).message}`);
     process.exit(1);
   }
-  runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR), jobsImport(RUNTIME_DIR)]);
+  runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR), jobsImport(RUNTIME_DIR),
+    sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -359,7 +361,7 @@ async function main() {
   let captureRoundSnapshot: (sessionId: string, env: Record<string, string>) => void = () => {};
   let noteRoundOutput: (tool: string, args: Record<string, unknown>) => void = () => {};
   const actionsStore = new ActionsStore(join(RUNTIME_DIR, 'actions.json'));
-  const interactive = new InteractiveStore(join(RUNTIME_DIR, 'interactive-sessions.json'));
+  const interactive = new InteractiveStore(store.db);
   const permissionGroups = loadRuntimePermissionGroups(PERMISSION_GROUPS_PATH, PERMISSION_GROUPS_SEEDED_PATH, permissionGroupsDefault as PermissionGroupMap);
   // Seed the bundled action defaults into ~/.outpost/actions before the registry
   // reads it — user-modified action dirs are left alone, so LiveKit-specific edits
@@ -422,7 +424,7 @@ async function main() {
       .map((t) => ({ root: t.root, reader: t })), new JsonlTranscripts(join(RUNTIME_DIR, 'transcripts'))),
     registry: projectRegistry,
     worktreeManager,
-    sessionMetaDir: join(RUNTIME_DIR, 'session-meta'),
+    meta: new SessionMetaStore(store.db),
     runtimeDir: RUNTIME_DIR,
     runtimeLogDir,
   });

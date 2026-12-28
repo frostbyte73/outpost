@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionManager } from '../../src/session/session-manager.js';
 import { SessionStore } from '../../src/session/session-store.js';
+import { SessionMetaStore } from '../../src/session/session-meta-store.js';
+import { dbFor } from './helpers/scratch-db.js';
 import { ClaudeTranscripts } from '../../src/runtime/claude/transcripts.js';
 import { RuntimeRegistry } from '../../src/runtime/registry.js';
 import { CompositeTranscripts } from '../../src/runtime/transcripts.js';
@@ -35,7 +37,7 @@ const STEP_ENV = {
 
 function newManager() {
   const dir = mkdtempSync(join(tmpdir(), 'outpost-spawn-env-'));
-  const store = new SessionStore({ transcripts: new ClaudeTranscripts(join(dir, 'projects')), sessionMetaDir: join(dir, 'session-meta') });
+  const store = new SessionStore({ transcripts: new ClaudeTranscripts(join(dir, 'projects')) });
   const manager = new SessionManager({ runtimes: new RuntimeRegistry(runtime), sessionStore: store });
   return { manager, store, cwd: dir };
 }
@@ -171,7 +173,7 @@ it('continues one transcript across a cold runtime switch and a return to Claude
   const reopen = () => {
     const store = new SessionStore({
       transcripts: new CompositeTranscripts(claude, [{ root: codex.root, reader: codex }]),
-      sessionMetaDir: join(cwd, 'meta'),
+      meta: new SessionMetaStore(dbFor(cwd)),
     });
     return { store, manager: new SessionManager({ runtimes: registry, sessionStore: store }) };
   };

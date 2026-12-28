@@ -65,23 +65,42 @@ export class OutpostDb {
 export interface LegacyImport<T> {
   store: string;
   files: string[];
+  // A failed fatal import stops boot instead of retrying next boot with the store started empty.
+  fatal?: boolean;
+  // Leave out a file that can't be read rather than failing the whole import.
+  skipUnreadable?: boolean;
   parse(raw: Map<string, string>): T;
   insert(tx: OutpostDb, data: T): void;
+}
+
+function readPresent(imp: LegacyImport<unknown>): Map<string, string> {
+  const raw = new Map<string, string>();
+  for (const path of imp.files.filter((f) => existsSync(f))) {
+    try {
+      raw.set(path, readFileSync(path, 'utf8'));
+    } catch (err) {
+      if (!imp.skipUnreadable) throw err;
+      console.warn(`[store] import ${imp.store}: skipping ${path}: ${(err as Error).message}`);
+    }
+  }
+  return raw;
 }
 
 export function runImports(db: OutpostDb, imports: LegacyImport<any>[]): void {
   for (const imp of imports) {
     if (db.get('SELECT 1 FROM imports WHERE store = ?', [imp.store])) continue;
-    const present = imp.files.filter((f) => existsSync(f));
     try {
-      const data = present.length ? imp.parse(new Map(present.map((p) => [p, readFileSync(p, 'utf8')]))) : undefined;
+      const raw = readPresent(imp);
+      const data = raw.size ? imp.parse(raw) : undefined;
       db.write((tx) => {
-        if (present.length) imp.insert(tx, data);
-        tx.run('INSERT INTO imports (store, files, imported_at) VALUES (?, ?, ?)', [imp.store, JSON.stringify(present), Date.now()]);
+        if (raw.size) imp.insert(tx, data);
+        tx.run('INSERT INTO imports (store, files, imported_at) VALUES (?, ?, ?)', [imp.store, JSON.stringify([...raw.keys()]), Date.now()]);
       });
     } catch (err) {
       if (err instanceof LeaseLost) throw err;
-      console.warn(`[store] import ${imp.store} failed: ${(err as Error).message}; files left in place, retrying next boot`);
+      const message = (err as Error).message;
+      if (imp.fatal) throw new Error(`import ${imp.store} failed; boot stopped, legacy files left in place: ${message}`, { cause: err });
+      console.warn(`[store] import ${imp.store} failed: ${message}; files left in place, retrying next boot`);
     }
   }
 }

@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -49,6 +49,34 @@ describe('runImports', () => {
     runImports(db, [preferencesImport(dir)]);
     expect(new PreferencesStore(db).get()).toEqual({ theme: 'ink' });
   });
+
+  it('stops at a failed fatal import without recording it or running the imports after it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-import-fatal-'));
+    const { db } = await boot(dir);
+    writeFileSync(join(dir, 'fatal.json'), '{}');
+    writeFileSync(join(dir, 'preferences.json'), '{"theme": "ink"}');
+    const fatal = { store: 'fatal', files: [join(dir, 'fatal.json')], fatal: true,
+      parse: () => { throw new Error('unreadable'); }, insert: () => {} };
+
+    expect(() => runImports(db, [fatal, preferencesImport(dir)])).toThrow('unreadable');
+    expect(db.all('SELECT store FROM imports')).toEqual([]);
+  });
+
+  it('skips a file it cannot read when skipUnreadable is set, still recording the import', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-import-skip-'));
+    const { db } = await boot(dir);
+    const good = join(dir, 'good.json');
+    const dirNamedJson = join(dir, 'dir.json');
+    writeFileSync(good, '{}');
+    mkdirSync(dirNamedJson);
+    let parsed: string[] = [];
+    const imp = { store: 'skip', files: [good, dirNamedJson], fatal: true, skipUnreadable: true,
+      parse: (raw: Map<string, string>) => { parsed = [...raw.keys()]; }, insert: () => {} };
+
+    runImports(db, [imp]);
+    expect(parsed).toEqual([good]);
+    expect(db.get('SELECT files FROM imports WHERE store = ?', ['skip'])).toEqual({ files: JSON.stringify([good]) });
+  });
 });
 
 describe('migration backup', () => {
@@ -59,7 +87,7 @@ describe('migration backup', () => {
 
     first.db.write((tx) => {
       tx.run('DELETE FROM schema_migrations WHERE version >= 2');
-      for (const t of ['imports', 'preferences', 'session_seen', 'session_seen_meta', 'jobs', 'job_events', 'jobs_meta']) tx.run(`DROP TABLE ${t}`);
+      for (const t of ['imports', 'preferences', 'session_seen', 'session_seen_meta', 'jobs', 'job_events', 'jobs_meta', 'session_meta', 'interactive_sessions']) tx.run(`DROP TABLE ${t}`);
     });
     await first.backend.close();
     open.splice(0);
@@ -69,7 +97,7 @@ describe('migration backup', () => {
     expect(bak.prepare('SELECT max(version) AS v FROM schema_migrations').get()).toEqual({ v: 1 });
     expect(bak.prepare("SELECT 1 FROM sqlite_master WHERE name = 'preferences'").get()).toBeUndefined();
     bak.close();
-    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 3 });
+    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 4 });
   });
 });
 

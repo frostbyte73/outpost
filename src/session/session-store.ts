@@ -1,6 +1,8 @@
-import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, renameSync, rmSync, existsSync } from 'node:fs';
+import { statSync, rmSync, existsSync } from 'node:fs';
 import { uploadsRootFor } from './attachments.js';
 import { join } from 'node:path';
+import { LeaseLost, openScratchDb } from '../db/store.js';
+import { SessionMetaStore, type SegmentedHistory, type SessionMeta, type TranscriptSegment } from './session-meta-store.js';
 import { removeNdjsonLogs } from '../runtime/event-ndjson.js';
 import { hasClaudeUserRecord } from '../runtime/claude/transcript-parse.js';
 import { firstCwdInJsonl } from '../runtime/claude/transcript-scan.js';
@@ -15,23 +17,7 @@ import {
 // Active worktrees are exempt so long-running branches don't vanish at the 7d mark.
 const AUTO_ARCHIVE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
-export interface TranscriptSegment {
-  id: string;
-  runtime: RuntimeId;
-  projectDir: string;
-  nativeId?: string;
-  seedPending?: boolean;
-  seedToken?: string;
-  seedAttempt?: 'admitted' | 'accepted' | 'rejected';
-  retiredSeedTokens?: string[];
-}
-
-interface SegmentedHistory {
-  cwd: string;
-  title: string;
-  switchedAt: number;
-  segments: TranscriptSegment[];
-}
+export type { TranscriptSegment } from './session-meta-store.js';
 
 export function segmentItem(item: CanonicalItem, logicalId: string, segmentId: string): CanonicalItem {
   if (segmentId === logicalId) return item;
@@ -57,7 +43,7 @@ export class SessionStore {
   private readonly transcripts: TranscriptReader;
   private readonly registry: ProjectRegistry | undefined;
   private readonly worktreeManager: WorktreeManager | undefined;
-  private readonly sessionMetaDir: string | undefined;
+  private readonly meta: SessionMetaStore;
   private readonly runtimeDir: string | undefined;
   private readonly runtimeLogDir: string | undefined;
   // Never invalidated within a daemon lifetime — restart picks up new git inits.
@@ -67,14 +53,14 @@ export class SessionStore {
     transcripts: TranscriptReader;
     registry?: ProjectRegistry;
     worktreeManager?: WorktreeManager;
-    sessionMetaDir?: string;
+    meta?: SessionMetaStore;
     runtimeDir?: string;
     runtimeLogDir?: string;
   }) {
     this.transcripts = opts.transcripts;
     this.registry = opts.registry;
     this.worktreeManager = opts.worktreeManager;
-    this.sessionMetaDir = opts.sessionMetaDir;
+    this.meta = opts.meta ?? new SessionMetaStore(openScratchDb());
     this.runtimeDir = opts.runtimeDir;
     this.runtimeLogDir = opts.runtimeLogDir;
   }
@@ -95,8 +81,7 @@ export class SessionStore {
   }
 
   private readCustomTitle(id: string): string | null {
-    const title = this.readSessionMeta(id)?.customTitle;
-    return typeof title === 'string' && title ? title : null;
+    return this.readSessionMeta(id)?.customTitle || null;
   }
 
   // The per-session vars the daemon spawned this session with (`OUTPOST_ENVELOPE` and its
@@ -109,8 +94,7 @@ export class SessionStore {
   }
 
   readSpawnEnv(id: string): Record<string, string> | null {
-    const env = this.readSessionMeta(id)?.spawnEnv;
-    return env && typeof env === 'object' ? env as Record<string, string> : null;
+    return this.readSessionMeta(id)?.spawnEnv ?? null;
   }
 
   // Extra system prompt for a session the daemon seeded with context (a wait-step session).
@@ -120,8 +104,7 @@ export class SessionStore {
   }
 
   readSystemPrompt(id: string): string | null {
-    const text = this.readSessionMeta(id)?.systemPrompt;
-    return typeof text === 'string' ? text : null;
+    return this.readSessionMeta(id)?.systemPrompt ?? null;
   }
 
   // The harness a session runs on, fixed at first spawn so a respawn never switches it.
@@ -131,7 +114,7 @@ export class SessionStore {
 
   readRuntime(id: string): RuntimeId | null {
     const meta = this.readSessionMeta(id);
-    const runtime = (meta?.history as SegmentedHistory | undefined)?.segments.at(-1)?.runtime ?? meta?.runtime;
+    const runtime = meta?.history?.segments.at(-1)?.runtime ?? meta?.runtime;
     return isRuntimeId(runtime) ? runtime : null;
   }
 
@@ -141,8 +124,7 @@ export class SessionStore {
   }
 
   readNativeSessionId(id: string): string | null {
-    const native = this.readSessionMeta(id)?.nativeSessionId;
-    return typeof native === 'string' ? native : null;
+    return this.readSessionMeta(id)?.nativeSessionId ?? null;
   }
 
   currentSegment(id: string): TranscriptSegment | undefined {
@@ -181,39 +163,31 @@ export class SessionStore {
   }
 
   private readHistory(id: string): SegmentedHistory | undefined {
-    return this.readSessionMeta(id)?.history as SegmentedHistory | undefined;
+    return this.readSessionMeta(id)?.history;
   }
 
-  // Both writers own their own keys of one shared sidecar, and the action stamp lands right
-  // after the spawn — a whole-file write from either would drop the other's.
-  private mergeSessionMeta(sessionId: string, fields: Record<string, unknown>, required = false): void {
-    if (!this.sessionMetaDir || !/^[\w-]+$/.test(sessionId)) {
+  // A `required` write throws; the others are best-effort so a spawn-time stamp never fails a spawn.
+  private mergeSessionMeta(sessionId: string, fields: Partial<SessionMeta>, required = false): void {
+    if (!/^[\w-]+$/.test(sessionId)) {
       if (required) throw new Error('Session history metadata is unavailable');
       return;
     }
     try {
-      mkdirSync(this.sessionMetaDir, { recursive: true, mode: 0o700 });
-      const path = join(this.sessionMetaDir, `${sessionId}.json`);
-      const tmp = `${path}.tmp.${process.pid}.${Date.now()}`;
-      writeFileSync(tmp, JSON.stringify({ ...this.readSessionMeta(sessionId), ...fields }), { mode: 0o600 });
-      renameSync(tmp, path);
+      this.meta.patch(sessionId, fields);
     } catch (error) {
+      if (error instanceof LeaseLost) throw error;
       if (required) throw new Error(`Writing session metadata for ${sessionId}: ${(error as Error).message}`, { cause: error });
+      console.warn(`[sessions] metadata write for ${sessionId} failed: ${(error as Error).message}`);
     }
   }
 
-  private readSessionMeta(id: string): Record<string, unknown> | null {
-    if (!this.sessionMetaDir || !/^[\w-]+$/.test(id)) return null;
-    try {
-      const parsed = JSON.parse(readFileSync(join(this.sessionMetaDir, `${id}.json`), 'utf8')) as unknown;
-      return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
-    } catch { return null; }
+  private readSessionMeta(id: string): SessionMeta | undefined {
+    return /^[\w-]+$/.test(id) ? this.meta.get(id) : undefined;
   }
 
   private readActionMeta(id: string): { action: string; title: string } | null {
-    const parsed = this.readSessionMeta(id);
-    if (typeof parsed?.action !== 'string') return null;
-    return { action: parsed.action, title: typeof parsed.title === 'string' ? parsed.title : '' };
+    const meta = this.readSessionMeta(id);
+    return meta?.action !== undefined ? { action: meta.action, title: meta.title ?? '' } : null;
   }
 
   private isGitRepo(cwd: string): boolean {
@@ -239,7 +213,7 @@ export class SessionStore {
       if (rec.worktreePath) knownWorktreePaths.add(rec.worktreePath);
     }
     const projects = this.transcripts.scanProjectDirs(knownWorktreePaths);
-    for (const [id, history] of this.segmentedHistories()) {
+    for (const [id, history] of this.meta.histories()) {
       const physicalIds = new Set(history.segments.map((segment) => segment.id));
       for (const project of projects) {
         project.sessions = project.sessions.filter((session) => !physicalIds.has(session.id));
@@ -460,21 +434,10 @@ export class SessionStore {
         if (existsSync(join(dir, `${segment.id}.jsonl`)) && !this.transcripts.deleteTranscript(dir, segment.id)) return false;
       }
     } else if (!this.transcripts.deleteTranscript(found.projectDir, id)) return false;
-    if (this.sessionMetaDir) rmSync(join(this.sessionMetaDir, `${id}.json`), { force: true });
     if (this.runtimeDir) rmSync(join(uploadsRootFor(this.runtimeDir), id), { recursive: true, force: true });
     if (this.runtimeLogDir) removeNdjsonLogs(this.runtimeLogDir, id);
+    this.meta.delete(id);
     return true;
-  }
-
-  private segmentedHistories(): [string, SegmentedHistory][] {
-    if (!this.sessionMetaDir) return [];
-    let files: string[];
-    try { files = readdirSync(this.sessionMetaDir); } catch { return []; }
-    return files.flatMap((file) => {
-      const id = /^([\w-]+)\.json$/.exec(file)?.[1];
-      const history = id && this.readHistory(id);
-      return id && history ? [[id, history]] : [];
-    });
   }
 
   private segmentedLocation(id: string, history: SegmentedHistory): SessionLocation {

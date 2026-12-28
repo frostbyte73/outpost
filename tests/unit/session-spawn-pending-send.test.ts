@@ -44,7 +44,7 @@ function setup() {
   }));
   const manager = new SessionManager({
     runtimes: new RuntimeRegistry(runtime),
-    sessionStore: new SessionStore({ transcripts: new ClaudeTranscripts(join(dir, 'projects')), sessionMetaDir: join(dir, 'session-meta') }),
+    sessionStore: new SessionStore({ transcripts: new ClaudeTranscripts(join(dir, 'projects')) }),
     worktreeManager: { get: () => undefined, create } as never,
   });
   const attach = () => {

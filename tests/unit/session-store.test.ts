@@ -78,7 +78,6 @@ describe('SessionStore', () => {
   it('stamps action sessions from the session-meta sidecar (title + class override the transcript)', () => {
     const root = mkdtempSync(join(tmpdir(), 'sstest-action-root-'));
     const proj = join(root, '-test-action');
-    const metaDir = mkdtempSync(join(tmpdir(), 'sstest-action-meta-'));
     mkdirSync(proj);
     const tmp = tmpdir();
     // Orchestrator sessions kick off with a bare `/meta.orchestrate <uuid>` turn, so the
@@ -92,7 +91,7 @@ describe('SessionStore', () => {
       join(proj, 'sess-plain.jsonl'),
       JSON.stringify({ type: 'user', cwd: tmp, message: { content: 'poke around the repo' } }) + '\n',
     );
-    const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), sessionMetaDir: metaDir });
+    const store = new SessionStore({ transcripts: new ClaudeTranscripts(root) });
     store.writeActionMeta('sess-orch', { action: 'meta.orchestrate', title: 'Ship the login flow' });
 
     const sessions = store.listProjects()[0]!.sessions;
@@ -109,14 +108,13 @@ describe('SessionStore', () => {
   it('a user-set title wins over the action stamp and the transcript, and clearing it restores them', () => {
     const root = mkdtempSync(join(tmpdir(), 'sstest-rename-root-'));
     const proj = join(root, '-test-rename');
-    const metaDir = mkdtempSync(join(tmpdir(), 'sstest-rename-meta-'));
     mkdirSync(proj);
     const tmp = tmpdir();
     writeFileSync(join(proj, 'sess-plain.jsonl'),
       JSON.stringify({ type: 'user', cwd: tmp, message: { content: 'poke around the repo' } }) + '\n');
     writeFileSync(join(proj, 'sess-orch.jsonl'),
       JSON.stringify({ type: 'user', cwd: tmp, message: { content: 'orchestrate' } }) + '\n');
-    const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), sessionMetaDir: metaDir });
+    const store = new SessionStore({ transcripts: new ClaudeTranscripts(root) });
     store.writeActionMeta('sess-orch', { action: 'meta.orchestrate', title: 'Ship the login flow' });
 
     store.writeCustomTitle('sess-plain', 'Repo tour');

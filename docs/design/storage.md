@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen and jobs have moved (jobs: D5). The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6) have moved. The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -39,7 +39,7 @@ The `Backend` shares the same `DatabaseSync` (so only one connection opens the f
 
 A store that used to be a JSON file exports a `LegacyImport` and registers it in `daemon.ts`'s `runImports` list:
 
-- `parse(raw)` gets the contents of every listed file that exists, and throws on anything it can't read whole. A throw logs, leaves the files alone and retries on the next boot; the store starts empty for that boot. `LeaseLost` is the exception: it propagates and stops boot.
+- `parse(raw)` gets the contents of every listed file that exists, and throws on anything it can't read whole. A throw logs, leaves the files alone and retries on the next boot; the store starts empty for that boot. `LeaseLost` is the exception: it propagates and stops boot. So does any failure of an import marked `fatal`, for a store whose writes before the import lands couldn't be reconciled with the files afterwards; its error names the store. A store with many independent files can set `skipUnreadable`, so a file that can't be read is left out with a warning instead of failing the import.
 - `insert(tx, data)` runs in the same `write` as the `imports` row recording it, so an import lands whole or not at all, and runs once. Use `INSERT OR IGNORE`: a value written after an earlier failed import is newer than the file's.
 - A store none of whose files exist records an import of nothing.
 - The JSON files are never modified or deleted. They stay as the backup.
@@ -55,6 +55,14 @@ A store that used to be a JSON file exports a `LegacyImport` and registers it in
 `jobFile(id)` is `jobs/<id>/orchestrator/job.json`, a snapshot `WorkEngine` writes beside the orchestrator envelope for the envelopes that carry `jobFile` (replan, step-review). It is a spawn-time copy, like the envelope's `currentSteps`, and `meta.orchestrate` `jq`s into it unchanged.
 
 The import (`jobsImport`) reads every `jobs/<id>.json`, `jobs/meta.json` and `jobs/<id>/events.jsonl`, applying `migrateJobRecord` once. Unlike D4's default it skips a job file or log line it can't parse instead of throwing: the file-backed queue never loaded those either, and one bad file would otherwise keep every job out on every boot. `delete` removes the rows and the `jobs/<id>/` envelope dir; a legacy `jobs/<id>.json` stays as the backup.
+
+## D6. Sessions
+
+`SessionMetaStore` (`src/session/session-meta-store.ts`) holds what used to be `session-meta/<id>.json`, in `session_meta` (`0004_sessions.sql`): one column per field (action stamp, custom title, runtime, native id, system prompt), with `spawn_env` and `history` as JSON text. Each writer upserts only its own columns, so the action stamp landing right after a spawn no longer races the spawn env on one shared file. `SessionStore` reads the store's cache, so `listProjects` no longer reads a file per session.
+
+`sessionMetaImport` skips a sidecar it can't parse, for the same reason as D5: the file store read one as absent. It is `fatal`: a daemon serving sessions while it was pending would write a default runtime, a history rebuilt without its earlier segments or a fresh native id, and no merge could tell those from values the user chose. So a failed import stops boot, and no `session_meta` row exists before the import is recorded. `interactive_sessions` holds `InteractiveStore`'s set and imports `interactive-sessions.json` per D4's default.
+
+Transcripts, event NDJSON, uploads and runtime logs are logs and stay files. `SessionStore.delete` removes the row; a legacy sidecar stays as the backup.
 
 ## Adding a store
 
