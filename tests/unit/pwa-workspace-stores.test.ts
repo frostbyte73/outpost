@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
 const PEER = 'https://peer.tail.ts.net';
 
@@ -106,5 +106,72 @@ describe('update store ensureFresh', () => {
     expect(statusGets()).toBe(2);
     expect(updateStore.get().error).toBe('apply failed');
     vi.unstubAllGlobals();
+  });
+});
+
+describe('daemon prefs store', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+  async function setup(fetchMock: (url: string, init?: RequestInit) => Promise<Response>) {
+    vi.resetModules();
+    vi.stubGlobal('fetch', vi.fn(fetchMock));
+    // @ts-expect-error PWA modules are plain JS.
+    const { backends, servingId, getBackend } = await import('../../src/pwa/state/backends.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { workspace } = await import('../../src/pwa/state/workspace.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { daemonPrefs } = await import('../../src/pwa/state/daemon-prefs.js');
+    backends.add({ origin: PEER });
+    const serving = servingId();
+    return { workspace, daemonPrefs, serving, servingOrigin: getBackend(serving).origin as string };
+  }
+
+  it('lands a save that settles after a workspace switch only in the backend it was made on', async () => {
+    let releasePatch: (() => void) | null = null;
+    const { workspace, daemonPrefs, serving, servingOrigin } = await setup(async (url, init) => {
+      if (init?.method === 'PATCH') {
+        await new Promise<void>((r) => { releasePatch = r; });
+        return json({});
+      }
+      return json({ launchConcurrency: url.startsWith(PEER) ? 7 : 3 });
+    });
+    await daemonPrefs.forBackend(serving).load();
+    await daemonPrefs.forBackend(PEER).load();
+
+    const saved = daemonPrefs.set('launchConcurrency', 4);
+    workspace.switchTo(PEER);
+    await vi.waitFor(() => expect(releasePatch).not.toBeNull());
+    releasePatch!();
+    expect(await saved).toBe(true);
+
+    expect(daemonPrefs.get().launchConcurrency).toBe(7);
+    expect(daemonPrefs.forBackend(serving).get().launchConcurrency).toBe(4);
+    const patchUrls = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([url]) => url);
+    expect(patchUrls).toEqual([`${servingOrigin}/api/preferences`]);
+  });
+
+  it('refuses a save before its daemon has answered, without a request', async () => {
+    const { daemonPrefs } = await setup(async () => json({}));
+    expect(await daemonPrefs.set('shellCommands', true)).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps a local save over a GET that was already in flight', async () => {
+    let gets = 0;
+    let releaseGet = () => {};
+    const { daemonPrefs } = await setup(async (_url, init) => {
+      if (init?.method === 'PATCH') return json({});
+      gets++;
+      if (gets === 2) await new Promise<void>((r) => { releaseGet = r; });
+      return json({ launchConcurrency: 3 });
+    });
+    await daemonPrefs.load();
+    const late = daemonPrefs.load();
+    expect(await daemonPrefs.set('launchConcurrency', 9)).toBe(true);
+    releaseGet();
+    await late;
+    expect(daemonPrefs.get().launchConcurrency).toBe(9);
   });
 });

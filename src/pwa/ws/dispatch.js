@@ -90,6 +90,7 @@ const BACKEND_SCOPED = new Set([
   'run_appended', 'schedules_changed', 'schedule_run_changed', 'schedule_draft_ready', 'schedule_draft_failed',
   'actions_changed', 'action_edit_activity', 'action_run_settled', 'action_revised',
   'claude_auth_failed', 'user_prs_changed', 'update_status', 'daemon_account_usage',
+  'launch_concurrency_changed',
 ]);
 
 // Entry point for notification-WS messages. No sid resolution — these are
@@ -520,8 +521,8 @@ const broadcastHandlers = {
     import('../state/library.js').then(({ library }) => library.forBackend(backendId)?.invalidateRevisions(msg.action));
   },
 
-  launch_concurrency_changed(msg) {
-    settings.applyLaunchConcurrency(msg.value);
+  launch_concurrency_changed(msg, backendId) {
+    import('../state/daemon-prefs.js').then(({ daemonPrefs }) => daemonPrefs.forBackend(backendId)?.applyRemote('launchConcurrency', msg.value));
   },
 
   // Governor state changed (a launch fired/parked/freed a slot) — carries no jobId,

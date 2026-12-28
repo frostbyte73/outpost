@@ -26,7 +26,7 @@ export const VALID_DEFAULT_MODELS = ['default', 'fable', 'opus', 'sonnet', 'haik
 // The command the DAEMON runs to open a checkout — it's the host that has the files, so
 // this is a binary on that machine, not a URL scheme this browser can handle. Kept in sync
 // with DEFAULT_EDITOR_COMMAND in src/git/open-in-editor.ts (the daemon's own fallback,
-// used until the client seeds this key).
+// used until a value is saved).
 export const DEFAULT_EDITOR_COMMAND = 'code';
 
 function loadTheme() {
@@ -50,22 +50,6 @@ function loadDefaultApprovalMode() {
 function loadDefaultModel() {
   const v = localStorage.getItem('cr:defaultModel');
   return VALID_DEFAULT_MODELS.includes(v) ? v : 'default';
-}
-function loadEditorCommand() {
-  const v = localStorage.getItem('cr:editorCommand');
-  return typeof v === 'string' && v.trim() ? v.trim() : DEFAULT_EDITOR_COMMAND;
-}
-function loadLaunchConcurrency() {
-  const v = Number(localStorage.getItem('cr:launchConcurrency'));
-  return Number.isInteger(v) && v >= 1 ? v : 5;
-}
-// Mirrors the daemon's own default (preferences-store.ts) — off until turned on. The mirror
-// only decides whether the composer treats `!` as a command; the daemon enforces it either way.
-function loadShellCommands() {
-  return localStorage.getItem('cr:shellCommands') === 'true';
-}
-function loadImproverAutoApply() {
-  return localStorage.getItem('cr:improverAutoApply') === 'true';
 }
 const DEFAULT_PR_REVIEW_INTAKE = { repos: [], reviewRequested: false };
 function validPrReviewIntake(v) {
@@ -98,10 +82,6 @@ const store = createStore({
   mode: loadMode(),
   defaultApprovalMode: loadDefaultApprovalMode(),
   defaultModel: loadDefaultModel(),
-  editorCommand: loadEditorCommand(),
-  launchConcurrency: loadLaunchConcurrency(),
-  shellCommands: loadShellCommands(),
-  improverAutoApply: loadImproverAutoApply(),
   prReviewIntake: loadPrReviewIntake(),
   prReviewers: loadPrReviewers(),
   preapprovalDefaults: loadObjectPref('cr:preapprovalDefaults'),
@@ -146,30 +126,6 @@ function applyDefaultModel(model) {
   try { localStorage.setItem('cr:defaultModel', model); } catch {}
   store.set((s) => (s.defaultModel === model ? s : { ...s, defaultModel: model }));
 }
-function applyEditorCommand(cmd) {
-  if (typeof cmd !== 'string') return;
-  const v = cmd.trim() || DEFAULT_EDITOR_COMMAND;
-  try { localStorage.setItem('cr:editorCommand', v); } catch {}
-  store.set((s) => (s.editorCommand === v ? s : { ...s, editorCommand: v }));
-}
-function applyLaunchConcurrency(n) {
-  if (!Number.isInteger(n) || n < 1) return;
-  try { localStorage.setItem('cr:launchConcurrency', String(n)); } catch {}
-  store.set((s) => (s.launchConcurrency === n ? s : { ...s, launchConcurrency: n }));
-}
-
-function applyShellCommands(v) {
-  if (typeof v !== 'boolean') return;
-  try { localStorage.setItem('cr:shellCommands', String(v)); } catch {}
-  store.set((s) => (s.shellCommands === v ? s : { ...s, shellCommands: v }));
-}
-
-function applyImproverAutoApply(v) {
-  if (typeof v !== 'boolean') return;
-  try { localStorage.setItem('cr:improverAutoApply', String(v)); } catch {}
-  store.set((s) => (s.improverAutoApply === v ? s : { ...s, improverAutoApply: v }));
-}
-
 function applyPrReviewIntake(v) {
   if (!validPrReviewIntake(v)) return;
   try { localStorage.setItem('cr:prReviewIntake', JSON.stringify(v)); } catch {}
@@ -197,10 +153,6 @@ register({ key: 'theme', apply: applyTheme, current: () => store.get().theme });
 register({ key: 'mode', apply: applyMode, current: () => store.get().mode });
 register({ key: 'defaultApprovalMode', apply: applyDefaultApprovalMode, current: () => store.get().defaultApprovalMode });
 register({ key: 'defaultModel', apply: applyDefaultModel, current: () => store.get().defaultModel });
-register({ key: 'editorCommand', apply: applyEditorCommand, current: () => store.get().editorCommand });
-register({ key: 'launchConcurrency', apply: applyLaunchConcurrency, current: () => store.get().launchConcurrency });
-register({ key: 'shellCommands', apply: applyShellCommands, current: () => store.get().shellCommands });
-register({ key: 'improverAutoApply', apply: applyImproverAutoApply, current: () => store.get().improverAutoApply });
 register({ key: 'prReviewIntake', apply: applyPrReviewIntake, current: () => store.get().prReviewIntake });
 register({ key: 'prReviewers', apply: applyPrReviewers, current: () => store.get().prReviewers });
 register({ key: 'preapprovalDefaults', apply: applyPreapprovalDefaults, current: () => store.get().preapprovalDefaults });
@@ -226,22 +178,6 @@ export const settings = {
   setDefaultModel(model) {
     applyDefaultModel(model);
     push('defaultModel', store.get().defaultModel);
-  },
-  setEditorCommand(cmd) {
-    applyEditorCommand(cmd);
-    push('editorCommand', store.get().editorCommand);
-  },
-  setLaunchConcurrency(n) {
-    applyLaunchConcurrency(n);
-    push('launchConcurrency', store.get().launchConcurrency);
-  },
-  setShellCommands(v) {
-    applyShellCommands(!!v);
-    push('shellCommands', store.get().shellCommands);
-  },
-  setImproverAutoApply(v) {
-    applyImproverAutoApply(!!v);
-    push('improverAutoApply', store.get().improverAutoApply);
   },
   setPrReviewIntake(v) {
     applyPrReviewIntake(v);
@@ -269,7 +205,6 @@ export const settings = {
     if (!ok) applyPreapprovalPresets(prev);
     return ok;
   },
-  applyLaunchConcurrency,
   setAcceptEdits(v) {
     store.set((s) => ({ ...s, acceptEdits: !!v }));
   },

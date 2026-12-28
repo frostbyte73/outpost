@@ -1,4 +1,5 @@
 import { escapeHtml } from '../../util.js';
+import { daemonPrefsNote } from '../../vm/settings.js';
 
 // The chrome every Settings detail pane shares — title, lede, and the section blocks stacked
 // under it. Lives apart from index.js so a section rendered from another directory (the
@@ -23,4 +24,15 @@ export function block(body, heading, contentHtml) {
   section.innerHTML = `<h3 class="o-microhead">${escapeHtml(heading)}</h3>${contentHtml}`;
   body.appendChild(section);
   return section;
+}
+
+export const DAEMON_NOTE_HTML = '<p class="settings-note" data-role="daemon-note" hidden></p>';
+
+// Disables a daemon-owned setting's controls until its own daemon has answered, and says why.
+export function paintDaemonGate(section, prefs, controls) {
+  for (const el of controls) el.disabled = !prefs.loaded;
+  const note = section.querySelector('[data-role="daemon-note"]');
+  const text = daemonPrefsNote(prefs);
+  note.hidden = !text;
+  note.textContent = text ?? '';
 }

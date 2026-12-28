@@ -246,6 +246,12 @@ export function improverAgreementRows(a) {
   ];
 }
 
+// Note under a setting the daemon owns: null once its own daemon has answered.
+export function daemonPrefsNote({ loaded, err }) {
+  if (loaded) return null;
+  return err ? `Couldn't reach this daemon: ${err}` : 'Loading from this daemon…';
+}
+
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 // One-line summary of GET /api/update for the Updates section.

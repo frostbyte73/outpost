@@ -922,6 +922,7 @@ function hydrateBackend(id) {
 }
 function loadSurfaceStores(id, runFilters) {
   import('./state/update.js').then(({ updateStore }) => updateStore.forBackend(id)?.ensureFresh());
+  import('./state/daemon-prefs.js').then(({ daemonPrefs }) => daemonPrefs.forBackend(id)?.load());
   import('./state/runs.js').then(({ runs }) => runs.forBackend(id)?.load(runFilters));
   import('./state/schedules.js').then(({ schedulesStore }) => schedulesStore.forBackend(id)?.load());
   // A proposal posted before this tab opened fires no actions_changed, and the cockpit counts pending ones.

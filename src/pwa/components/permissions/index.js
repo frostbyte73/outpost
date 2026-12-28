@@ -1,5 +1,5 @@
-import { detailShell, block } from '../settings-surface/detail-shell.js';
-import { settings } from '../../state/settings.js';
+import { detailShell, block, DAEMON_NOTE_HTML, paintDaemonGate } from '../settings-surface/detail-shell.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
 import { renderGroupsBlock } from './groups.js';
 import { renderPendingBlock } from './pending.js';
 import { renderGrantsBlock } from './grants.js';
@@ -21,19 +21,23 @@ export function renderPermissions(mount) {
       <button type="button" data-value="on">On</button>
     </div>
     <p class="settings-note">Lets <code>!command</code> in a session composer run in that session's working directory, as you — no allowlist, no approval card. Output shows in the transcript and rides into your next message so Claude sees it. Anyone who can reach this PWA can use it.</p>
+    ${DAEMON_NOTE_HTML}
   `);
   function paintShell() {
-    const on = settings.get().shellCommands;
-    for (const btn of shellSection.querySelectorAll('button[data-value]')) {
-      btn.classList.toggle('active', btn.dataset.value === (on ? 'on' : 'off'));
+    const p = daemonPrefs.get();
+    const buttons = shellSection.querySelectorAll('button[data-value]');
+    paintDaemonGate(shellSection, p, buttons);
+    for (const btn of buttons) {
+      btn.classList.toggle('active', btn.dataset.value === (p.shellCommands ? 'on' : 'off'));
     }
   }
   shellSection.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-value]');
-    if (btn) settings.setShellCommands(btn.dataset.value === 'on');
+    if (btn) daemonPrefs.set('shellCommands', btn.dataset.value === 'on');
   });
+  void daemonPrefs.ensureLoaded();
   paintShell();
-  const unsubShell = settings.subscribe(paintShell);
+  const unsubShell = daemonPrefs.subscribe(paintShell);
 
   const groupsSection = block(body, 'Permission groups', '<div class="permgroup-list"></div>');
   const pendingSection = block(body, 'Pending classifications',

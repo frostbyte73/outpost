@@ -20,7 +20,7 @@ import { approvals } from '../../state/approvals.js';
 import { subagents } from '../../state/subagents.js';
 import { conn } from '../../state/conn.js';
 import { usage } from '../../state/usage.js';
-import { settings } from '../../state/settings.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
 import { nav } from '../../state/nav.js';
 import { keymap } from '../../state/keymap.js';
 import { formatCombo } from '../../utils/hotkey.js';
@@ -29,6 +29,7 @@ import {
   openAgentsForSession,
   openDiffForSession,
   promoteSessionToJob,
+  showStatusToast,
 } from '../../app-bridge.js';
 import { escapeHtml } from './html.js';
 import { reconcileKeyedRows, resetKeyedRows, setHtmlIfChanged } from '../../utils/keyed-rows.js';
@@ -606,7 +607,15 @@ function wireComposer(dom, sessionId, paletteState) {
     if (!text && !hasReadyAttachments(sessionId)) return;
     // Only special while the preference is on — otherwise a message that happens to open
     // with "!" is a message, not a swallowed command. The daemon refuses either way.
-    if (text.startsWith('!') && settings.get().shellCommands) { runShell(text.slice(1).trim()); return; }
+    if (text.startsWith('!') && !daemonPrefs.get().loaded) {
+      void daemonPrefs.ensureLoaded();
+      const { err } = daemonPrefs.get();
+      showStatusToast(err
+        ? `Not sent: couldn't check whether this daemon allows ! commands (${err})`
+        : 'Not sent: still checking whether this daemon allows ! commands — try again in a moment');
+      return;
+    }
+    if (text.startsWith('!') && daemonPrefs.get().shellCommands) { runShell(text.slice(1).trim()); return; }
     const attached = attachments.take();
     const wire = attached.map(wireAttachment);
     const clientId = crypto.randomUUID();
@@ -978,11 +987,11 @@ export function mountSessionView(mount, sessionId, meta = {}) {
   // Its own subscriber rather than a line in paint(): the only settings change this view
   // cares about is one attribute, and paint() rewrites the whole transcript.
   const paintPlaceholder = () => {
-    dom.composer.dataset.placeholder = settings.get().shellCommands
+    dom.composer.dataset.placeholder = daemonPrefs.get().shellCommands
       ? 'Type a message, or ! to run a command…'
       : 'Type a message…';
   };
-  const unsubSettings = settings.subscribe(paintPlaceholder);
+  const unsubSettings = daemonPrefs.subscribe(paintPlaceholder);
   paintPlaceholder();
   paint();
   paintAgents();

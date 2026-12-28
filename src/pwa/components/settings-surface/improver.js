@@ -1,8 +1,8 @@
 import { escapeHtml } from '../../util.js';
-import { settings } from '../../state/settings.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
 import { actionsApi } from '../../net/actions.js';
 import { improverAgreementRows } from '../../vm/settings.js';
-import { detailShell, block } from './detail-shell.js';
+import { detailShell, block, DAEMON_NOTE_HTML, paintDaemonGate } from './detail-shell.js';
 
 export function renderImprover(mount) {
   const body = detailShell(
@@ -16,19 +16,22 @@ export function renderImprover(mount) {
       <button type="button" data-value="on">On</button>
     </div>
     <p class="settings-note">On: a passing eval installs the revision without asking, and a failing one is dropped. Either way it shows in the skill's History, where an auto-applied revision can be undone. The orchestrators and the improver itself always wait for you.</p>
+    ${DAEMON_NOTE_HTML}
   `);
   const tally = block(body, 'Shadow agreement', '<div class="settings-loading">Loading…</div>');
 
   function paint() {
-    const on = settings.get().improverAutoApply;
-    for (const btn of toggle.querySelectorAll('button[data-value]')) {
-      btn.classList.toggle('active', btn.dataset.value === (on ? 'on' : 'off'));
+    const p = daemonPrefs.get();
+    const buttons = toggle.querySelectorAll('button[data-value]');
+    paintDaemonGate(toggle, p, buttons);
+    for (const btn of buttons) {
+      btn.classList.toggle('active', btn.dataset.value === (p.improverAutoApply ? 'on' : 'off'));
     }
   }
 
   toggle.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-value]');
-    if (btn) settings.setImproverAutoApply(btn.dataset.value === 'on');
+    if (btn) daemonPrefs.set('improverAutoApply', btn.dataset.value === 'on');
   });
 
   actionsApi.evalAgreement().then((a) => {
@@ -41,6 +44,7 @@ export function renderImprover(mount) {
     tally.innerHTML = `<h3 class="o-microhead">Shadow agreement</h3><p class="settings-note">${escapeHtml(err.message)}</p>`;
   });
 
+  void daemonPrefs.ensureLoaded();
   paint();
-  return settings.subscribe(paint);
+  return daemonPrefs.subscribe(paint);
 }

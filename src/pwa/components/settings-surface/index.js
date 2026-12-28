@@ -21,13 +21,14 @@ import { sessions } from '../../state/sessions.js';
 import { usage } from '../../state/usage.js';
 import { grantsStore, mcpHasWarning, pendingHasWarning, claudeAuthHasWarning } from '../../state/grants.js';
 import { settingsSections } from '../../vm/settings.js';
+import { daemonPrefs } from '../../state/daemon-prefs.js';
 import { renderMcp } from './mcp.js';
 import { renderRuntimes } from './runtimes.js';
 import { renderThemeGrid, renderModeToggle } from '../theme-picker.js';
 import { mountPushSection } from '../push/index.js';
 import { renderPermissions } from '../permissions/index.js';
 import { emptyState } from '../shell/placeholder.js';
-import { detailShell, block } from './detail-shell.js';
+import { detailShell, block, DAEMON_NOTE_HTML, paintDaemonGate } from './detail-shell.js';
 import { renderHotkeys } from './hotkeys.js';
 import { renderPrReviews } from './pr-reviews.js';
 import { renderPreapprovalDefaults } from './preapprovals.js';
@@ -198,6 +199,7 @@ function renderModelDefaults(mount) {
       <input class="settings-row-input" id="settings-launch-concurrency" type="number" min="1" step="1" inputmode="numeric" />
     </div>
     <p class="settings-note">The most jobs run at once while usage is light. Past half of the 5h or 7d limit, slots taper down to 1 at the limit.</p>
+    ${DAEMON_NOTE_HTML}
   `);
 
   function paintModel() {
@@ -216,10 +218,12 @@ function renderModelDefaults(mount) {
   }
   const concurrencyInput = concurrencySection.querySelector('#settings-launch-concurrency');
   function paintConcurrency() {
+    const p = daemonPrefs.get();
+    paintDaemonGate(concurrencySection, p, [concurrencyInput]);
     // Skip while the field has focus so a live broadcast from another device
     // doesn't clobber keystrokes mid-edit here.
     if (document.activeElement === concurrencyInput) return;
-    concurrencyInput.value = String(settings.get().launchConcurrency);
+    concurrencyInput.value = String(p.launchConcurrency);
   }
 
   modelSection.addEventListener('click', (e) => {
@@ -232,15 +236,19 @@ function renderModelDefaults(mount) {
   });
   concurrencyInput.addEventListener('change', () => {
     const n = Number(concurrencyInput.value);
-    if (Number.isInteger(n) && n >= 1) settings.setLaunchConcurrency(n);
-    else concurrencyInput.value = String(settings.get().launchConcurrency);
+    if (Number.isInteger(n) && n >= 1) daemonPrefs.set('launchConcurrency', n);
+    else concurrencyInput.value = String(daemonPrefs.get().launchConcurrency);
   });
 
+  concurrencyInput.addEventListener('blur', paintConcurrency);
+
+  void daemonPrefs.ensureLoaded();
   paintModel();
   paintApproval();
   paintConcurrency();
-  const unsub = settings.subscribe(() => { paintModel(); paintApproval(); paintConcurrency(); });
-  return unsub;
+  const unsubSettings = settings.subscribe(() => { paintModel(); paintApproval(); });
+  const unsubPrefs = daemonPrefs.subscribe(paintConcurrency);
+  return () => { unsubSettings(); unsubPrefs(); };
 }
 
 // ── External editor ────────────────────────────────────────────────────
@@ -261,13 +269,16 @@ function renderEditor(mount) {
         spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="${escapeHtml(DEFAULT_EDITOR_COMMAND)}" />
     </div>
     <p class="settings-note">The checkout path is appended as the last argument, so flags belong here (<code>code --new-window</code>). Run without a shell — no pipes, no substitution. If the launcher isn't on the daemon's PATH, give an absolute path.</p>
+    ${DAEMON_NOTE_HTML}
   `);
 
   const input = section.querySelector('#settings-editor-command');
   function paint() {
+    const p = daemonPrefs.get();
+    paintDaemonGate(section, p, [input, ...section.querySelectorAll('[data-role="editor-presets"] button')]);
     // Same reason as the concurrency field: never overwrite what's being typed here.
     if (document.activeElement === input) return;
-    input.value = settings.get().editorCommand ?? DEFAULT_EDITOR_COMMAND;
+    input.value = p.editorCommand;
     const current = input.value.trim();
     for (const btn of section.querySelectorAll('[data-role="editor-presets"] button')) {
       btn.classList.toggle('active', btn.dataset.value === current);
@@ -276,13 +287,14 @@ function renderEditor(mount) {
 
   section.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-role="editor-presets"] button');
-    if (btn?.dataset.value) settings.setEditorCommand(btn.dataset.value);
+    if (btn?.dataset.value) daemonPrefs.set('editorCommand', btn.dataset.value);
   });
-  input.addEventListener('change', () => { settings.setEditorCommand(input.value); });
+  input.addEventListener('change', () => { daemonPrefs.set('editorCommand', input.value.trim() || DEFAULT_EDITOR_COMMAND); });
   input.addEventListener('blur', paint);
 
+  void daemonPrefs.ensureLoaded();
   paint();
-  return settings.subscribe(paint);
+  return daemonPrefs.subscribe(paint);
 }
 
 // ── Projects ───────────────────────────────────────────────────────────
