@@ -145,7 +145,7 @@ describe('write.add-project effective allowlist', () => {
       'cat "$OUTPOST_ENVELOPE"',
       'gh repo view livekit/unified-testing --json nameWithOwner,defaultBranchRef,isPrivate,url',
       'gh auth status',
-      'cat ~/.outpost/projects.json',
+      'curl -s "$OUTPOST_API_URL/api/projects"',
       'git -C /Users/testuser/livekit rev-parse --show-toplevel',
       `git -C ${DEST} remote get-url origin`,
       'mkdir -p /Users/testuser/livekit',

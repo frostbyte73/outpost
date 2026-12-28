@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, statSync, createReadStream, writeFileSync, renameSync, readdirSync, readFileSync } from 'node:fs';
 import { Allowlist, type AllowlistConfig } from './permissions/allowlist.js';
 import { loadRuntimePermissionGroups } from './permissions/permission-groups-loader.js';
-import { ProjectRegistry } from './storage/project-registry.js';
+import { ProjectRegistry, projectsImport } from './storage/project-registry.js';
 import { ApprovalQueue } from './permissions/approvals.js';
 import { SessionStore } from './session/session-store.js';
 import { SessionMetaStore, sessionMetaImport } from './session/session-meta-store.js';
@@ -101,7 +101,7 @@ import { Updater, isSupervised } from './update/updater.js';
 import { registerEvalsRoutes } from './routes/evals.js';
 import { RunsStore, runsImport } from './storage/runs-store.js';
 import { ActionRunsStore, actionRunsImport, type ActionRunRecord } from './storage/action-runs-store.js';
-import { DenialsStore } from './storage/denials-store.js';
+import { DenialsStore, denialsImport } from './storage/denials-store.js';
 import { ActionRevisionsStore, actionRevisionsImport } from './storage/action-revisions-store.js';
 import { PermissionGroupRevisionsStore, permissionGroupRevisionsImport } from './storage/permission-group-revisions-store.js';
 import { ActionRunLedger } from './work/action-run-ledger.js';
@@ -236,7 +236,7 @@ async function main() {
     sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR), schedulesImport(RUNTIME_DIR),
     actionsImport(RUNTIME_DIR), actionRevisionsImport(RUNTIME_DIR), actionEditsImport(RUNTIME_DIR),
     permissionGroupRevisionsImport(RUNTIME_DIR), runBlobsImport(RUNTIME_DIR), runsImport(RUNTIME_DIR),
-    actionRunsImport(RUNTIME_DIR), journalImport(RUNTIME_DIR)]);
+    actionRunsImport(RUNTIME_DIR), journalImport(RUNTIME_DIR), denialsImport(RUNTIME_DIR), projectsImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -422,7 +422,7 @@ async function main() {
   });
   console.log(`[daemon] push subscriptions: ${pushStore.list().length} loaded from ${config.pushSubscriptionsPath}`);
 
-  const projectRegistry = new ProjectRegistry(join(RUNTIME_DIR, 'projects.json'));
+  const projectRegistry = new ProjectRegistry(store.db);
   const worktreeManager = new WorktreeManager({ root: join(RUNTIME_DIR, 'worktrees'), projectsRoot });
   const sessionStore = new SessionStore({
     transcripts: new CompositeTranscripts(runtime.transcripts, [codexTranscripts, cursorTranscripts, ...acpRuntimes.map((r) => r.transcripts)]
@@ -642,7 +642,7 @@ async function main() {
   const runsStore = new RunsStore(store.db);
   const usageLedger = new UsageLedger(join(RUNTIME_DIR, 'usage-ledger.json'));
   const actionRunsStore = new ActionRunsStore(store.db);
-  const denialsStore = new DenialsStore(join(RUNTIME_DIR, 'denials.json'));
+  const denialsStore = new DenialsStore(store.db);
   const groupRevisions = new PermissionGroupRevisionsStore(store.db);
   const runBlobs = new BlobStore(store.db);
   // Before anything can launch: a stashed snapshot's blob isn't referenced by a row yet.

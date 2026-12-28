@@ -64,6 +64,12 @@ export function registerProjectsRoutes(server: Server, deps: ProjectsRoutesDeps)
     res.end(JSON.stringify({ branches, defaultBranch }));
   });
 
+  server.route('GET', '/api/projects', async (_req, res) => {
+    res.statusCode = 200;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ projects: projectRegistry.list() }));
+  });
+
   // Body: { cwd: <absolute path> }. Returns { added: boolean, cwd: string }.
   server.route('POST', '/api/projects', async (req, res) => {
     const payload = await readJsonObject<{ cwd?: string }>(req, res);

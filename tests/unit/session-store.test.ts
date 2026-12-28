@@ -446,10 +446,8 @@ describe('SessionStore — subagent completions', () => {
 });
 
 describe('SessionStore — registry merge + isGitRepo', () => {
-  function makeRoot(): { root: string; registryPath: string } {
-    const root = mkdtempSync(join(tmpdir(), 'ss-merge-root-'));
-    const registryPath = join(root, 'projects.json');
-    return { root, registryPath };
+  function makeRoot(): { root: string } {
+    return { root: mkdtempSync(join(tmpdir(), 'ss-merge-root-')) };
   }
   function makeCwd(parent: string, name: string): string {
     const cwd = join(parent, name);
@@ -459,10 +457,10 @@ describe('SessionStore — registry merge + isGitRepo', () => {
 
   it('registry-only project appears with source="registry" and empty sessions', async () => {
     const { ProjectRegistry } = await import('../../src/storage/project-registry.js');
-    const { root, registryPath } = makeRoot();
+    const { root } = makeRoot();
     const cwdHost = mkdtempSync(join(tmpdir(), 'ss-cwd-'));
     const cwd = makeCwd(cwdHost, 'projectA');
-    const registry = new ProjectRegistry(registryPath);
+    const registry = new ProjectRegistry();
     registry.add(cwd);
     const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), registry });
     const match = store.listProjects().find((p) => p.cwd === cwd);
@@ -473,7 +471,7 @@ describe('SessionStore — registry merge + isGitRepo', () => {
 
   it('claude-only project appears with source="claude"', async () => {
     const { ProjectRegistry } = await import('../../src/storage/project-registry.js');
-    const { root, registryPath } = makeRoot();
+    const { root } = makeRoot();
     const cwdHost = mkdtempSync(join(tmpdir(), 'ss-cwd-'));
     const cwd = makeCwd(cwdHost, 'projectB');
     const projectDir = join(root, cwd.replace(/\//g, '-'));
@@ -482,7 +480,7 @@ describe('SessionStore — registry merge + isGitRepo', () => {
       join(projectDir, 'aaa.jsonl'),
       JSON.stringify({ type: 'user', cwd, message: { content: 'hi' } }) + '\n',
     );
-    const registry = new ProjectRegistry(registryPath);
+    const registry = new ProjectRegistry();
     const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), registry });
     const match = store.listProjects().find((p) => p.cwd === cwd);
     expect(match).toBeDefined();
@@ -492,7 +490,7 @@ describe('SessionStore — registry merge + isGitRepo', () => {
 
   it('project in both registry AND claude-history is tagged source="both"', async () => {
     const { ProjectRegistry } = await import('../../src/storage/project-registry.js');
-    const { root, registryPath } = makeRoot();
+    const { root } = makeRoot();
     const cwdHost = mkdtempSync(join(tmpdir(), 'ss-cwd-'));
     const cwd = makeCwd(cwdHost, 'projectC');
     const projectDir = join(root, cwd.replace(/\//g, '-'));
@@ -501,7 +499,7 @@ describe('SessionStore — registry merge + isGitRepo', () => {
       join(projectDir, 'bbb.jsonl'),
       JSON.stringify({ type: 'user', cwd, message: { content: 'hi' } }) + '\n',
     );
-    const registry = new ProjectRegistry(registryPath);
+    const registry = new ProjectRegistry();
     registry.add(cwd);
     const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), registry });
     const match = store.listProjects().find((p) => p.cwd === cwd);
@@ -512,8 +510,8 @@ describe('SessionStore — registry merge + isGitRepo', () => {
 
   it('registry entry whose cwd does not exist on disk is filtered out', async () => {
     const { ProjectRegistry } = await import('../../src/storage/project-registry.js');
-    const { root, registryPath } = makeRoot();
-    const registry = new ProjectRegistry(registryPath);
+    const { root } = makeRoot();
+    const registry = new ProjectRegistry();
     registry.add('/this/path/does/not/exist');
     const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), registry });
     expect(store.listProjects().find((p) => p.cwd === '/this/path/does/not/exist')).toBeUndefined();
@@ -522,11 +520,11 @@ describe('SessionStore — registry merge + isGitRepo', () => {
   it('isGitRepo=true when <cwd>/.git exists', async () => {
     const { ProjectRegistry } = await import('../../src/storage/project-registry.js');
     const { execFileSync } = await import('node:child_process');
-    const { root, registryPath } = makeRoot();
+    const { root } = makeRoot();
     const cwdHost = mkdtempSync(join(tmpdir(), 'ss-cwd-'));
     const cwd = makeCwd(cwdHost, 'projectGit');
     execFileSync('git', ['init', '-q', cwd]);
-    const registry = new ProjectRegistry(registryPath);
+    const registry = new ProjectRegistry();
     registry.add(cwd);
     const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), registry });
     const match = store.listProjects().find((p) => p.cwd === cwd);
@@ -535,10 +533,10 @@ describe('SessionStore — registry merge + isGitRepo', () => {
 
   it('isGitRepo=false when <cwd>/.git absent', async () => {
     const { ProjectRegistry } = await import('../../src/storage/project-registry.js');
-    const { root, registryPath } = makeRoot();
+    const { root } = makeRoot();
     const cwdHost = mkdtempSync(join(tmpdir(), 'ss-cwd-'));
     const cwd = makeCwd(cwdHost, 'projectPlain');
-    const registry = new ProjectRegistry(registryPath);
+    const registry = new ProjectRegistry();
     registry.add(cwd);
     const store = new SessionStore({ transcripts: new ClaudeTranscripts(root), registry });
     const match = store.listProjects().find((p) => p.cwd === cwd);

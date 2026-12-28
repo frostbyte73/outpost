@@ -106,7 +106,7 @@ beforeEach(() => {
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();
   revisions = new PermissionGroupRevisionsStore();
-  denialsStore = new DenialsStore(join(root, 'denials.json'));
+  denialsStore = new DenialsStore();
   mountRoutes();
 });
 

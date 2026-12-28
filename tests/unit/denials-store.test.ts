@@ -2,14 +2,15 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DenialsStore, type DenialVerdict } from '../../src/storage/denials-store.js';
+import { openScratchDb, runImports, type OutpostDb } from '../../src/db/store.js';
+import { DenialsStore, denialsImport, type DenialVerdict } from '../../src/storage/denials-store.js';
 
 let dir: string;
-let path: string;
+let db: OutpostDb;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'denials-store-'));
-  path = join(dir, 'denials.json');
+  db = openScratchDb();
 });
 
 afterEach(() => {
@@ -28,19 +29,19 @@ function verdict(overrides: Partial<DenialVerdict> = {}): DenialVerdict {
 
 describe('DenialsStore', () => {
   it('persists a verdict across a store reopen', () => {
-    const store = new DenialsStore(path);
+    const store = new DenialsStore(db);
     const denial = store.record({
       actionName: 'read.investigate', sessionId: 's1', toolName: 'Bash', toolInput: {},
       suggested: { kind: 'bash', value: '^sed ' },
     });
     expect(store.setVerdict('read.investigate', denial.id, verdict())).toBe(true);
 
-    const reopened = new DenialsStore(path);
+    const reopened = new DenialsStore(db);
     expect(reopened.list('read.investigate')[0]?.verdict).toEqual(verdict());
   });
 
   it('returns false for setVerdict on an unknown id', () => {
-    const store = new DenialsStore(path);
+    const store = new DenialsStore(db);
     store.record({
       actionName: 'read.investigate', sessionId: 's1', toolName: 'Bash', toolInput: {},
       suggested: { kind: 'bash', value: '^sed ' },
@@ -49,7 +50,7 @@ describe('DenialsStore', () => {
   });
 
   it('excludes anything carrying a verdict from unresolved()', () => {
-    const store = new DenialsStore(path);
+    const store = new DenialsStore(db);
     const a = store.record({
       actionName: 'read.investigate', sessionId: 's1', toolName: 'Bash', toolInput: {},
       suggested: { kind: 'bash', value: '^sed ' },
@@ -66,8 +67,8 @@ describe('DenialsStore', () => {
   });
 
   it('loads a record persisted without a verdict field (migration tolerance)', () => {
-    // ~/.outpost/denials.json is live state full of pre-Ship-6 records with no `verdict` key.
-    writeFileSync(path, JSON.stringify({
+    // ~/.outpost/denials.json holds pre-Ship-6 records with no `verdict` key.
+    writeFileSync(join(dir, 'denials.json'), JSON.stringify({
       byAction: {
         'read.investigate': [{
           id: 'legacy1', actionName: 'read.investigate', sessionId: 's1', toolName: 'Bash',
@@ -75,7 +76,8 @@ describe('DenialsStore', () => {
         }],
       },
     }));
-    const store = new DenialsStore(path);
+    runImports(db, [denialsImport(dir)]);
+    const store = new DenialsStore(db);
     const list = store.list('read.investigate');
     expect(list).toHaveLength(1);
     expect(list[0]?.verdict).toBeUndefined();
@@ -83,7 +85,7 @@ describe('DenialsStore', () => {
   });
 
   it('record() on a verdicted denial bumps count without clobbering the verdict', () => {
-    const store = new DenialsStore(path);
+    const store = new DenialsStore(db);
     const denial = store.record({
       actionName: 'read.investigate', sessionId: 's1', toolName: 'Bash', toolInput: {},
       suggested: { kind: 'bash', value: '^sed ' },

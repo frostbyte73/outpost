@@ -10,6 +10,7 @@ import { ActionRegistry } from '../../src/actions/index.js';
 import type { PermissionGroupMap } from '../../src/actions/types.js';
 import { PermissionGroupRevisionsStore } from '../../src/storage/permission-group-revisions-store.js';
 import { DenialsStore, type ActionDenial } from '../../src/storage/denials-store.js';
+import { openScratchDb, type OutpostDb } from '../../src/db/store.js';
 
 // resolveDenialVerdict is exercised against a real ActionRegistry + PermissionGroupRevisionsStore
 // (via the same createGroupApplier the group editor uses) rather than a mock, so a rule that
@@ -36,7 +37,7 @@ let registry: ActionRegistry;
 let revisions: PermissionGroupRevisionsStore;
 let applyGroup: GroupApplier;
 let denialsStore: DenialsStore;
-let denialsPath: string;
+let denialsDb: OutpostDb;
 let groupsPath: string;
 
 function recordDenial(overrides: Partial<Parameters<DenialsStore['record']>[0]> = {}): ActionDenial {
@@ -68,7 +69,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-denial-verdict-'));
   const actionsDir = join(root, 'actions');
   groupsPath = join(root, 'permission-groups.json');
-  denialsPath = join(root, 'denials.json');
+  denialsDb = openScratchDb();
   permissionGroups = {
     core: { description: 'c', alwaysAllow: ['ToolSearch'], alwaysAllowBashPatterns: ['^cat '], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
     read: { description: 'r', alwaysAllow: ['Read'], alwaysAllowBashPatterns: ['^rg(\\s|$)'], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
@@ -88,7 +89,7 @@ beforeEach(() => {
   applyGroup = createGroupApplier({
     actionRegistry: registry, permissionGroups, permissionGroupsPath: groupsPath, groupRevisions: revisions,
   });
-  denialsStore = new DenialsStore(denialsPath);
+  denialsStore = new DenialsStore(denialsDb);
   fixCalls = [];
   fixResult = { ok: true, sessionId: 'edit-session-1' };
 });
@@ -133,7 +134,7 @@ describe('resolveDenialVerdict', () => {
     const r = resolve('read.thing', denial.id, { disposition: 'never', reason: 'not worth granting' });
     expect(r).toMatchObject({ ok: true, status: 200 });
 
-    const reopened = new DenialsStore(denialsPath);
+    const reopened = new DenialsStore(denialsDb);
     const persisted = reopened.list('read.thing').find((d) => d.id === denial.id);
     expect(persisted?.verdict).toMatchObject({ disposition: 'never', reason: 'not worth granting' });
     expect(reopened.unresolved('read.thing')).toHaveLength(0);

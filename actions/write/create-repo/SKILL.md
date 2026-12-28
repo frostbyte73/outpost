@@ -121,7 +121,7 @@ and a 422 "name already exists on this account" means it exists.
 `inputs.dest` if set. Otherwise:
 
 ```bash
-cat ~/.outpost/projects.json
+curl -s "$OUTPOST_API_URL/api/projects"
 ```
 
 Use `<the parent of an already-registered frostbyte73 checkout>/<name>`. With none, use the
@@ -164,7 +164,7 @@ the output's `defaultBranch`; `url` is `https://github.com/frostbyte73/<name>`.
 
 ## Step 8 — register with the daemon
 
-Never hand-edit `~/.outpost/projects.json`; the daemon rewrites it from memory.
+The registry lives in the daemon's database; change it only through `POST`/`DELETE /api/projects`.
 
 ```bash
 curl -fsS -X POST "$OUTPOST_API_URL/api/projects" \
@@ -175,7 +175,7 @@ curl -fsS -X POST "$OUTPOST_API_URL/api/projects" \
 `{"added":false}` means it was already registered — success, report `alreadyRegistered`. Only
 `$OUTPOST_API_URL` and a `127.0.0.1`/`localhost` literal are allowlisted for this POST, with
 `-H`/`-d` carrying literal values; don't reach for another HTTP client on a denial. Re-read
-`~/.outpost/projects.json` and confirm `<dest>` is in `projects[]`.
+`curl -s "$OUTPOST_API_URL/api/projects"` and confirm `<dest>` is a `cwd` in `projects[]`.
 
 ## Step 9 — deliver or fail
 

@@ -1,13 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { homeOrKnownCwd, isKnownCwd } from '../../src/git/known-cwd.js';
 import { ProjectRegistry } from '../../src/storage/project-registry.js';
 import type { WorktreeManager, WorktreeRecord } from '../../src/git/worktree-manager.js';
 
 function registryWith(...cwds: string[]): ProjectRegistry {
-  const r = new ProjectRegistry(join(mkdtempSync(join(tmpdir(), 'kc-test-')), 'projects.json'));
+  const r = new ProjectRegistry();
   for (const cwd of cwds) r.add(cwd);
   return r;
 }

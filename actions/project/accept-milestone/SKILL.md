@@ -59,12 +59,13 @@ Only through grants you already hold:
   `curl -s "$OUTPOST_API_URL/api/work/jobs"`, `/api/work/jobs/<id>`, `/api/work/jobs/<id>/events`.
   A step's own recorded run is in its job's `/events`. Per action, `/api/actions/<action>/journal?limit=200`
   holds its last 200 lessons, and `/api/actions/<action>/scorecard?window=all` its rounds under
-  `.scorecard` (`.recent` is only the newest 20, `.failures` the newest 5).
+  `.scorecard` (`.recent` is only the newest 20, `.failures` the newest 5). Every action's denials
+  are `curl -s "$OUTPOST_API_URL/api/actions" | jq '.denials'`.
 - **The PWA.** `outpost-screenshot http://127.0.0.1:<port>/<path>` with no output path, cited as
   `/api/screenshots/<name>` per `SHARED-screenshots.md`, and `outpost-ux-probe` on the same URL.
   Both take a literal loopback URL, not `$OUTPOST_API_URL`. Use `app_url` the same way when given.
 - **The daemon's log and state.** Read `~/Library/Logs/outpost.log`, `~/Library/Logs/outpost.err.log`
-  and the files under `~/.outpost/` (`jobs/`, `denials.json`, `actions/`).
+  and the files under `~/.outpost/` (`jobs/`, `actions/`).
 - **History.** `git log`, `git show`, `git diff`; read-only `gh pr view` and `gh api` GETs.
 
 Never run `npm` or `npx` scripts: they need `edit`'s exec, and your worktree has no

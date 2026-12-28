@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 
 // Every tool call an action session had blocked by allowlist-miss, with the rule that
 // would have let it through. A denial that keeps recurring is direct evidence the
@@ -44,28 +44,23 @@ interface Persisted {
 const DENIALS_PER_ACTION = 50;
 const MAX_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 
-function atomicWrite(path: string, data: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data, { mode: 0o600 });
-  renameSync(tmp, path);
-}
-
+// A list's order is creation order (rowid), newest first: a repeat updates its row in place.
 export class DenialsStore {
   private byAction = new Map<string, ActionDenial[]>();
 
   constructor(
-    private readonly path: string,
+    private readonly db: OutpostDb = openScratchDb(),
     private readonly now: () => number = () => Date.now(),
   ) {
-    if (!existsSync(path)) return;
-    let parsed: Persisted;
-    try { parsed = JSON.parse(readFileSync(path, 'utf8')) as Persisted; }
-    catch { return; }
-    const cutoff = this.now() - MAX_AGE_MS;
-    for (const [name, list] of Object.entries(parsed.byAction ?? {})) {
-      const kept = (Array.isArray(list) ? list : []).filter((d) => d?.at >= cutoff);
-      if (kept.length) this.byAction.set(name, kept.slice(0, DENIALS_PER_ACTION));
+    db.write((tx) => {
+      tx.run('DELETE FROM denials WHERE at < ?', [this.now() - MAX_AGE_MS]);
+      tx.run(`DELETE FROM denials WHERE rowid IN (SELECT rowid FROM (
+        SELECT rowid, ROW_NUMBER() OVER (PARTITION BY action ORDER BY rowid DESC) AS n FROM denials) WHERE n > ?)`, [DENIALS_PER_ACTION]);
+    });
+    for (const r of db.all<{ action: string; doc: string }>('SELECT action, doc FROM denials ORDER BY rowid DESC')) {
+      const list = this.byAction.get(r.action) ?? [];
+      list.push(JSON.parse(r.doc) as ActionDenial);
+      this.byAction.set(r.action, list);
     }
   }
 
@@ -75,20 +70,23 @@ export class DenialsStore {
       d.toolName === input.toolName
       && d.suggested.kind === input.suggested.kind
       && d.suggested.value === input.suggested.value);
-    let denial: ActionDenial;
     if (existing) {
-      existing.count += 1;
-      existing.at = this.now();
-      existing.sessionId = input.sessionId;
-      if (input.runId) existing.runId = input.runId;
-      denial = existing;
-    } else {
-      denial = { ...input, id: randomUUID(), at: this.now(), count: 1 };
-      list.unshift(denial);
-      if (list.length > DENIALS_PER_ACTION) list.length = DENIALS_PER_ACTION;
+      const next: ActionDenial = {
+        ...existing, count: existing.count + 1, at: this.now(), sessionId: input.sessionId,
+        ...(input.runId ? { runId: input.runId } : {}),
+      };
+      this.db.write((tx) => tx.run('UPDATE denials SET at = ?, doc = ? WHERE id = ?', [next.at, JSON.stringify(next), next.id]));
+      return Object.assign(existing, next);
     }
+    const denial: ActionDenial = { ...input, id: randomUUID(), at: this.now(), count: 1 };
+    this.db.write((tx) => {
+      tx.run('INSERT INTO denials (id, action, at, doc) VALUES (?, ?, ?, ?)', [denial.id, denial.actionName, denial.at, JSON.stringify(denial)]);
+      tx.run('DELETE FROM denials WHERE action = ? AND rowid NOT IN (SELECT rowid FROM denials WHERE action = ? ORDER BY rowid DESC LIMIT ?)',
+        [denial.actionName, denial.actionName, DENIALS_PER_ACTION]);
+    });
+    list.unshift(denial);
+    if (list.length > DENIALS_PER_ACTION) list.length = DENIALS_PER_ACTION;
     this.byAction.set(input.actionName, list);
-    this.persist();
     return denial;
   }
 
@@ -105,12 +103,37 @@ export class DenialsStore {
   setVerdict(action: string, id: string, verdict: DenialVerdict): boolean {
     const denial = this.byAction.get(action)?.find((d) => d.id === id);
     if (!denial) return false;
+    this.db.write((tx) => tx.run('UPDATE denials SET doc = ? WHERE id = ?', [JSON.stringify({ ...denial, verdict }), id]));
     denial.verdict = verdict;
-    this.persist();
     return true;
   }
+}
 
-  private persist(): void {
-    atomicWrite(this.path, JSON.stringify({ byAction: Object.fromEntries(this.byAction) }, null, 2) + '\n');
-  }
+const isDenial = (d: ActionDenial | null | undefined): d is ActionDenial =>
+  !!d && typeof d.id === 'string' && typeof d.toolName === 'string' && typeof d.at === 'number'
+  && typeof d.count === 'number' && typeof d.suggested?.kind === 'string' && typeof d.suggested?.value === 'string';
+
+export function denialsImport(runtimeDir: string): LegacyImport<ActionDenial[][]> {
+  const path = join(runtimeDir, 'denials.json');
+  return {
+    store: 'denials',
+    files: [path],
+    // Fatal, and an unparseable file imports as empty (as the file loader read it): a retry after
+    // a boot that recorded denials would land the legacy rows above newer ones and duplicate repeats.
+    fatal: true,
+    parse: (raw) => {
+      let parsed: Persisted | null;
+      try { parsed = JSON.parse(raw.get(path)!) as Persisted | null; } catch { return []; }
+      return Object.entries(parsed?.byAction ?? {}).map(([name, list]) =>
+        (Array.isArray(list) ? list : []).filter(isDenial).map((d) => ({ ...d, actionName: name })));
+    },
+    // The file lists newest first; inserting oldest first makes rowid order creation order.
+    insert: (tx, lists) => {
+      for (const list of lists) {
+        for (const d of [...list].reverse()) {
+          tx.run('INSERT OR IGNORE INTO denials (id, action, at, doc) VALUES (?, ?, ?, ?)', [d.id, d.actionName, d.at, JSON.stringify(d)]);
+        }
+      }
+    },
+  };
 }

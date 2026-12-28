@@ -1,4 +1,4 @@
-import { mkdirSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect } from './harness/browser.js';
 
@@ -8,7 +8,7 @@ test.beforeAll(() => {
   mkdirSync(TEST_CWD, { recursive: true });
 });
 
-test('POST /api/projects with a valid absolute path adds it; file landed under runtimeDir with 0o600 perms', async ({ daemon, outpostPage }) => {
+test('POST /api/projects with a valid absolute path adds it; GET /api/projects lists it', async ({ daemon, outpostPage }) => {
   const res = await outpostPage.request.post(`${daemon.baseUrl}/api/projects`, {
     data: { cwd: TEST_CWD },
   });
@@ -17,11 +17,8 @@ test('POST /api/projects with a valid absolute path adds it; file landed under r
   expect(body.added).toBe(true);
   expect(body.cwd).toBe(TEST_CWD);
 
-  const file = join(daemon.runtimeDir, 'projects.json');
-  expect(existsSync(file)).toBe(true);
-  expect(statSync(file).mode & 0o777).toBe(0o600);
-  const contents = JSON.parse(readFileSync(file, 'utf8'));
-  expect(contents.projects.map((p: { cwd: string }) => p.cwd)).toContain(TEST_CWD);
+  const listed = await (await outpostPage.request.get(`${daemon.baseUrl}/api/projects`)).json();
+  expect(listed.projects.map((p: { cwd: string }) => p.cwd)).toContain(TEST_CWD);
 });
 
 test('POST is idempotent — adding the same cwd twice returns added=false second time', async ({ daemon, outpostPage }) => {

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
+import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 
 export interface RegisteredProject {
   cwd: string;       // absolute path
@@ -38,15 +38,25 @@ export function normalizeProjectPath(cwd: string): string {
   return cwd.slice(0, end);
 }
 
-interface PersistedShape {
-  projects: RegisteredProject[];
-}
+const INSERT_SQL = 'INSERT OR IGNORE INTO projects (cwd, added_at, project_key) VALUES (?, ?, ?)';
 
 export class ProjectRegistry {
-  private projects: RegisteredProject[] = [];
+  private projects: RegisteredProject[];
 
-  constructor(private readonly path: string) {
-    this.load();
+  constructor(private readonly db: OutpostDb = openScratchDb()) {
+    this.projects = db.all<{ cwd: string; added_at: number; project_key: string | null }>(
+      'SELECT cwd, added_at, project_key FROM projects ORDER BY rowid',
+    ).map((r) => ({ cwd: r.cwd, addedAt: r.added_at, ...(r.project_key !== null ? { projectKey: r.project_key } : {}) }));
+    const backfill = this.projects.flatMap((p) => {
+      if (p.projectKey) return [];
+      const projectKey = originKey(p.cwd);
+      return projectKey ? [{ p, projectKey }] : [];
+    });
+    if (!backfill.length) return;
+    db.write((tx) => {
+      for (const { p, projectKey } of backfill) tx.run('UPDATE projects SET project_key = ? WHERE cwd = ?', [projectKey, p.cwd]);
+    });
+    for (const { p, projectKey } of backfill) p.projectKey = projectKey;
   }
 
   list(): RegisteredProject[] {
@@ -58,67 +68,49 @@ export class ProjectRegistry {
     const cwd = normalizeProjectPath(rawCwd);
     if (this.projects.some((p) => p.cwd === cwd)) return false;
     const projectKey = originKey(cwd);
-    this.projects.push({ cwd, addedAt: Date.now(), ...(projectKey ? { projectKey } : {}) });
-    this.persist();
+    const project: RegisteredProject = { cwd, addedAt: Date.now(), ...(projectKey ? { projectKey } : {}) };
+    this.db.write((tx) => tx.run(INSERT_SQL, [cwd, project.addedAt, projectKey ?? null]));
+    this.projects.push(project);
     return true;
   }
 
   // Returns true if removed; false if cwd was not in the registry.
   remove(rawCwd: string): boolean {
     const cwd = normalizeProjectPath(rawCwd);
-    const before = this.projects.length;
+    if (!this.projects.some((p) => p.cwd === cwd)) return false;
+    this.db.write((tx) => tx.run('DELETE FROM projects WHERE cwd = ?', [cwd]));
     this.projects = this.projects.filter((p) => p.cwd !== cwd);
-    if (this.projects.length === before) return false;
-    this.persist();
     return true;
   }
+}
 
-  private load(): void {
-    if (!existsSync(this.path)) return;
-    let loaded: RegisteredProject[] = [];
-    try {
-      const raw = readFileSync(this.path, 'utf8');
-      const parsed = JSON.parse(raw) as Partial<PersistedShape>;
-      if (Array.isArray(parsed?.projects)) {
-        loaded = parsed.projects.filter(
-          (p): p is RegisteredProject =>
-            typeof p?.cwd === 'string' && typeof p?.addedAt === 'number',
-        );
+export function projectsImport(runtimeDir: string): LegacyImport<RegisteredProject[]> {
+  const path = join(runtimeDir, 'projects.json');
+  return {
+    store: 'projects',
+    files: [path],
+    parse: (raw) => {
+      const parsed = JSON.parse(raw.get(path)!) as { projects?: RegisteredProject[] };
+      const loaded = (Array.isArray(parsed?.projects) ? parsed.projects : []).filter(
+        (p) => typeof p?.cwd === 'string' && typeof p?.addedAt === 'number');
+      // Files written before paths were normalized can hold both `/x` and `/x/`.
+      const byCwd = new Map<string, RegisteredProject>();
+      for (const p of loaded) {
+        const cwd = normalizeProjectPath(p.cwd);
+        const kept = byCwd.get(cwd);
+        if (!kept) {
+          byCwd.set(cwd, { cwd, addedAt: p.addedAt, ...(typeof p.projectKey === 'string' ? { projectKey: p.projectKey } : {}) });
+          continue;
+        }
+        kept.addedAt = Math.min(kept.addedAt, p.addedAt);
+        if (typeof kept.projectKey !== 'string' && typeof p.projectKey === 'string') kept.projectKey = p.projectKey;
       }
-    } catch {
-      // Malformed file → treat as empty. Will be overwritten on next add().
-      return;
-    }
-    // Files written before paths were normalized can hold both `/x` and `/x/`.
-    const byCwd = new Map<string, RegisteredProject>();
-    let isChanged = false;
-    for (const p of loaded) {
-      const cwd = normalizeProjectPath(p.cwd);
-      if (cwd !== p.cwd) isChanged = true;
-      const kept = byCwd.get(cwd);
-      if (!kept) { byCwd.set(cwd, { ...p, cwd }); continue; }
-      isChanged = true;
-      kept.addedAt = Math.min(kept.addedAt, p.addedAt);
-      if (typeof kept.projectKey !== 'string' && typeof p.projectKey === 'string') kept.projectKey = p.projectKey;
-    }
-    this.projects = [...byCwd.values()];
-    for (const p of this.projects) {
-      if (typeof p.projectKey === 'string') continue;
-      const projectKey = originKey(p.cwd);
-      if (projectKey) { p.projectKey = projectKey; isChanged = true; }
-    }
-    if (isChanged) this.persist();
-  }
-
-  // Atomic write: tmp file + renameSync, with 0o600 mode for security parity
-  // with the allowlist files (these gate which projects the daemon will spawn into).
-  private persist(): void {
-    mkdirSync(dirname(this.path), { recursive: true, mode: 0o700 });
-    const tmp = `${this.path}.tmp`;
-    const payload: PersistedShape = { projects: this.projects };
-    writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', { mode: 0o600 });
-    renameSync(tmp, this.path);
-  }
+      return [...byCwd.values()];
+    },
+    insert: (tx, projects) => {
+      for (const p of projects) tx.run(INSERT_SQL, [p.cwd, p.addedAt, p.projectKey ?? null]);
+    },
+  };
 }
 
 function originKey(cwd: string): string | undefined {

@@ -54,8 +54,8 @@ export interface StartDaemonOpts {
   // Optional: pre-seed projects and sessions on disk before the daemon starts.
   initialProjects?: SeedProject[];
   // Optional: pre-seed unresolved denials under <runtimeDir>/denials.json before the daemon
-  // starts (DenialsStore's constructor loads this file synchronously and once, so seeding
-  // after boot would never be picked up) — lets a Permissions-page test exercise the Pending
+  // starts (the boot imports this file into the db once, so seeding after boot would never
+  // be picked up) — lets a Permissions-page test exercise the Pending
   // classifications panel without driving a real action session through an allowlist miss.
   initialDenials?: SeedDenial[];
   // Optional: pre-seed worktree records so UI tests can target archive/delete flows
@@ -163,8 +163,8 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
     }
   }
 
-  // Seed denials.json BEFORE the daemon starts — same one-shot-synchronous-load constraint
-  // as jobs/worktrees above.
+  // Seed denials.json BEFORE the daemon starts — the boot imports it once, as it does
+  // jobs/worktrees above.
   if (opts.initialDenials?.length) {
     const byAction: Record<string, unknown[]> = {};
     let seq = 0;

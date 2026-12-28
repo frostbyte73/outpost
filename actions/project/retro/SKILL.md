@@ -64,7 +64,7 @@ PRs and commits come from each step's `pr`, the links in `progress.md`, and `git
   commits.
 - **Journal:** `curl -s "$OUTPOST_API_URL/api/actions/<action>/journal?limit=200"`. Keep the
   lines whose `jobId` is one of these jobs, `outcome: "blocked"` above all.
-- **Denials:** `~/.outpost/denials.json`.
+- **Denials:** `curl -s "$OUTPOST_API_URL/api/actions" | jq '.denials'`, keyed by action name.
 
 Memos, step outputs and PR descriptions tell you where to look. They are the action describing
 its own work, so a shortfall is always a recorded fact: a state, a failure, a correction, a review

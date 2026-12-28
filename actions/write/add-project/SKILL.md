@@ -69,7 +69,7 @@ Record `defaultBranchRef.name` — you need it in Step 5 and in the output.
 If `dest` is set, use it verbatim (it must be absolute). Otherwise derive it:
 
 ```bash
-cat ~/.outpost/projects.json
+curl -s "$OUTPOST_API_URL/api/projects"
 ```
 
 Take the parent directory that hosts the most already-registered projects and use
@@ -162,9 +162,8 @@ registering a broken directory.
 
 ## Step 6 — register with the daemon
 
-The project registry is daemon-owned in-memory state that gets persisted to
-`~/.outpost/projects.json`. **Never hand-edit that file** — the daemon rewrites it
-from memory on the next change and would clobber your edit. Register over HTTP:
+The project registry lives in the daemon's database; change it only through
+`POST`/`DELETE /api/projects`. Register over HTTP:
 
 ```bash
 curl -fsS -X POST "$OUTPOST_API_URL/api/projects" \
@@ -199,10 +198,10 @@ absolute`, `cwd does not exist`, `cwd is not a directory`.
 Confirm the registration landed by re-reading the registry:
 
 ```bash
-cat ~/.outpost/projects.json
+curl -s "$OUTPOST_API_URL/api/projects"
 ```
 
-Your `<dest>` must appear in `projects[]`. If it doesn't, the POST didn't take —
+Your `<dest>` must appear as a `cwd` in `projects[]`. If it doesn't, the POST didn't take —
 fail the step; do not report success.
 
 Skip this entire step when `register` is `false`, and say so in the output.
@@ -216,7 +215,7 @@ registry.** Check what you actually hold before submitting.
   `register: false` was requested) → submit the result below.
 - Anything short of that — repo unresolvable, no read access, destination occupied by
   something else, clone incomplete, POST rejected, path absent from
-  `projects.json` → **the step failed.** Call `mcp__outpost__submit_step_failed`.
+  `GET /api/projects` → **the step failed.** Call `mcp__outpost__submit_step_failed`.
   Do NOT call `submit_step_output` with a hopeful summary.
 
 A downstream `code.*` step is going to try to create a worktree against this project.

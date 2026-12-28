@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), and the action catalog's history (D8) have moved. The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), and denials with the project registry (D10) have moved. The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -95,6 +95,15 @@ Three append-mostly stores keep their methods over `0007_ledgers.sql`. Each row 
 - `JournalStore`: `journal`, one row per lesson. `recent` returns the newest N oldest-first, ordered by `at, rowid`: lines imported after a failed-import boot still sort ahead of lines that boot wrote, and same-millisecond entries keep their append order. `journalImport` lists `journal/*.jsonl` and sets `skipUnreadable`, since each action's file stands alone. A line is filed under its file's action, whatever its own `action` field says, because that is what the file store's `recent` read.
 
 Rows are never deleted. Runs and action-runs load only the newest rows inside their retention window (`WHERE started_at >= ? … LIMIT ?`) into the in-memory index their readers use, and retention trims that index, as it trimmed the files' served view. All three imports skip lines they can't parse or that lack a field they bind.
+
+## D10. Denials and the project registry
+
+Two stores keep their methods over `0008_denials_projects.sql`:
+
+- `DenialsStore`: `denials`, one row per denial with the record as JSON in `doc`. An action's list is newest-created first by `rowid`. A repeat of the same call is an `UPDATE` in place, so it keeps its position. A new one inserts and evicts that action's rows past 50 in the same `write`. Load deletes rows older than 90 days and past 50 per action, which is the only other place either bound is applied. `denialsImport` reads `denials.json`, whose lists are newest first, and inserts each one in reverse so `rowid` order is creation order. It is `fatal`, and a file that doesn't parse imports as no denials, as the file loader read it. A retry after a boot that had already recorded denials would land the legacy rows above them, so the rowid cap would evict the newer ones, and a repeat recorded that boot would survive beside its legacy row with a fresh id and no verdict.
+- `ProjectRegistry`: `projects`, keyed by the normalized `cwd`. `list()` is in `rowid` (insertion) order, and load backfills a missing `project_key` from the origin remote. `projectsImport` reads `projects.json` and owns the trailing-slash dedupe (#39): `/x` and `/x/` become one row with the earlier `addedAt` and the first `projectKey`. It is D4's default.
+
+Skills read the registry over `GET /api/projects` and denials from `GET /api/actions` (`.denials`). `projects.json` and `denials.json` stay as the backup.
 
 ## Adding a store
 
