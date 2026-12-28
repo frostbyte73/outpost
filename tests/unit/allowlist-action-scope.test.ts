@@ -7,7 +7,7 @@ import { ActionsStore } from '../../src/storage/actions-store.js';
 import { ActionRegistry } from '../../src/actions/index.js';
 
 function newStore(): ActionsStore {
-  return new ActionsStore(join(mkdtempSync(join(tmpdir(), 'act-')), 'actions.json'));
+  return new ActionsStore();
 }
 
 const emptyCfg = { alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [] };

@@ -1,7 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { appendFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { openScratchDb } from '../../src/db/store.js';
 import { PermissionGroupRevisionsStore } from '../../src/storage/permission-group-revisions-store.js';
 
 const G = (patterns: string[]) => ({
@@ -12,8 +10,8 @@ const G = (patterns: string[]) => ({
 
 function store() {
   let t = 1000;
-  const path = join(mkdtempSync(join(tmpdir(), 'pgr-')), 'revisions.jsonl');
-  return { s: new PermissionGroupRevisionsStore(path, () => (t += 10)), path };
+  const db = openScratchDb();
+  return { s: new PermissionGroupRevisionsStore(db, () => (t += 10)), db };
 }
 
 describe('PermissionGroupRevisionsStore', () => {
@@ -35,18 +33,11 @@ describe('PermissionGroupRevisionsStore', () => {
     expect(s.list('pull')).toHaveLength(1);
   });
 
-  it('survives a reload from disk', () => {
-    const { s, path } = store();
+  it('survives a reload', () => {
+    const { s, db } = store();
     const rec = s.record({ group: 'read', author: 'improver', before: null, after: G(['^ls']) });
-    const reopened = new PermissionGroupRevisionsStore(path);
+    const reopened = new PermissionGroupRevisionsStore(db);
     expect(reopened.get(rec.id)?.author).toBe('improver');
     expect(reopened.list('read')).toHaveLength(1);
-  });
-
-  it('tolerates a corrupt line without losing the rest', () => {
-    const { s, path } = store();
-    s.record({ group: 'read', author: 'user', before: null, after: G(['^ls']) });
-    appendFileSync(path, 'not json\n');
-    expect(new PermissionGroupRevisionsStore(path).list('read')).toHaveLength(1);
   });
 });

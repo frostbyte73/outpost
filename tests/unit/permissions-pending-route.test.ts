@@ -105,7 +105,7 @@ beforeEach(() => {
   writeFileSync(groupsPath, JSON.stringify(permissionGroups, null, 2) + '\n');
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();
-  revisions = new PermissionGroupRevisionsStore(join(root, 'revisions.jsonl'));
+  revisions = new PermissionGroupRevisionsStore();
   denialsStore = new DenialsStore(join(root, 'denials.json'));
   mountRoutes();
 });

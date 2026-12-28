@@ -1,20 +1,21 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { openScratchDb, type OutpostDb } from '../../src/db/store.js';
 import { ActionRevisionsStore } from '../../src/storage/action-revisions-store.js';
 
 const NOW = 1_700_000_000_000;
 
 let root: string;
-let storeDir: string;
+let db: OutpostDb;
 let actionDir: string;
 let seq: number;
 let clock: number;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'action-rev-'));
-  storeDir = join(root, 'action-revisions');
+  db = openScratchDb();
   actionDir = join(root, 'actions', 'read', 'investigate');
   mkdirSync(actionDir, { recursive: true });
   seq = 0;
@@ -22,19 +23,15 @@ beforeEach(() => {
 });
 
 function store(maxEvents?: number, maxBodies?: number): ActionRevisionsStore {
-  return new ActionRevisionsStore(storeDir, () => `e${++seq}`, () => (clock += 1), maxEvents, maxBodies);
+  return new ActionRevisionsStore(db, () => `e${++seq}`, () => (clock += 1), maxEvents, maxBodies);
 }
 
 function skillMd(): string {
   return readFileSync(join(actionDir, 'SKILL.md'), 'utf8');
 }
 
-function bodyFiles(): string[] {
-  return readdirSync(join(storeDir, 'bodies'));
-}
-
-function indexLines(): string[] {
-  return readFileSync(join(storeDir, 'index.jsonl'), 'utf8').split('\n').filter(Boolean);
+function count(table: string): number {
+  return db.get<{ n: number }>(`SELECT count(*) AS n FROM ${table}`)!.n;
 }
 
 describe('applyWrite genesis', () => {
@@ -111,7 +108,7 @@ describe('revert', () => {
     const s = store();
     s.applyWrite({ action: 'read.investigate', dir: actionDir, body: 'v2\n', author: 'user' });
     const genesis = s.listByAction('read.investigate').find((e) => e.kind === 'created')!;
-    const blobsBefore = bodyFiles().length;
+    const blobsBefore = count('action_revision_bodies');
 
     const reverted = s.applyWrite({
       action: 'read.investigate', dir: actionDir, body: s.bodyFor(genesis.bodySha)!,
@@ -120,30 +117,30 @@ describe('revert', () => {
 
     expect(skillMd()).toBe('v1\n');
     expect(reverted.revertOf).toBe(genesis.id);
-    expect(bodyFiles()).toHaveLength(blobsBefore);
+    expect(count('action_revision_bodies')).toBe(blobsBefore);
     // History grows forward; nothing prior is rewritten.
     expect(s.listByAction('read.investigate').map((e) => e.kind)).toEqual(['reverted', 'applied', 'created']);
   });
 });
 
 describe('retention', () => {
-  it('trims events, compacts the index and gcs only unreferenced bodies', () => {
+  it('trims events and gcs only unreferenced bodies', () => {
     const s = store();
     for (const body of ['a\n', 'b\n', 'c\n', 'd\n', 'e\n']) {
       s.applyWrite({ action: 'read.investigate', dir: actionDir, body, author: 'user' });
     }
     expect(s.listByAction('read.investigate')).toHaveLength(5);
-    expect(bodyFiles()).toHaveLength(5);
+    expect(count('action_revision_bodies')).toBe(5);
 
-    const reopened = new ActionRevisionsStore(storeDir, () => `x${++seq}`, () => clock, 3, 2);
+    const reopened = new ActionRevisionsStore(db, () => `x${++seq}`, () => clock, 3, 2);
     const kept = reopened.listByAction('read.investigate');
     expect(kept).toHaveLength(3);
-    expect(indexLines()).toHaveLength(3);
+    expect(count('action_revisions')).toBe(3);
     // Newest-first: the two most recent bodies survive, older ones are metadata-only.
     expect(reopened.bodyFor(kept[0]!.bodySha)).toBe('e\n');
     expect(reopened.bodyFor(kept[1]!.bodySha)).toBe('d\n');
     expect(reopened.bodyFor(kept[2]!.bodySha)).toBeUndefined();
-    expect(bodyFiles()).toHaveLength(2);
+    expect(count('action_revision_bodies')).toBe(2);
   });
 
   it('keeps the chain head even when proposals fill the body quota', () => {
@@ -153,18 +150,9 @@ describe('retention', () => {
       s.record({ action: 'read.investigate', kind: 'proposed', author: 'user', body: `${draft}\n` });
     }
 
-    const reopened = new ActionRevisionsStore(storeDir, () => `y${++seq}`, () => clock, 200, 2);
+    const reopened = new ActionRevisionsStore(db, () => `y${++seq}`, () => clock, 200, 2);
     const head = reopened.listByAction('read.investigate').find((e) => e.kind === 'created')!;
     expect(reopened.bodyFor(head.bodySha)).toBe('head\n');
-  });
-
-  it('skips corrupt lines without losing the rest', () => {
-    const s = store();
-    s.applyWrite({ action: 'read.investigate', dir: actionDir, body: 'ok\n', author: 'user' });
-    writeFileSync(join(storeDir, 'index.jsonl'), `${indexLines()[0]}\nnot json\n`);
-
-    const reopened = new ActionRevisionsStore(storeDir, () => `z${++seq}`, () => clock);
-    expect(reopened.listByAction('read.investigate')).toHaveLength(1);
   });
 });
 

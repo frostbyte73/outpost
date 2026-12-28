@@ -85,7 +85,7 @@ describe('Allowlist — removeRule', () => {
   // F4 fix round: removeRule now delegates action scope to ActionsStore.removeRule (which
   // exists — the old comment predated it), the same way addRule already delegates addition.
   it('delegates action scope to ActionsStore', () => {
-    const store = new ActionsStore(join(mkdtempSync(join(tmpdir(), 'al-rm-action-')), 'actions.json'));
+    const store = new ActionsStore();
     const a = new Allowlist(
       { alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [] },
       { actionsStore: store },

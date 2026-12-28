@@ -21,7 +21,7 @@ beforeEach(() => {
   writeFileSync(join(dir, 'SKILL.md'), 'v1');
   clock = 1000;
   seq = 0;
-  store = new ActionRevisionsStore(join(root, 'revs'), () => `e${++seq}`, () => (clock += 10));
+  store = new ActionRevisionsStore(undefined, () => `e${++seq}`, () => (clock += 10));
 });
 
 function runsOf(body: string, from: number, outcomes: ActionRunOutcome[]): ActionRunRecord[] {

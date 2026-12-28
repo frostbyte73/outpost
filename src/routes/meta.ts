@@ -180,8 +180,8 @@ export function createGroupApplier(deps: GroupApplierDeps): GroupApplier {
       rollback();
       return { ok: false, status: 500, error: `group update failed: ${(e as Error).message}` };
     }
-    // Recorded only once disk and registry both agree — the store indexes before it appends,
-    // so a revision written ahead of a failed apply would outlive the state it describes.
+    // Recorded only once disk and registry both agree: a revision written ahead of a failed
+    // apply would outlive the state it describes.
     groupRevisions.record({
       group: name, author, before, after: next,
       ...(rationale ? { rationale } : {}),
@@ -285,7 +285,7 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
 
   // Body: { kind: 'tool'|'bash'|'mcp', value: string, scope?: 'global' | { project: string } | { action: string } | { session: string } | 'session' }.
   // Validates + dedupes + atomic-writes global allowlist.json or per-project file.
-  // Action scope persists via ActionsStore (actions.json). Session scope is
+  // Action scope persists via ActionsStore (outpost.db's action_configs). Session scope is
   // in-memory only — dies with the session, never touches disk. The bare-string
   // 'session' form pairs with a top-level sessionId field.
   async function handlePostAllowlistRule(req: IncomingMessage, res: ServerResponse): Promise<void> {

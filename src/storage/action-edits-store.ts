@@ -1,13 +1,13 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 import type { ActionAuthor } from './action-revisions-store.js';
 import type { EvalOutcome } from '../eval/eval-verdict.js';
 
 // In-flight action edits (meta.build-action's, and meta.improve-actions' scheduled
-// proposals), mirrored to <runtimeDir>/action-edits/<sessionId>/edit.json
-// beside the envelope that session already reads. They used to live only in a Map, so a daemon
-// bounce lost both the pending draft and any record that it had existed. The live Map stays in
-// routes/actions.ts — this is just the durable half.
+// proposals). They used to live only in a Map, so a daemon bounce lost both the pending draft
+// and any record that it had existed. The live Map stays in routes/actions.ts — this is just
+// the durable half.
 
 export interface ActionProposal {
   summary: string;
@@ -38,40 +38,72 @@ export interface ActionEdit {
 
 const STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
-function statePath(rootDir: string, sessionId: string): string {
-  return join(rootDir, sessionId, 'edit.json');
+// 'applying' is dropped rather than restored: its write already happened, so reviving it would
+// leave a card stuck mid-apply with nothing left for the user to do.
+const DEAD = "status NOT IN ('editing', 'review') OR started_at <= ?";
+
+export class ActionEditsStore {
+  private readonly edits = new Map<string, ActionEdit>();
+
+  constructor(private readonly db: OutpostDb = openScratchDb(), now = Date.now()) {
+    const cutoff = now - STALE_MS;
+    if (db.get(`SELECT 1 FROM action_edits WHERE ${DEAD}`, [cutoff])) {
+      db.write((tx) => tx.run(`DELETE FROM action_edits WHERE ${DEAD}`, [cutoff]));
+    }
+    for (const row of db.all<{ doc: string }>('SELECT doc FROM action_edits ORDER BY started_at')) {
+      const edit = JSON.parse(row.doc) as ActionEdit;
+      this.edits.set(edit.sessionId, edit);
+    }
+  }
+
+  live(): ActionEdit[] {
+    return [...this.edits.values()];
+  }
+
+  put(edit: ActionEdit): void {
+    this.db.write((tx) => tx.run(
+      'INSERT INTO action_edits (session_id, status, started_at, doc) VALUES (?, ?, ?, ?) '
+        + 'ON CONFLICT(session_id) DO UPDATE SET status = excluded.status, started_at = excluded.started_at, doc = excluded.doc',
+      [edit.sessionId, edit.status, edit.startedAt, JSON.stringify(edit)],
+    ));
+    this.edits.set(edit.sessionId, edit);
+  }
+
+  forget(sessionId: string): void {
+    if (!this.edits.has(sessionId)) return;
+    this.db.write((tx) => tx.run('DELETE FROM action_edits WHERE session_id = ?', [sessionId]));
+    this.edits.delete(sessionId);
+  }
 }
 
-export function persistEdit(rootDir: string, edit: ActionEdit): void {
-  const path = statePath(rootDir, edit.sessionId);
+export function actionEditsImport(runtimeDir: string): LegacyImport<ActionEdit[]> {
+  const root = join(runtimeDir, 'action-edits');
+  let files: string[] = [];
+  let listed = true;
   try {
-    mkdirSync(join(rootDir, edit.sessionId), { recursive: true });
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(edit), { mode: 0o600 });
-    renameSync(tmp, path);
+    files = readdirSync(root).map((sessionId) => join(root, sessionId, 'edit.json'));
   } catch (e) {
-    console.warn(`[action-edit] could not persist edit state: ${(e as Error).message}`);
+    // Listing the dir itself makes readPresent throw, so the import retries next boot instead of recording nothing.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') { files = [root]; listed = false; }
   }
-}
-
-export function forgetEdit(rootDir: string, sessionId: string): void {
-  try { rmSync(statePath(rootDir, sessionId), { force: true }); } catch { /* tolerate */ }
-}
-
-export function loadPersistedEdits(rootDir: string, now: () => number = () => Date.now()): ActionEdit[] {
-  let sessionIds: string[];
-  try { sessionIds = readdirSync(rootDir); } catch { return []; }
-  const cutoff = now() - STALE_MS;
-  const out: ActionEdit[] = [];
-  for (const sessionId of sessionIds) {
-    let edit: ActionEdit | undefined;
-    try { edit = JSON.parse(readFileSync(statePath(rootDir, sessionId), 'utf8')) as ActionEdit; }
-    catch { continue; }
-    // 'applying' is dropped rather than restored: its write already happened, so reviving it
-    // would leave a card stuck mid-apply with nothing left for the user to do.
-    const live = typeof edit?.sessionId === 'string' && (edit.status === 'editing' || edit.status === 'review');
-    if (!live || !(edit.startedAt > cutoff)) { forgetEdit(rootDir, sessionId); continue; }
-    out.push(edit);
-  }
-  return out;
+  return {
+    store: 'action-edits',
+    files,
+    skipUnreadable: listed,
+    // A file the old loader couldn't parse was treated as absent; the constructor drops stale and applying rows.
+    parse: (raw) => [...raw.values()].flatMap((text) => {
+      try {
+        const edit = JSON.parse(text) as ActionEdit | null;
+        return edit && typeof edit.sessionId === 'string' ? [edit] : [];
+      } catch {
+        return [];
+      }
+    }),
+    insert: (tx, edits) => {
+      for (const e of edits) {
+        tx.run('INSERT OR IGNORE INTO action_edits (session_id, status, started_at, doc) VALUES (?, ?, ?, ?)',
+          [e.sessionId, String(e.status), Number(e.startedAt) || 0, JSON.stringify(e)]);
+      }
+    },
+  };
 }

@@ -49,7 +49,8 @@ import { resolveRuntime, RuntimeRegistry } from './runtime/registry.js';
 import { CompositeTranscripts } from './runtime/transcripts.js';
 import { mergeMcpServers } from './integrations/mcp-config.js';
 import { pruneNdjsonLogs } from './runtime/event-ndjson.js';
-import { ActionsStore } from './storage/actions-store.js';
+import { ActionsStore, actionsImport } from './storage/actions-store.js';
+import { ActionEditsStore, actionEditsImport } from './storage/action-edits-store.js';
 import { InteractiveStore, interactiveImport } from './session/interactive-store.js';
 import { ActionRegistry } from './actions/index.js';
 import { actionDirFor } from './actions/registry.js';
@@ -101,10 +102,10 @@ import { registerEvalsRoutes } from './routes/evals.js';
 import { RunsStore } from './storage/runs-store.js';
 import { ActionRunsStore, type ActionRunRecord } from './storage/action-runs-store.js';
 import { DenialsStore } from './storage/denials-store.js';
-import { ActionRevisionsStore } from './storage/action-revisions-store.js';
-import { PermissionGroupRevisionsStore } from './storage/permission-group-revisions-store.js';
+import { ActionRevisionsStore, actionRevisionsImport } from './storage/action-revisions-store.js';
+import { PermissionGroupRevisionsStore, permissionGroupRevisionsImport } from './storage/permission-group-revisions-store.js';
 import { ActionRunLedger } from './work/action-run-ledger.js';
-import { BlobStore } from './storage/blob-store.js';
+import { BlobStore, runBlobsImport } from './storage/blob-store.js';
 import { CODE_ROUND_ACTIONS } from './work/action-run-links.js';
 import { diffSince, reconcileSnapshotRefs, snapshotWorktree } from './eval/run-output.js';
 import { EvalSessions } from './eval/eval-sessions.js';
@@ -232,7 +233,9 @@ async function main() {
     process.exit(1);
   }
   runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR), jobsImport(RUNTIME_DIR),
-    sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR), schedulesImport(RUNTIME_DIR)]);
+    sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR), schedulesImport(RUNTIME_DIR),
+    actionsImport(RUNTIME_DIR), actionRevisionsImport(RUNTIME_DIR), actionEditsImport(RUNTIME_DIR),
+    permissionGroupRevisionsImport(RUNTIME_DIR), runBlobsImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -361,14 +364,14 @@ async function main() {
   // Assigned once the run ledger exists; a launch before then has no round to attach to.
   let captureRoundSnapshot: (sessionId: string, env: Record<string, string>) => void = () => {};
   let noteRoundOutput: (tool: string, args: Record<string, unknown>) => void = () => {};
-  const actionsStore = new ActionsStore(join(RUNTIME_DIR, 'actions.json'));
+  const actionsStore = new ActionsStore(store.db);
   const interactive = new InteractiveStore(store.db);
   const permissionGroups = loadRuntimePermissionGroups(PERMISSION_GROUPS_PATH, PERMISSION_GROUPS_SEEDED_PATH, permissionGroupsDefault as PermissionGroupMap);
   // Seed the bundled action defaults into ~/.outpost/actions before the registry
   // reads it — user-modified action dirs are left alone, so LiveKit-specific edits
   // survive upgrades and never touch the repo. The registry is rooted at this live
   // copy (NOT the repo) so user-authored/edited actions actually reach the catalog.
-  const actionRevisionsStore = new ActionRevisionsStore(join(RUNTIME_DIR, 'action-revisions'));
+  const actionRevisionsStore = new ActionRevisionsStore(store.db);
   try { ensureActionsInstalled(bundledRepoDir(SRC_DIR), RUNTIME_DIR, deliverActions, actionRevisionsStore); }
   catch (e) { console.warn(`[work] seeding actions failed: ${(e as Error).message}`); }
   const actionRegistry = new ActionRegistry(outpostActionsDir, {
@@ -639,9 +642,8 @@ async function main() {
   const usageLedger = new UsageLedger(join(RUNTIME_DIR, 'usage-ledger.json'));
   const actionRunsStore = new ActionRunsStore(join(RUNTIME_DIR, 'action-runs.jsonl'));
   const denialsStore = new DenialsStore(join(RUNTIME_DIR, 'denials.json'));
-  const groupRevisions = new PermissionGroupRevisionsStore(
-    join(RUNTIME_DIR, 'permission-group-revisions.jsonl'));
-  const runBlobs = new BlobStore(join(RUNTIME_DIR, 'run-snapshots', 'blobs'));
+  const groupRevisions = new PermissionGroupRevisionsStore(store.db);
+  const runBlobs = new BlobStore(store.db);
   // Before anything can launch: a stashed snapshot's blob isn't referenced by a row yet.
   console.log(`[action-runs] pruned ${runBlobs.prune(actionRunsStore.referencedBlobs())} unreferenced snapshot blobs`);
   void (async () => {
@@ -1262,7 +1264,7 @@ async function main() {
   const actionRoutes = registerActionsRoutes(server, {
     outpostActionsDir, RUNTIME_DIR, SRC_DIR, secret, config,
     actionRegistry, actionsStore, allowlist, actionRunsStore, denialsStore, actionRunLedger,
-    actionRevisionsStore, manager, engine, notifyAll,
+    actionRevisionsStore, actionEditsStore: new ActionEditsStore(store.db), manager, engine, notifyAll,
     deliverActions,
     permissionGroups, applyGroup,
     evaluateProposal: (input, onDone) => {

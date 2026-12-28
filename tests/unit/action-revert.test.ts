@@ -2,11 +2,13 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { openScratchDb, type OutpostDb } from '../../src/db/store.js';
 import { ActionRevisionsStore } from '../../src/storage/action-revisions-store.js';
 import { ActionsStore } from '../../src/storage/actions-store.js';
 import { buildRevisionHistory, RevertError, revertToEvent } from '../../src/routes/action-revisions.js';
 
 let root: string;
+let db: OutpostDb;
 let actionDir: string;
 let store: ActionRevisionsStore;
 let actionsStore: ActionsStore;
@@ -20,8 +22,9 @@ beforeEach(() => {
   mkdirSync(actionDir, { recursive: true });
   seq = 0;
   let clock = 1_700_000_000_000;
-  store = new ActionRevisionsStore(join(root, 'action-revisions'), () => `e${++seq}`, () => (clock += 1));
-  actionsStore = new ActionsStore(join(root, 'actions.json'));
+  db = openScratchDb();
+  store = new ActionRevisionsStore(db, () => `e${++seq}`, () => (clock += 1));
+  actionsStore = new ActionsStore();
 });
 
 function revert(eventId: string) {
@@ -100,7 +103,7 @@ describe('revertToEvent', () => {
     expect(() => revert('nope')).toThrow(/no such revision/);
     expect(() => revert(rejected.id)).toThrow(/no applied body/);
 
-    const pruned = new ActionRevisionsStore(join(root, 'action-revisions'), () => `p${++seq}`, () => 1, 200, 1);
+    const pruned = new ActionRevisionsStore(db, () => `p${++seq}`, () => 1, 200, 1);
     const genesis = pruned.listByAction(ACTION).find((e) => e.kind === 'created')!;
     expect(() => revertToEvent({
       store: pruned, actionsStore, action: ACTION, dir: actionDir, eventId: genesis.id, author: 'user',
@@ -141,7 +144,7 @@ describe('buildRevisionHistory', () => {
     writeFileSync(join(actionDir, 'SKILL.md'), 'a\n');
     store.applyWrite({ action: ACTION, dir: actionDir, body: 'b\n', author: 'user' });
 
-    const pruned = new ActionRevisionsStore(join(root, 'action-revisions'), () => `p${++seq}`, () => 1, 200, 1);
+    const pruned = new ActionRevisionsStore(db, () => `p${++seq}`, () => 1, 200, 1);
     const rows = buildRevisionHistory(pruned, ACTION);
     const genesis = rows.find((r) => r.kind === 'created')!;
     expect(genesis.hasBody).toBe(false);

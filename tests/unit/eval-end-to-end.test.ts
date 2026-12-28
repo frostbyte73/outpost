@@ -19,7 +19,7 @@ import type { JudgeOnce } from '../../src/eval/judge.js';
 describe('an eval end to end with a stub claude', () => {
   it('serves recorded reads, denies the gated write, captures the draft and grades it — touching no job', async () => {
     const root = mkdtempSync(join(tmpdir(), 'eval-e2e-'));
-    const blobs = new BlobStore(join(root, 'blobs'));
+    const blobs = new BlobStore();
     const actionDir = join(root, 'action');
     mkdirSync(actionDir);
     writeFileSync(join(actionDir, 'SKILL.md'), 'live');

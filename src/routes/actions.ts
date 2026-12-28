@@ -26,10 +26,7 @@ import { canonicalToolName } from '../runtime/tools.js';
 import type { GroupApplier } from './meta.js';
 import type { ActionAuthor, ActionRevisionsStore } from '../storage/action-revisions-store.js';
 import { isAutoApplied } from './action-revisions.js';
-import {
-  forgetEdit, loadPersistedEdits, persistEdit,
-  type ActionEdit, type ActionProposal,
-} from '../storage/action-edits-store.js';
+import type { ActionEdit, ActionEditsStore, ActionProposal } from '../storage/action-edits-store.js';
 import { intakeProposal, ledgerActionFor, onSessionGone } from '../actions/proposal-intake.js';
 import { unifiedSkillDiff } from '../actions/skill-diff.js';
 import type { ActionRunLedger } from '../work/action-run-ledger.js';
@@ -61,6 +58,7 @@ export interface ActionsRoutesDeps {
   applyGroup: GroupApplier;
   actionRunLedger: ActionRunLedger;
   actionRevisionsStore: ActionRevisionsStore;
+  actionEditsStore: ActionEditsStore;
   manager: SessionManager;
   // Hands the installed actions dir to the session runtime, e.g. as Claude skills.
   deliverActions: (actionsDir: string) => void;
@@ -340,7 +338,7 @@ export function applyAllowlistAdds(
       continue;
     }
     try { if (actionsStore.addRule(actionName, rule.kind, rule.value)) applied.push(rule); }
-    catch (e) { console.warn(`[action-edit] skipping invalid rule ${rule.kind}=${rule.value}: ${(e as Error).message}`); }
+    catch (e) { console.warn(`[action-edit] could not add rule ${rule.kind}=${rule.value}: ${(e as Error).message}`); }
   }
   return applied;
 }
@@ -384,7 +382,7 @@ export function registerActionsRoutes(server: Server, deps: ActionsRoutesDeps): 
   const {
     outpostActionsDir, RUNTIME_DIR, SRC_DIR, secret, config,
     actionRegistry, actionsStore, allowlist, actionRunsStore, denialsStore, actionRunLedger,
-    actionRevisionsStore, manager, deliverActions, engine, notifyAll, permissionGroups, applyGroup,
+    actionRevisionsStore, actionEditsStore, manager, deliverActions, engine, notifyAll, permissionGroups, applyGroup,
     evaluateProposal, noteProposalVerdict, improverAutoApply,
   } = deps;
   const repoActionsDir = join(bundledRepoDir(SRC_DIR), 'actions');
@@ -495,7 +493,6 @@ export function registerActionsRoutes(server: Server, deps: ActionsRoutesDeps): 
   // ── action-edit propose/verify/apply state ───────────────────────────
   // Keyed by action name (for edits) or by the placeholder `new:<sessionId>`
   // for "new action" flows where the name isn't chosen until the skill picks one.
-  const actionEditsDir = join(RUNTIME_DIR, 'action-edits');
   const actionEdits = new Map<string, ActionEdit>();
   function editKey(actionName: string | null, sessionId: string): string {
     return actionName ? `a:${actionName}` : `new:${sessionId}`;
@@ -506,19 +503,22 @@ export function registerActionsRoutes(server: Server, deps: ActionsRoutesDeps): 
     }
     return undefined;
   }
+  // Persistence is best-effort: callers run these mid-apply, after side effects they can't undo.
   function setEdit(key: string, edit: ActionEdit): void {
+    try { actionEditsStore.put(edit); }
+    catch (e) { console.warn(`[action-edit] could not persist edit ${edit.sessionId}: ${(e as Error).message}`); }
     actionEdits.set(key, edit);
-    persistEdit(actionEditsDir, edit);
     try { notifyAll({ type: 'actions_changed' }); } catch { /* during startup */ }
   }
   function clearEdit(key: string): void {
     const edit = actionEdits.get(key);
-    if (actionEdits.delete(key)) {
-      if (edit) forgetEdit(actionEditsDir, edit.sessionId);
-      try { notifyAll({ type: 'actions_changed' }); } catch { /* during startup */ }
-    }
+    if (!edit) return;
+    try { actionEditsStore.forget(edit.sessionId); }
+    catch (e) { console.warn(`[action-edit] could not forget edit ${edit.sessionId}: ${(e as Error).message}`); }
+    actionEdits.delete(key);
+    try { notifyAll({ type: 'actions_changed' }); } catch { /* during startup */ }
   }
-  for (const edit of loadPersistedEdits(actionEditsDir)) {
+  for (const edit of actionEditsStore.live()) {
     actionEdits.set(editKey(edit.actionName, edit.sessionId), edit);
   }
   // An eval in flight when the daemon stopped is queued again; a finished one is just re-read.

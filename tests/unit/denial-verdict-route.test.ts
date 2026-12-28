@@ -84,7 +84,7 @@ beforeEach(() => {
   writeAction(actionsDir, 'narrow', ['read']);
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();
-  revisions = new PermissionGroupRevisionsStore(join(root, 'revisions.jsonl'));
+  revisions = new PermissionGroupRevisionsStore();
   applyGroup = createGroupApplier({
     actionRegistry: registry, permissionGroups, permissionGroupsPath: groupsPath, groupRevisions: revisions,
   });

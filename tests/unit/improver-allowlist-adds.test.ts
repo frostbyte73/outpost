@@ -12,14 +12,12 @@ import { ActionsStore } from '../../src/storage/actions-store.js';
 // specifically — a user-authored proposal is untouched.
 
 let root: string;
-let path: string;
 let store: ActionsStore;
 let warnSpy: ReturnType<typeof vi.spyOn>;
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-improver-allowlist-'));
-  path = join(root, 'actions.json');
-  store = new ActionsStore(path);
+  store = new ActionsStore();
   warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
@@ -64,8 +62,8 @@ describe('applyAllowlistAdds', () => {
     expect(applied).toEqual([]);
     expect(store.get('read.thing').allowlist.alwaysAllowBashPatterns).toEqual([]);
     // Reached addRule, which threw via assertNotWriteShaped and was caught by the
-    // pre-existing "skipping invalid rule" path — proving that path is unchanged.
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('skipping invalid rule bash=^gh(\\s|$)'));
+    // existing addRule catch path — proving that path is unchanged.
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('could not add rule bash=^gh(\\s|$)'));
   });
 
   it('tolerates an absent rules array', () => {

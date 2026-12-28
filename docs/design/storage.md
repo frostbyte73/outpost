@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), and schedules with their in-flight edits (D7) have moved. The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), and the action catalog's history (D8) have moved. The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -39,7 +39,7 @@ The `Backend` shares the same `DatabaseSync` (so only one connection opens the f
 
 A store that used to be a JSON file exports a `LegacyImport` and registers it in `daemon.ts`'s `runImports` list:
 
-- `parse(raw)` gets the contents of every listed file that exists, and throws on anything it can't read whole. A throw logs, leaves the files alone and retries on the next boot; the store starts empty for that boot. `LeaseLost` is the exception: it propagates and stops boot. So does any failure of an import marked `fatal`, for a store whose writes before the import lands couldn't be reconciled with the files afterwards; its error names the store. A store with many independent files can set `skipUnreadable`, so a file that can't be read is left out with a warning instead of failing the import.
+- `parse(raw)` gets the contents of every listed file that exists, and throws on anything it can't read whole. A throw logs, leaves the files alone and retries on the next boot; the store starts empty for that boot. `LeaseLost` is the exception: it propagates and stops boot. So does any failure of an import marked `fatal`, for a store whose writes before the import lands couldn't be reconciled with the files afterwards; its error names the store. A store with many independent files can set `skipUnreadable`, so a file that can't be read is left out with a warning instead of failing the import. An import may also read further files inside `parse` (`actionRevisionsImport` reads its bodies there). Only `ENOENT` on a store's directory counts as empty: any other listing failure must fail the import, or it would record an import of nothing.
 - `insert(tx, data)` runs in the same `write` as the `imports` row recording it, so an import lands whole or not at all, and runs once. Use `INSERT OR IGNORE`: a value written after an earlier failed import is newer than the file's.
 - A store none of whose files exist records an import of nothing.
 - The JSON files are never modified or deleted. They stay as the backup.
@@ -71,6 +71,20 @@ Transcripts, event NDJSON, uploads and runtime logs are logs and stay files. `Se
 `schedulesImport` reads `schedules/index.json` and is `fatal`: a store started empty gets its builtins seeded, and the import's `INSERT OR IGNORE` would then keep those defaults over the user's edited builtins on the next boot.
 
 `ScheduleEditsStore` holds the in-flight `meta.build-schedule` drafts in `schedule_edits`, so a redraft after a restart still finds its prompt and proposal. They lived only in memory before, so there is nothing to import. A builder's exit drops its edit, except when the daemon's own shutdown caused it and the edit already holds a proposal: one without a proposal can't be redrafted, so it is dropped and reported failed as before. A redraft re-tags and re-binds the builder it resumes, because the session kind and action binding are in memory only; without them the builder would run outside `meta.build-schedule`'s permissions and its exit wouldn't drop the edit. A row older than 7 days is dropped at load, since an edit nobody redrafts would otherwise stay forever. The builder's `envelope.json` is a spawn-time copy its session reads, and stays a file.
+
+## D8. Action catalog history
+
+Five `src/storage/` stores keep their methods over `0006_action_history.sql`:
+
+- `ActionsStore`: `action_configs`, one row per action holding its hot-added allowlist as JSON. `actionsImport` reads `actions.json`.
+- `ActionRevisionsStore`: `action_revisions` (key columns plus the event as JSON) and `action_revision_bodies` (SKILL.md texts by sha256). An action's chain is its events in `rowid` order, and `record` inserts the body and the event in one `write`. Load trims each action to its newest 200 events and deletes bodies `retainedShas` no longer needs, both in one `write`, as the file store's compaction did. `actionRevisionsImport` lists only `action-revisions/index.jsonl`, skipping lines it can't parse, and reads `bodies/*.md` inside `parse`. A body it can't read is left out for good: the old `bodyFor` re-read lazily, but a recorded import never runs again. A line missing a string `id`, `action` or `kind` or a numeric `at` is skipped, since binding it would fail the fatal import on every boot. An unreadable index fails the import, and the import is `fatal`: a daemon started with the table empty records a genesis `created` for each action applied or bundle-updated before the import lands, and the imported chain would land after those in `rowid` order. A skipped index would instead record an import of no history and never retry.
+- `ActionEditsStore`: `action_edits`, the in-flight `meta.build-action` and `meta.improve-actions` drafts that used to be `action-edits/<sessionId>/edit.json`. Load drops `applying` rows and rows older than 7 days, as the file loader did. `routes/actions.ts` keeps its live Map and writes through the store. The session's `envelope.json` stays a file.
+- `PermissionGroupRevisionsStore`: `permission_group_revisions`, loaded by `at, rowid` so imported history sorts ahead of anything a failed-import boot recorded. Rows are never deleted: `get(id)` must still find a revision trimmed out of a group's newest 200, or its revert breaks.
+- `BlobStore`: `blobs`, the run-snapshot texts by digest. `runBlobsImport` drops a file whose content doesn't hash to its name.
+
+Revision bodies and run blobs are both content-addressed but sit in separate tables, because each is garbage-collected against an unrelated keep set (`retainedShas`, `ActionRunsStore.referencedBlobs`). In one table either prune would delete the other's rows.
+
+Only `actionsImport` is D4's plain default. The edits and blobs imports set `skipUnreadable` and drop a file that doesn't parse or hash to its name, the two revision imports skip lines they can't parse or that lack a field they bind, and the action-revisions import skips a body it can't read. The file stores also treated an unreadable entry as absent (the revision bodies lazily, on each read), and one bad entry would otherwise keep the whole store out on every boot. Installed action directories (`~/.outpost/actions/<cat>/<name>/`) and the `SKILL.md` that `applyWrite` writes are installed actions, not records, and stay files.
 
 ## Adding a store
 

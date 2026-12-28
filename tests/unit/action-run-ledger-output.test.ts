@@ -25,7 +25,7 @@ const job: JobRecord = { id: 'j1', source: 'manual', title: 't', description: ''
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'ledger-out-'));
   const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
-  const blobs = new BlobStore(join(dir, 'blobs'));
+  const blobs = new BlobStore();
   const ledger = new ActionRunLedger({ store, blobs });
   const q = fakeQueue();
   ledger.attach(q as never);

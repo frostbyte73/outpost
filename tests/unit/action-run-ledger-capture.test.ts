@@ -28,7 +28,7 @@ const job = (s: ActionStep, id = 'j1'): JobRecord => ({ id, source: 'manual', ti
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
   const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
-  const ledger = new ActionRunLedger({ store, blobs: new BlobStore(join(dir, 'blobs')) });
+  const ledger = new ActionRunLedger({ store, blobs: new BlobStore() });
   const q = fakeQueue();
   ledger.attach(q as never);
   q.emit(job(step({ state: 'gate_pending_approval', drafts: [draft] })));
@@ -66,7 +66,7 @@ describe('ledger round snapshots', () => {
   function withSkill() {
     const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
     const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
-    const ledger = new ActionRunLedger({ store, blobs: new BlobStore(join(dir, 'blobs')), skillFor: () => 'SKILL BODY' });
+    const ledger = new ActionRunLedger({ store, blobs: new BlobStore(), skillFor: () => 'SKILL BODY' });
     const q = fakeQueue();
     ledger.attach(q as never);
     return { store, ledger, q };
@@ -110,7 +110,7 @@ describe('ledger downstream links', () => {
   it('patches a link onto the newest code round on the step', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ledger-'));
     const store = new ActionRunsStore(join(dir, 'runs.jsonl'));
-    const ledger = new ActionRunLedger({ store, blobs: new BlobStore(join(dir, 'blobs')) });
+    const ledger = new ActionRunLedger({ store, blobs: new BlobStore() });
     const q = fakeQueue();
     ledger.attach(q as never);
     const orch = (over: Record<string, unknown>) => ({

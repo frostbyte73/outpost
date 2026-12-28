@@ -24,8 +24,7 @@ describe('spec pin #2: a write-shaped rule is refused at every non-gated destina
   });
 
   it('refuses at action scope, through the ActionsStore delegation', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ws-'));
-    const store = new ActionsStore(join(dir, 'actions.json'));
+    const store = new ActionsStore();
     const al = new Allowlist({ ...EMPTY }, { actionsStore: store });
     expect(() => al.addRule('bash', '^gh(\\s|$)', { action: 'code.merge-pr' }))
       .toThrow(/gh/i);
@@ -35,8 +34,7 @@ describe('spec pin #2: a write-shaped rule is refused at every non-gated destina
   it('refuses when proposal-apply calls ActionsStore.addRule directly', () => {
     // routes/actions.ts:559 bypasses Allowlist entirely on proposal approval — this is
     // the path that would otherwise let meta.improve-actions install an ungated write.
-    const dir = mkdtempSync(join(tmpdir(), 'ws-'));
-    const store = new ActionsStore(join(dir, 'actions.json'));
+    const store = new ActionsStore();
     expect(() => store.addRule('code.merge-pr', 'bash', '^gh(\\s|$)'))
       .toThrow(/gh/i);
   });
@@ -69,8 +67,7 @@ describe('spec pin #3: a broad action-scoped rule cannot un-gate an admin merge'
   }
 
   it('refuses to install the broad rule in the first place', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'ws-'));
-    const store = new ActionsStore(join(dir, 'actions.json'));
+    const store = new ActionsStore();
     const al = new Allowlist({ ...EMPTY }, { actionsStore: store });
     expect(() => al.addRule('bash', '^gh(\\s|$)', { action: 'code.merge-pr' })).toThrow();
   });

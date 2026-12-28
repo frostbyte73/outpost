@@ -401,7 +401,7 @@ export class Allowlist {
       // Bundled action defaults come first (colocated allowlist.json under actions/).
       const action = this.actionRegistry?.getAction(actionName);
       if (action) scopes.push(compileFromConfig(action.allowlist));
-      // Then hot-added user overrides (~/.outpost/actions.json).
+      // Then hot-added user overrides (outpost.db's action_configs).
       if (this.actionsStore) scopes.push(compileFromConfig(this.actionsStore.get(actionName).allowlist));
       const preapproved = sessionId ? this.preapprovedFor?.(sessionId) : undefined;
       if (preapproved) scopes.push(compileFromConfig(preapproved));

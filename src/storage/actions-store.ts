@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
+import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 import type { AllowlistConfig } from '../permissions/allowlist.js';
 import {
   assertNotWriteShaped, classifyHttpWriteShape, classifyInterpreterShape, classifyRuleShape,
@@ -30,11 +30,16 @@ function keyForKind(kind: 'tool' | 'bash' | 'mcp' | 'path'): RuleKey {
     : 'alwaysAllowPathPatterns';
 }
 
-function atomicWrite(path: string, data: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data, { mode: 0o600 });
-  renameSync(tmp, path);
+function normalize(raw: Partial<ActionConfig>): ActionConfig {
+  const al = (raw.allowlist ?? {}) as Partial<AllowlistConfig>;
+  return {
+    allowlist: {
+      alwaysAllow: Array.isArray(al.alwaysAllow) ? [...al.alwaysAllow] : [],
+      alwaysAllowBashPatterns: Array.isArray(al.alwaysAllowBashPatterns) ? [...al.alwaysAllowBashPatterns] : [],
+      alwaysAllowMcpPatterns: Array.isArray(al.alwaysAllowMcpPatterns) ? [...al.alwaysAllowMcpPatterns] : [],
+      alwaysAllowPathPatterns: Array.isArray(al.alwaysAllowPathPatterns) ? [...al.alwaysAllowPathPatterns] : [],
+    },
+  };
 }
 
 // addRule guards every rule added from here on, but rules persisted before that guard
@@ -64,21 +69,9 @@ function auditPersistedRules(byName: ReadonlyMap<string, ActionConfig>): string[
 export class ActionsStore {
   private byName = new Map<string, ActionConfig>();
 
-  constructor(private readonly path: string) {
-    if (!existsSync(path)) return;
-    let parsed: Persisted;
-    try { parsed = JSON.parse(readFileSync(path, 'utf8')) as Persisted; }
-    catch { return; }
-    for (const [name, raw] of Object.entries(parsed.actions ?? {})) {
-      const al = (raw.allowlist ?? {}) as Partial<AllowlistConfig>;
-      this.byName.set(name, {
-        allowlist: {
-          alwaysAllow: Array.isArray(al.alwaysAllow) ? [...al.alwaysAllow] : [],
-          alwaysAllowBashPatterns: Array.isArray(al.alwaysAllowBashPatterns) ? [...al.alwaysAllowBashPatterns] : [],
-          alwaysAllowMcpPatterns: Array.isArray(al.alwaysAllowMcpPatterns) ? [...al.alwaysAllowMcpPatterns] : [],
-          alwaysAllowPathPatterns: Array.isArray(al.alwaysAllowPathPatterns) ? [...al.alwaysAllowPathPatterns] : [],
-        },
-      });
+  constructor(private readonly db: OutpostDb = openScratchDb()) {
+    for (const row of db.all<{ name: string; allowlist: string }>('SELECT name, allowlist FROM action_configs')) {
+      this.byName.set(row.name, normalize({ allowlist: JSON.parse(row.allowlist) as AllowlistConfig }));
     }
     const hits = auditPersistedRules(this.byName);
     if (hits.length > 0) {
@@ -113,8 +106,7 @@ export class ActionsStore {
     const next: ActionConfig = {
       allowlist: { ...al, [key]: [...list, value] },
     };
-    this.byName.set(name, next);
-    this.persist();
+    this.put(name, next);
     return true;
   }
 
@@ -125,20 +117,43 @@ export class ActionsStore {
     const list = (cur.allowlist[key] ?? []) as string[];
     const next = list.filter((v) => v !== value);
     if (next.length === list.length) return false;
-    this.byName.set(name, { allowlist: { ...cur.allowlist, [key]: next } });
-    this.persist();
+    this.put(name, { allowlist: { ...cur.allowlist, [key]: next } });
     return true;
   }
 
   deleteAction(name: string): boolean {
     if (!this.byName.has(name)) return false;
+    this.db.write((tx) => tx.run('DELETE FROM action_configs WHERE name = ?', [name]));
     this.byName.delete(name);
-    this.persist();
     return true;
   }
 
-  private persist(): void {
-    const out: Persisted = { actions: Object.fromEntries(this.byName) };
-    atomicWrite(this.path, JSON.stringify(out, null, 2) + '\n');
+  private put(name: string, cfg: ActionConfig): void {
+    this.db.write((tx) => tx.run(
+      'INSERT INTO action_configs (name, allowlist) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET allowlist = excluded.allowlist',
+      [name, JSON.stringify(cfg.allowlist)],
+    ));
+    this.byName.set(name, cfg);
   }
+}
+
+export function actionsImport(runtimeDir: string): LegacyImport<Record<string, ActionConfig>> {
+  const path = join(runtimeDir, 'actions.json');
+  return {
+    store: 'actions',
+    files: [path],
+    parse: (raw) => {
+      const p = JSON.parse(raw.get(path)!) as Persisted | null;
+      const actions = p?.actions;
+      if (!p || typeof p !== 'object' || (actions !== undefined && (typeof actions !== 'object' || actions === null || Array.isArray(actions)))) {
+        throw new Error('actions.json is not { actions?: {} }');
+      }
+      return Object.fromEntries(Object.entries(actions ?? {}).map(([name, cfg]) => [name, normalize(cfg ?? {})]));
+    },
+    insert: (tx, actions) => {
+      for (const [name, cfg] of Object.entries(actions)) {
+        tx.run('INSERT OR IGNORE INTO action_configs (name, allowlist) VALUES (?, ?)', [name, JSON.stringify(cfg.allowlist)]);
+      }
+    },
+  };
 }

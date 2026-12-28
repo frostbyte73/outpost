@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerActionsRoutes, type ActionsRoutesDeps } from '../../src/routes/actions.js';
 import type { Server } from '../../src/server.js';
+import { ActionEditsStore } from '../../src/storage/action-edits-store.js';
 
 // A proposal with no edit to land on used to be logged and dropped, and the caller still got
 // {ok:true} — so scheduled improver runs that never learned their session id read as delivered.
@@ -20,6 +21,7 @@ function handlers() {
     SRC_DIR: root,
     secret: 's',
     config: { httpPort: null },
+    actionEditsStore: new ActionEditsStore(),
   } as unknown as ActionsRoutesDeps;
   return registerActionsRoutes({ route() {} } as unknown as Server, deps);
 }

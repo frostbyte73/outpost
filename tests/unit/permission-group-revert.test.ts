@@ -100,7 +100,7 @@ beforeEach(() => {
   writeAction('thing', ['read']);
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();
-  revisions = new PermissionGroupRevisionsStore(join(root, 'revisions.jsonl'));
+  revisions = new PermissionGroupRevisionsStore();
   mountRoutes();
 });
 

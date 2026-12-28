@@ -70,7 +70,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-allowlist-edit-'));
   allowlistPath = join(root, 'allowlist.json');
   actionsStorePath = join(root, 'actions.json');
-  actionsStore = new ActionsStore(actionsStorePath);
+  actionsStore = new ActionsStore();
 });
 
 afterEach(() => {

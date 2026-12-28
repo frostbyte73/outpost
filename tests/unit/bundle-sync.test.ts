@@ -13,12 +13,14 @@ const hasGit = (() => {
 
 let repo: string;
 let runtime: string;
+let revisions: ActionRevisionsStore;
 const srcAction = () => join(repo, 'actions', 'meta', 'orchestrate');
 const dstAction = () => join(runtime, 'actions', 'meta', 'orchestrate');
 
 beforeEach(() => {
   repo = mkdtempSync(join(tmpdir(), 'bundle-repo-'));
   runtime = mkdtempSync(join(tmpdir(), 'bundle-rt-'));
+  revisions = new ActionRevisionsStore();
   writeAction(srcAction(), 'v1', '{"bash":["git status"]}');
 });
 
@@ -28,7 +30,7 @@ function writeAction(dir: string, skill: string, allowlist: string): void {
   writeFileSync(join(dir, 'allowlist.json'), `${allowlist}\n`);
 }
 
-const sync = () => ensureActionsInstalled(repo, runtime, () => {}, new ActionRevisionsStore(join(runtime, 'action-revisions')));
+const sync = () => ensureActionsInstalled(repo, runtime, () => {}, revisions);
 const installed = (f: string) => readFileSync(join(dstAction(), f), 'utf8');
 
 describe('bundled action sync', () => {
