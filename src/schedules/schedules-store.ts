@@ -1,23 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 import type { Guard, Routing, RunOutcome, ScheduleRecord, ScheduleRun, Trigger, What } from './types.js';
 import { normalizeWhat } from './types.js';
 
 // Bounded per-schedule retention for the run log — recent runs are what the UI ("Recent runs"
-// card, Runs history) needs; unbounded growth would make the index.json grow forever.
+// card, Runs history) needs; unbounded growth would make the table grow forever.
 const MAX_RUNS_PER_SCHEDULE = 200;
 
 interface Persisted {
   schedules?: ScheduleRecord[];
   runs?: ScheduleRun[];
-}
-
-function atomicWrite(path: string, data: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data, { mode: 0o600 });
-  renameSync(tmp, path);
 }
 
 export interface CreateScheduleInput {
@@ -51,16 +44,16 @@ export class SchedulesStore {
   private runOrder = new Map<string, string[]>();
 
   constructor(
-    private readonly path: string,
+    private readonly db: OutpostDb = openScratchDb(),
     private readonly newId: () => string = () => randomUUID(),
     private readonly now: () => number = () => Date.now(),
   ) {
-    if (!existsSync(path)) return;
-    let parsed: Persisted;
-    try { parsed = JSON.parse(readFileSync(path, 'utf8')) as Persisted; }
-    catch { return; }
-    for (const s of parsed.schedules ?? []) this.schedules.set(s.id, { ...s, what: normalizeWhat(s.what) });
-    for (const r of parsed.runs ?? []) {
+    for (const row of db.all<{ doc: string }>('SELECT doc FROM schedules')) {
+      const s = JSON.parse(row.doc) as ScheduleRecord;
+      this.schedules.set(s.id, { ...s, what: normalizeWhat(s.what) });
+    }
+    for (const row of db.all<{ doc: string }>('SELECT doc FROM schedule_runs ORDER BY rowid')) {
+      const r = JSON.parse(row.doc) as ScheduleRun;
       this.runs.set(r.id, r);
       const order = this.runOrder.get(r.scheduleId) ?? [];
       order.push(r.id);
@@ -93,8 +86,8 @@ export class SchedulesStore {
       createdAt: now,
       updatedAt: now,
     };
+    this.db.write((tx) => this.putSchedule(tx, record, true));
     this.schedules.set(record.id, record);
-    this.persist();
     return record;
   }
 
@@ -116,8 +109,8 @@ export class SchedulesStore {
       createdAt: now,
       updatedAt: now,
     };
+    this.db.write((tx) => this.putSchedule(tx, full, true));
     this.schedules.set(full.id, full);
-    this.persist();
     return full;
   }
 
@@ -126,8 +119,8 @@ export class SchedulesStore {
     if (!cur) return null;
     const next: ScheduleRecord = { ...cur, ...patch, updatedAt: this.now() };
     if (patch.what) next.what = normalizeWhat(patch.what);
+    this.db.write((tx) => this.putSchedule(tx, next, false));
     this.schedules.set(id, next);
-    this.persist();
     return next;
   }
 
@@ -151,10 +144,14 @@ export class SchedulesStore {
   }
 
   remove(id: string): boolean {
-    if (!this.schedules.delete(id)) return false;
+    if (!this.schedules.has(id)) return false;
+    this.db.write((tx) => {
+      tx.run('DELETE FROM schedule_runs WHERE schedule_id = ?', [id]);
+      tx.run('DELETE FROM schedules WHERE id = ?', [id]);
+    });
+    this.schedules.delete(id);
     for (const runId of this.runOrder.get(id) ?? []) this.runs.delete(runId);
     this.runOrder.delete(id);
-    this.persist();
     return true;
   }
 
@@ -171,15 +168,16 @@ export class SchedulesStore {
       refs: input.refs,
       finishedAt: input.outcome === 'skipped' ? (input.startedAt ?? this.now()) : undefined,
     };
+    const order = [...(this.runOrder.get(scheduleId) ?? []), run.id];
+    const evicted = order.splice(0, Math.max(0, order.length - MAX_RUNS_PER_SCHEDULE));
+    this.db.write((tx) => {
+      tx.run('INSERT INTO schedule_runs (id, schedule_id, started_at, doc) VALUES (?, ?, ?, ?)',
+        [run.id, scheduleId, run.startedAt, JSON.stringify(run)]);
+      for (const id of evicted) tx.run('DELETE FROM schedule_runs WHERE id = ?', [id]);
+    });
     this.runs.set(run.id, run);
-    const order = this.runOrder.get(scheduleId) ?? [];
-    order.push(run.id);
-    while (order.length > MAX_RUNS_PER_SCHEDULE) {
-      const evicted = order.shift();
-      if (evicted) this.runs.delete(evicted);
-    }
+    for (const id of evicted) this.runs.delete(id);
     this.runOrder.set(scheduleId, order);
-    this.persist();
     return run;
   }
 
@@ -187,8 +185,9 @@ export class SchedulesStore {
     const cur = this.runs.get(runId);
     if (!cur) return null;
     const next: ScheduleRun = { ...cur, ...patch };
+    // UPDATE, never REPLACE: a run's rowid is its place in runOrder.
+    this.db.write((tx) => tx.run('UPDATE schedule_runs SET doc = ? WHERE id = ?', [JSON.stringify(next), runId]));
     this.runs.set(runId, next);
-    this.persist();
     return next;
   }
 
@@ -218,11 +217,33 @@ export class SchedulesStore {
     return runs.find((r) => r.outcome !== 'skipped');
   }
 
-  private persist(): void {
-    const out: Persisted = {
-      schedules: this.list(),
-      runs: [...this.runs.values()],
-    };
-    atomicWrite(this.path, JSON.stringify(out, null, 2) + '\n');
+  private putSchedule(tx: OutpostDb, s: ScheduleRecord, insert: boolean): void {
+    if (insert) tx.run('INSERT INTO schedules (id, created_at, updated_at, doc) VALUES (?, ?, ?, ?)', [s.id, s.createdAt, s.updatedAt, JSON.stringify(s)]);
+    else tx.run('UPDATE schedules SET updated_at = ?, doc = ? WHERE id = ?', [s.updatedAt, JSON.stringify(s), s.id]);
   }
+}
+
+export function schedulesImport(runtimeDir: string): LegacyImport<Required<Persisted>> {
+  const path = join(runtimeDir, 'schedules', 'index.json');
+  return {
+    store: 'schedules',
+    files: [path],
+    // Fatal: a store started empty gets its builtins seeded, and this import's INSERT OR IGNORE would then keep those over the user's edited ones.
+    fatal: true,
+    parse: (raw) => {
+      const p = JSON.parse(raw.get(path)!) as Persisted | null;
+      if (!p || typeof p !== 'object' || (p.schedules !== undefined && !Array.isArray(p.schedules)) || (p.runs !== undefined && !Array.isArray(p.runs))) {
+        throw new Error('schedules/index.json is not { schedules?: [], runs?: [] }');
+      }
+      return { schedules: p.schedules ?? [], runs: p.runs ?? [] };
+    },
+    insert: (tx, { schedules, runs }) => {
+      for (const s of schedules) {
+        tx.run('INSERT OR IGNORE INTO schedules (id, created_at, updated_at, doc) VALUES (?, ?, ?, ?)', [s.id, s.createdAt, s.updatedAt, JSON.stringify(s)]);
+      }
+      for (const r of runs) {
+        tx.run('INSERT OR IGNORE INTO schedule_runs (id, schedule_id, started_at, doc) VALUES (?, ?, ?, ?)', [r.id, r.scheduleId, r.startedAt, JSON.stringify(r)]);
+      }
+    },
+  };
 }

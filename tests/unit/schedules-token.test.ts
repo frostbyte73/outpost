@@ -1,7 +1,4 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { SchedulesStore } from '../../src/schedules/schedules-store.js';
 import {
   evaluateHeadroom,
@@ -57,7 +54,7 @@ describe('evaluateHeadroom', () => {
 });
 
 function tmpStore(): SchedulesStore {
-  return new SchedulesStore(join(mkdtempSync(join(tmpdir(), 'sched-token-')), 'index.json'));
+  return new SchedulesStore();
 }
 
 function tokenInput(name: string) {

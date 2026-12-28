@@ -1,13 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { SchedulesStore } from '../../src/schedules/schedules-store.js';
 import { seedBuiltinSchedules } from '../../src/schedules/setup-schedules.js';
-
-function tmpPath(): string {
-  return join(mkdtempSync(join(tmpdir(), 'setup-sched-')), 'index.json');
-}
 
 describe('seedBuiltinSchedules', () => {
   const originalToken = process.env.LINEAR_API_TOKEN;
@@ -19,7 +12,7 @@ describe('seedBuiltinSchedules', () => {
 
   it('seeds the seven builtins once and is idempotent', () => {
     delete process.env.LINEAR_API_TOKEN;
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     seedBuiltinSchedules(store, '/tmp');
     const ids = store.list().map((s) => s.id).sort();
     expect(ids).toEqual([
@@ -30,7 +23,7 @@ describe('seedBuiltinSchedules', () => {
   });
 
   it('seeds the improver enabled, token-opportunistic, debounced daily and repo-less', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     seedBuiltinSchedules(store, '/tmp');
     const improver = store.get('action-improver')!;
     expect(improver.enabled).toBe(true);
@@ -39,7 +32,7 @@ describe('seedBuiltinSchedules', () => {
   });
 
   it('backfills a daily debounce onto an improver row seeded before the field existed', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.ensureBuiltin({
       id: 'action-improver',
       name: 'Improve actions',
@@ -51,7 +44,7 @@ describe('seedBuiltinSchedules', () => {
   });
 
   it('does not re-impose the debounce on a user who turned it off', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     seedBuiltinSchedules(store, '/tmp');
     store.update('action-improver', { trigger: { kind: 'token-opportunistic', debounceMs: 0 } });
     seedBuiltinSchedules(store, '/tmp');
@@ -59,7 +52,7 @@ describe('seedBuiltinSchedules', () => {
   });
 
   it('does not revive an improver the user paused', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     seedBuiltinSchedules(store, '/tmp');
     store.setEnabled('action-improver', false);
     seedBuiltinSchedules(store, '/tmp');
@@ -68,21 +61,21 @@ describe('seedBuiltinSchedules', () => {
 
   it('seeds the linear builtin disabled when no LINEAR_API_TOKEN is set', () => {
     delete process.env.LINEAR_API_TOKEN;
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     seedBuiltinSchedules(store, '/tmp');
     expect(store.get('linear')!.enabled).toBe(false);
   });
 
   it('seeds the linear builtin enabled when LINEAR_API_TOKEN is set', () => {
     process.env.LINEAR_API_TOKEN = 'test-token';
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     seedBuiltinSchedules(store, '/tmp');
     expect(store.get('linear')!.enabled).toBe(true);
   });
 
   it('preserves a user edit to a builtin trigger across re-seed', () => {
     delete process.env.LINEAR_API_TOKEN;
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     seedBuiltinSchedules(store, '/tmp');
     store.update('linear', { trigger: { kind: 'cron', expr: '*/30 * * * *' } });
     seedBuiltinSchedules(store, '/tmp');

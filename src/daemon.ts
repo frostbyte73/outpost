@@ -120,7 +120,8 @@ import { execFile } from 'node:child_process';
 import { UsageLedger } from './integrations/usage-ledger.js';
 import { createRunsCapture, type ScheduleRunContext } from './storage/runs-capture.js';
 import { registerRunsRoutes } from './routes/runs.js';
-import { SchedulesStore } from './schedules/schedules-store.js';
+import { SchedulesStore, schedulesImport } from './schedules/schedules-store.js';
+import { ScheduleEditsStore } from './schedules/schedule-edits-store.js';
 import { seedBuiltinSchedules } from './schedules/setup-schedules.js';
 import { whatLabel, type Trigger, type What } from './schedules/types.js';
 import { Scheduler, SkipRun } from './schedules/scheduler.js';
@@ -231,7 +232,7 @@ async function main() {
     process.exit(1);
   }
   runImports(store.db, [preferencesImport(RUNTIME_DIR), sessionSeenImport(RUNTIME_DIR), jobsImport(RUNTIME_DIR),
-    sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR)]);
+    sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR), schedulesImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -568,7 +569,8 @@ async function main() {
         }
         try { notifyAll({ type: 'actions_changed' }); } catch { /* notifyAll not in scope yet during startup */ }
       }
-      if (kind === 'schedule-edit') {
+      // A daemon shutdown closes builders too; an edit with a proposal is kept for the next boot's redraft.
+      if (kind === 'schedule-edit' && !(exit.expected === 'shutdown' && scheduleRoutes.editFor(sessionId)?.proposal)) {
         // Same reasoning as the action-edit drop above: stop a dead builder session's
         // card from showing a stale "review" pill.
         const dropped = scheduleRoutes.dropEditForSession(sessionId);
@@ -726,7 +728,7 @@ async function main() {
     onRunAppended: (run) => notifyAll({ type: 'run_appended', run }),
   });
 
-  const schedulesStore = new SchedulesStore(join(RUNTIME_DIR, 'schedules', 'index.json'));
+  const schedulesStore = new SchedulesStore(store.db);
   const nativeHandlers = new NativeHandlerRegistry();
   const envelopeEnrichers = new EnvelopeEnricherRegistry();
   // Late-bound: the improver's ActionEdit is owned by registerActionsRoutes, which runs well
@@ -1327,7 +1329,7 @@ async function main() {
   // Deliberately unscoped, unlike buildActionCatalog's two slices: a schedule can run an action
   // no job plan may emit (meta.improve-actions is exactly that), so `plannable` isn't its question.
   const scheduleRoutes = registerScheduleEditRoutes(server, {
-    manager, engine, notifyAll, config, secret, runtimeDir: RUNTIME_DIR,
+    edits: new ScheduleEditsStore(store.db), manager, engine, notifyAll, config, secret, runtimeDir: RUNTIME_DIR,
     actionCatalog: () => actionRegistry.listActions().map((a) => ({
       name: a.name,
       description: a.frontmatter.description,

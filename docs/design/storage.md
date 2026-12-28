@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6) have moved. The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), and schedules with their in-flight edits (D7) have moved. The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -63,6 +63,14 @@ The import (`jobsImport`) reads every `jobs/<id>.json`, `jobs/meta.json` and `jo
 `sessionMetaImport` skips a sidecar it can't parse, for the same reason as D5: the file store read one as absent. It is `fatal`: a daemon serving sessions while it was pending would write a default runtime, a history rebuilt without its earlier segments or a fresh native id, and no merge could tell those from values the user chose. So a failed import stops boot, and no `session_meta` row exists before the import is recorded. `interactive_sessions` holds `InteractiveStore`'s set and imports `interactive-sessions.json` per D4's default.
 
 Transcripts, event NDJSON, uploads and runtime logs are logs and stay files. `SessionStore.delete` removes the row; a legacy sidecar stays as the backup.
+
+## D7. Schedules
+
+`SchedulesStore` (`src/schedules/schedules-store.ts`) keeps its methods and cache over `schedules` and `schedule_runs` (`0005_schedules.sql`): key columns plus the record as JSON in `doc`, as D5 does. A schedule's last 200 runs are the newest by `rowid`, so a run changes by `UPDATE`, never `REPLACE`, and `startRun` inserts the run and deletes what it evicts in one `write`.
+
+`schedulesImport` reads `schedules/index.json` and is `fatal`: a store started empty gets its builtins seeded, and the import's `INSERT OR IGNORE` would then keep those defaults over the user's edited builtins on the next boot.
+
+`ScheduleEditsStore` holds the in-flight `meta.build-schedule` drafts in `schedule_edits`, so a redraft after a restart still finds its prompt and proposal. They lived only in memory before, so there is nothing to import. A builder's exit drops its edit, except when the daemon's own shutdown caused it and the edit already holds a proposal: one without a proposal can't be redrafted, so it is dropped and reported failed as before. A redraft re-tags and re-binds the builder it resumes, because the session kind and action binding are in memory only; without them the builder would run outside `meta.build-schedule`'s permissions and its exit wouldn't drop the edit. A row older than 7 days is dropped at load, since an edit nobody redrafts would otherwise stay forever. The builder's `envelope.json` is a spawn-time copy its session reads, and stays a file.
 
 ## Adding a store
 

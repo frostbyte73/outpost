@@ -5,10 +5,14 @@ import type { Server } from '../server.js';
 import type { SessionManager } from '../session/session-manager.js';
 import type { WorkEngine } from '../work/engine.js';
 import type { Trigger, What } from '../schedules/types.js';
+import type { ScheduleEdit, ScheduleEditsStore } from '../schedules/schedule-edits-store.js';
 import { readJsonBody } from './util.js';
 import { validateWhat } from './schedules.js';
 
+export type { ScheduleEdit } from '../schedules/schedule-edits-store.js';
+
 export interface ScheduleEditDeps {
+  edits: ScheduleEditsStore;
   manager: SessionManager;
   engine: WorkEngine;
   notifyAll: (message: unknown) => void;
@@ -27,16 +31,9 @@ export interface ScheduleEditProposal {
   what: What;
 }
 
-export interface ScheduleEdit {
-  sessionId: string;
-  status: 'editing' | 'review';
-  startedAt: number;
-  prompt: string;
-  proposal?: { name: string; summary: string; trigger: Trigger; what: What };
-}
-
 export interface ScheduleEditHandle {
   onProposal(p: ScheduleEditProposal): void;
+  editFor(sessionId: string): ScheduleEdit | undefined;
   // Returns the edit that was tracked (so the caller can tell whether the builder
   // exited before ever delivering a proposal), or undefined if none was tracked.
   dropEditForSession(sessionId: string): ScheduleEdit | undefined;
@@ -47,8 +44,7 @@ export interface ScheduleEditHandle {
 // kept in its own module (not folded into routes/schedules.ts) because it owns
 // detached-session spawning + envelope plumbing, not schedule CRUD.
 export function registerScheduleEditRoutes(server: Server, deps: ScheduleEditDeps): ScheduleEditHandle {
-  const { manager, engine, notifyAll, config, secret, runtimeDir } = deps;
-  const edits = new Map<string, ScheduleEdit>();
+  const { edits, manager, engine, notifyAll, config, secret, runtimeDir } = deps;
 
   function loopbackApiUrl(): string {
     const port = config.httpPort;
@@ -73,11 +69,16 @@ export function registerScheduleEditRoutes(server: Server, deps: ScheduleEditDep
     return path;
   }
 
+  // The kind tag and action binding are in memory only, so a builder resumed after a restart needs them again.
+  function bindBuilder(sessionId: string): void {
+    manager.tagKind(sessionId, 'schedule-edit');
+    engine.bindAction(sessionId, 'meta.build-schedule');
+  }
+
   function spawnBuilder(sessionId: string, envelope: object): void {
     const envelopePath = writeEnvelope(sessionId, envelope);
     manager.spawnDetached(sessionId, runtimeDir, scheduleEditEnv(sessionId, envelopePath), 'default');
-    manager.tagKind(sessionId, 'schedule-edit');
-    engine.bindAction(sessionId, 'meta.build-schedule');
+    bindBuilder(sessionId);
     engine.stampActionSession(sessionId, 'meta.build-schedule', 'New schedule');
     manager.sendTurn(sessionId, { text: '/meta.build-schedule' });
   }
@@ -95,7 +96,7 @@ export function registerScheduleEditRoutes(server: Server, deps: ScheduleEditDep
       scheduleEditSessionId: sessionId,
       proposalRoute: '/work/schedule-proposal',
     });
-    edits.set(sessionId, { sessionId, status: 'editing', startedAt: Date.now(), prompt });
+    edits.set({ sessionId, status: 'editing', startedAt: Date.now(), prompt });
     res.statusCode = 200; res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ sessionId }));
   });
@@ -135,8 +136,9 @@ export function registerScheduleEditRoutes(server: Server, deps: ScheduleEditDep
     };
     const envelopePath = writeEnvelope(sessionId, envelope);
     if (edit) {
-      // Session's still alive (test happens right after the proposal, in the same
-      // review turn) — feed it the error + draft rather than spawning a duplicate builder.
+      // The builder that drafted this edit, live or resumable after a restart, gets the
+      // error + draft rather than a duplicate builder being spawned.
+      bindBuilder(sessionId);
       manager.sendOrResume(
         sessionId, runtimeDir,
         { text: '/meta.build-schedule' },
@@ -144,7 +146,7 @@ export function registerScheduleEditRoutes(server: Server, deps: ScheduleEditDep
       );
     } else {
       spawnBuilder(sessionId, envelope);
-      edits.set(sessionId, { sessionId, status: 'editing', startedAt: Date.now(), prompt: envelope.prompt });
+      edits.set({ sessionId, status: 'editing', startedAt: Date.now(), prompt: envelope.prompt });
     }
     res.statusCode = 202; res.end();
   });
@@ -162,20 +164,14 @@ export function registerScheduleEditRoutes(server: Server, deps: ScheduleEditDep
     res.statusCode = 204; res.end();
   });
 
-  function dropEditForSession(sessionId: string): ScheduleEdit | undefined {
-    const edit = edits.get(sessionId);
-    edits.delete(sessionId);
-    return edit;
-  }
-
   return {
     onProposal(p) {
       const edit = edits.get(p.sessionId);
       if (!edit) return;
-      edit.status = 'review';
-      edit.proposal = { name: p.name, summary: p.summary, trigger: p.trigger, what: p.what };
+      edits.set({ ...edit, status: 'review', proposal: { name: p.name, summary: p.summary, trigger: p.trigger, what: p.what } });
       notifyAll({ type: 'schedule_draft_ready', sessionId: p.sessionId, name: p.name, summary: p.summary, trigger: p.trigger, what: p.what });
     },
-    dropEditForSession,
+    editFor: (sessionId) => edits.get(sessionId),
+    dropEditForSession: (sessionId) => edits.delete(sessionId),
   };
 }

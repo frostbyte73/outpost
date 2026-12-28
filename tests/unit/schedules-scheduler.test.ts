@@ -1,17 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { Cron } from 'croner';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { SchedulesStore, type CreateScheduleInput } from '../../src/schedules/schedules-store.js';
 import { Scheduler, SkipRun, type CreateJobInput, type SchedulerDeps } from '../../src/schedules/scheduler.js';
 import type { GuardProviders } from '../../src/schedules/guards.js';
 import type { RoutingDeps } from '../../src/schedules/routing.js';
 import type { What } from '../../src/schedules/types.js';
-
-function tmpPath(): string {
-  return join(mkdtempSync(join(tmpdir(), 'sched-')), 'index.json');
-}
 
 function input(overrides: Partial<CreateScheduleInput> = {}): CreateScheduleInput {
   return {
@@ -48,7 +41,7 @@ afterEach(() => {
 
 describe('Scheduler — cron next-run computation', () => {
   it('computes nextRunAt matching a directly-constructed croner Cron for the same pattern', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ trigger: { kind: 'cron', expr: '0 0 * * *' } }));
     const scheduler = makeScheduler(store);
     scheduler.start();
@@ -58,7 +51,7 @@ describe('Scheduler — cron next-run computation', () => {
   });
 
   it('returns null for a disabled schedule', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ enabled: false }));
     const scheduler = makeScheduler(store);
     scheduler.start();
@@ -66,7 +59,7 @@ describe('Scheduler — cron next-run computation', () => {
   });
 
   it('returns null for an event-kind schedule', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ trigger: { kind: 'event', descriptor: 'pr.opened' } }));
     const scheduler = makeScheduler(store);
     scheduler.start();
@@ -74,7 +67,7 @@ describe('Scheduler — cron next-run computation', () => {
   });
 
   it('onScheduleChanged re-arms after enabling, disarms after disabling', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ enabled: false }));
     const scheduler = makeScheduler(store);
     scheduler.start();
@@ -90,7 +83,7 @@ describe('Scheduler — cron next-run computation', () => {
   });
 
   it('onScheduleDeleted stops the timer', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input());
     const scheduler = makeScheduler(store);
     scheduler.start();
@@ -102,7 +95,7 @@ describe('Scheduler — cron next-run computation', () => {
 
 describe('Scheduler — once triggers', () => {
   it('arms a future one-shot and reports its exact nextRunAt', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const at = Date.now() + 60_000;
     const created = store.create(input({ trigger: { kind: 'once', at } }));
     const scheduler = makeScheduler(store);
@@ -111,7 +104,7 @@ describe('Scheduler — once triggers', () => {
   });
 
   it('auto-pauses a one-shot whose time already passed instead of arming it', () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const at = 1_000_000;
     const created = store.create(input({ trigger: { kind: 'once', at } }));
     const scheduler = makeScheduler(store, { now: () => at + 60_000 });
@@ -121,7 +114,7 @@ describe('Scheduler — once triggers', () => {
   });
 
   it('fires a one-shot exactly once, then disables it and drops the timer', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const at = Date.now() + 50;
     const created = store.create(input({ trigger: { kind: 'once', at } }));
     let spawnCount = 0;
@@ -144,7 +137,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   // so the run event has to carry the advanced value or clients keep rendering the fire time
   // that just passed (which reads as "overdue").
   it('a cron fire notifies with a nextRunAt past the fire', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ trigger: { kind: 'cron', expr: '* * * * * *' } }));
     let notified: (m: { nextRunAt: number | null; run: { startedAt: number } }) => void;
     const firstNotify = new Promise<{ nextRunAt: number | null; run: { startedAt: number } }>((r) => { notified = r; });
@@ -160,7 +153,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('runNow bypasses the enabled flag and guards', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ enabled: false, guards: [{ kind: 'usage-threshold', window: '7d', op: '>', value: 0 }] }));
     const scheduler = makeScheduler(store, {
       guardProviders: { getUsageSnapshot: () => ({ seven_day: { used_percentage: 99 } }), getRepoLastChange: () => null },
@@ -172,7 +165,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('records a skip when a guard fails on a non-forced fire', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({
       trigger: { kind: 'event', descriptor: 'nightly' },
       guards: [{ kind: 'usage-threshold', window: '7d', op: '>', value: 90 }],
@@ -189,7 +182,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('dispatches to createJob for a code.* skill and spawnSkillSession otherwise', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const codeSchedule = store.create(input({
       trigger: { kind: 'event', descriptor: 'a' },
       what: { kind: 'skill', skill: 'code.implement' },
@@ -211,7 +204,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('dispatches prompt schedules to createJob (never a session)', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({ trigger: { kind: 'event', descriptor: 'p' }, what: { kind: 'prompt', prompt: 'summarize PRs', cwd: '/repo' } }));
     const seen: What[] = [];
     let sessionCalled = false;
@@ -228,7 +221,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('hands the schedule\'s pre-approvals to every job it spawns', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create({
       ...input({ trigger: { kind: 'event', descriptor: 'q' }, what: { kind: 'prompt', prompt: 'bump deps', cwd: '/repo' } }),
       preapprovals: { push: true, openPr: true }, planReview: 'auto',
@@ -242,7 +235,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('dispatches a script schedule inline via runScript, never spawning a job', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({
       trigger: { kind: 'event', descriptor: 's' },
       what: { kind: 'script', script: 'npm test', cwd: '/repo' },
@@ -261,7 +254,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('dispatches a native schedule inline via runNative with its handler id', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({
       trigger: { kind: 'event', descriptor: 'n' },
       what: { kind: 'native', handler: 'pr-watcher' },
@@ -276,7 +269,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('records outcome error when inline deps are missing for a script schedule', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({ trigger: { kind: 'event', descriptor: 'x' }, what: { kind: 'script', script: 'true', cwd: '/repo' } }));
     const scheduler = makeScheduler(store);
     const [run] = await scheduler.registerEventFiring('x');
@@ -285,7 +278,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('records outcome error when the spawn dependency is missing', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ trigger: { kind: 'event', descriptor: 'x' } }));
     const scheduler = makeScheduler(store, { spawn: {} });
     const [run] = await scheduler.registerEventFiring('x');
@@ -294,7 +287,7 @@ describe('Scheduler — run-now / guards / spawn dispatch', () => {
   });
 
   it('turns a SkipRun from the spawn dep into one skipped run, not an error', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ trigger: { kind: 'event', descriptor: 'x' } }));
     const scheduler = makeScheduler(store, {
       spawn: { spawnSkillSession: () => { throw new SkipRun('Skipped — nothing due'); } },
@@ -318,7 +311,7 @@ describe('Scheduler — completeRun / routing', () => {
   }
 
   it('finalizes a run and computes cockpit delivery', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({
       trigger: { kind: 'event', descriptor: 'x' },
       routing: { cockpit: { confidenceThreshold: 0.5 } },
@@ -335,7 +328,7 @@ describe('Scheduler — completeRun / routing', () => {
   });
 
   it('completeRunByRef looks the run up by its spawned session/job ref', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     const created = store.create(input({ trigger: { kind: 'event', descriptor: 'x' } }));
     const scheduler = makeScheduler(store, { spawn: { spawnSkillSession: () => ({ sessionId: 'sess-42' }) } });
     await scheduler.registerEventFiring('x');
@@ -345,7 +338,7 @@ describe('Scheduler — completeRun / routing', () => {
   });
 
   it('routes a script run to Slack once it finishes inline', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({
       trigger: { kind: 'event', descriptor: 's' },
       what: { kind: 'script', script: 'gh repo sync', cwd: '/repo' },
@@ -366,7 +359,7 @@ describe('Scheduler — completeRun / routing', () => {
   });
 
   it('routes a native run the same way', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({
       trigger: { kind: 'event', descriptor: 'n' },
       what: { kind: 'native', handler: 'mcp-expiry' },
@@ -381,7 +374,7 @@ describe('Scheduler — completeRun / routing', () => {
   });
 
   it('does not route a failed script run', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({
       trigger: { kind: 'event', descriptor: 's' },
       what: { kind: 'script', script: 'false', cwd: '/repo' },
@@ -397,7 +390,7 @@ describe('Scheduler — completeRun / routing', () => {
   });
 
   it('approveGithubPost posts a pending-approval draft and marks it posted', async () => {
-    const store = new SchedulesStore(tmpPath());
+    const store = new SchedulesStore();
     store.create(input({
       trigger: { kind: 'event', descriptor: 'x' },
       what: { kind: 'skill', skill: 'read.investigate', repos: ['acme/web'] },

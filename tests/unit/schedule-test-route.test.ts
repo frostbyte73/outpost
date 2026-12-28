@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { request as httpRequest } from 'node:http';
 import { Server } from '../../src/server.js';
 import { registerScheduleEditRoutes, type ScheduleEditDeps } from '../../src/routes/schedule-edits.js';
+import { ScheduleEditsStore } from '../../src/schedules/schedule-edits-store.js';
 import { freePort } from '../e2e/harness/port.js';
 
 function post(port: number, path: string, body: unknown): Promise<{ status: number; body: string }> {
@@ -23,6 +24,7 @@ function post(port: number, path: string, body: unknown): Promise<{ status: numb
 
 function fakeDeps(runScriptTest: ScheduleEditDeps['runScriptTest']): ScheduleEditDeps {
   return {
+    edits: new ScheduleEditsStore(),
     manager: {} as ScheduleEditDeps['manager'],
     engine: {} as ScheduleEditDeps['engine'],
     notifyAll: () => {},

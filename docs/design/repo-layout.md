@@ -81,7 +81,7 @@ src/
     pr-file-patches.ts     # per-file PR diffs, fetched on demand + cached by head sha (NOT persisted
                            # onto the job); what lets a review comment render inside its hunk
   schedules/             # cron/event/token-triggered runs (routines) — dependency-free of work/
-    scheduler.ts, schedules-store.ts, guards.ts, routing.ts, types.ts, wiring.ts
+    scheduler.ts, schedules-store.ts, schedule-edits-store.ts, guards.ts, routing.ts, types.ts, wiring.ts
     headroom.ts, token-scheduler.ts  # opportunistic firing off spare 5h/7d token capacity
     native-handlers.ts, script-runner.ts, schedule-envelope.ts, setup-schedules.ts
   update/                # updater.ts: daily fetch of origin/main, ff-only pull, restart once no session is mid-turn
