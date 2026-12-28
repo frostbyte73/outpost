@@ -30,6 +30,7 @@ import { baseModelId } from '../utils/context-usage.js';
 import { work } from '../state/work.js';
 import { sessionActivity } from '../state/session-activity.js';
 import { settings } from '../state/settings.js';
+import { workspace } from '../state/workspace.js';
 import { EDIT_TOOLS, TASK_TOOL_NAMES, isHighDetailTool } from '../components/tool-use-tile.js';
 import { TOOL_VERBS } from '../components/session-view/regions.js';
 import { sendApprovalModeSet } from '../components/session-view/session-ws.js';
@@ -46,13 +47,13 @@ const VERB_LINGER_MS = 10_000;
 
 // Debounces work_launch_changed bursts (a governor drain() pass can fire onChange
 // several times in a row) into a single jobs-list refetch.
-let launchStatusRefetchTimer = null;
-function scheduleLaunchStatusRefetch() {
-  if (launchStatusRefetchTimer) return;
-  launchStatusRefetchTimer = setTimeout(() => {
-    launchStatusRefetchTimer = null;
-    void work.loadAll();
-  }, 200);
+const launchStatusRefetchTimers = new Map();
+function scheduleLaunchStatusRefetch(backendId) {
+  if (launchStatusRefetchTimers.has(backendId)) return;
+  launchStatusRefetchTimers.set(backendId, setTimeout(() => {
+    launchStatusRefetchTimers.delete(backendId);
+    void work.forBackend(backendId)?.loadAll();
+  }, 200));
 }
 
 // Fields expected on the deps object:
@@ -82,11 +83,20 @@ export function dispatchSession(msg, sid) {
   if (h) h(msg, resolvedSid, isCurrent);
 }
 
+// Messages whose stores are per backend; every other type is applied only from the active backend.
+const BACKEND_SCOPED = new Set([
+  'notifications_snapshot', 'approval_pending', 'approval_resolved',
+  'work_job_changed', 'work_launch_changed', 'session_activity', 'sessions_changed',
+]);
+
 // Entry point for notification-WS messages. No sid resolution — these are
 // global broadcasts that carry their own sessionId (or none) inside the frame.
-export function dispatchBroadcast(msg) {
+export function dispatchBroadcast(msg, backendId = workspace.get().activeId) {
   const h = broadcastHandlers[msg.type];
-  if (h) h(msg);
+  if (!h) return;
+  const active = backendId === workspace.get().activeId;
+  if (!active && !BACKEND_SCOPED.has(msg.type)) return;
+  h(msg, backendId, active);
 }
 
 const sessionHandlers = {
@@ -427,9 +437,11 @@ const broadcastHandlers = {
     usage.setAccountUsage(msg.rateLimits ? { ...msg.rateLimits, breakdown: msg.breakdown ?? null } : null);
   },
 
-  notifications_snapshot(msg) {
-    approvals.setPending(Array.isArray(msg.approvals) ? msg.approvals : []);
-    for (const a of approvals.get().pending) {
+  notifications_snapshot(msg, backendId, active) {
+    const A = approvals.forBackend(backendId);
+    if (!A) return;
+    A.setPending(Array.isArray(msg.approvals) ? msg.approvals : []);
+    for (const a of A.get().pending) {
       // Each approval carries its own sessionId — route the "expand this tool"
       // marker to that session's slice, not the current mobile session.
       if (isHighDetailTool(a.tool) && a.sessionId) {
@@ -442,34 +454,35 @@ const broadcastHandlers = {
     // currentSessionId pointer — desktop can have several live tabs at once,
     // and gating on "current" silently skipped every one of them there.
     const known = sessions.get().sessionsById;
-    for (const a of approvals.get().pending) {
+    for (const a of A.get().pending) {
       if (!a.sessionId || !known.has(a.sessionId)) continue;
       if (a.agentId) {
         addSubagentEntry(a);
-      } else if (a.tool === 'ask_user') {
+      } else if (a.tool === 'ask_user' && active) {
         deps.ensureAskInlineTile({ toolInput: a.toolInput }, a.sessionId);
       }
     }
+    if (!active) return;
     const view = sessions.get().view;
     if (view === 'list') deps.renderList();
     else if (view === 'session') deps.renderSession();
   },
 
-  work_job_changed(msg) {
+  work_job_changed(msg, backendId) {
     // Tracked-job surfaces (Tracked list/detail) already react to work.applyWsEvent
     // via their own store subscription — no forced re-render needed here.
-    work.applyWsEvent({ jobId: msg.jobId, job: msg.job });
+    work.forBackend(backendId)?.applyWsEvent({ jobId: msg.jobId, job: msg.job });
   },
 
-  session_activity(msg) {
-    sessionActivity.apply(msg);
+  session_activity(msg, backendId) {
+    sessionActivity.forBackend(backendId)?.apply(msg);
   },
 
-  sessions_changed() {
+  sessions_changed(_msg, backendId) {
     // Daemon debounces the broadcast (200ms) already, so pull the fresh list here.
     // renderList / renderDesktop react to sessions.projects via subscribe, so
     // there's no need to force a re-render explicitly.
-    deps.loadSessions();
+    deps.loadSessions(backendId);
   },
 
   actions_changed() {
@@ -511,8 +524,8 @@ const broadcastHandlers = {
   // Governor state changed (a launch fired/parked/freed a slot) — carries no jobId,
   // so refetch the jobs list to pick up fresh launchStatus everywhere. Debounced: a
   // drain() pass can fire onChange several times in a row.
-  work_launch_changed() {
-    scheduleLaunchStatusRefetch();
+  work_launch_changed(_msg, backendId) {
+    scheduleLaunchStatusRefetch(backendId);
   },
 
   schedules_changed(msg) {
@@ -577,18 +590,19 @@ const broadcastHandlers = {
     }
   },
 
-  approval_pending(msg) {
-    if (approvals.get().pending.some((a) => a.approvalId === msg.approvalId)) return;
+  approval_pending(msg, backendId, active) {
+    const A = approvals.forBackend(backendId);
+    if (!A || A.get().pending.some((a) => a.approvalId === msg.approvalId)) return;
     // Mark the target session's tool as expanded so its details are visible
     // when the user lands on the approval.
     if (isHighDetailTool(msg.tool) && msg.sessionId) {
       sessions.for(msg.sessionId).markToolExpanded(`approval-${msg.approvalId}`, true);
     }
-    if (settings.get().acceptEdits && EDIT_TOOLS.has(msg.tool)) {
+    if (active && settings.get().acceptEdits && EDIT_TOOLS.has(msg.tool)) {
       // Decide on the notifications WS — the only channel that survives iOS backgrounding.
       // Session WS would re-introduce the silent-drop bug where a backgrounded close
       // caused the hook to time out 10min later with a denied edit.
-      deps.sendApprovalDecide({ approvalId: msg.approvalId, decision: 'allow' });
+      deps.sendApprovalDecide({ approvalId: msg.approvalId, decision: 'allow' }, backendId);
       if (msg.agentId) {
         addSubagentEntry({ ...msg, decision: 'allow' });
       } else if (msg.sessionId) {
@@ -599,7 +613,7 @@ const broadcastHandlers = {
       }
       return;
     }
-    approvals.addPending(msg);
+    A.addPending(msg);
     if (msg.agentId) {
       const targetSlice = subagents.forSession(msg.sessionId);
       const wasNew = !targetSlice.byId.has(msg.agentId);
@@ -612,7 +626,7 @@ const broadcastHandlers = {
       const cur = targetSliceAfter.activeId ? targetSliceAfter.byId.get(targetSliceAfter.activeId) : null;
       const curHasPending = cur ? cur.entries.some((e) => e.decision === null) : false;
       if (!curHasPending) subagents.setActive(msg.agentId, msg.sessionId);
-      if (msg.sessionId === sessions.get().currentSessionId) {
+      if (active && msg.sessionId === sessions.get().currentSessionId) {
         const view = sessions.get().view;
         if (view === 'session') deps.renderSession();
         else if (view === 'list') deps.renderList();
@@ -620,6 +634,7 @@ const broadcastHandlers = {
       void wasNew;
       return;
     }
+    if (!active) return;
     if (msg.tool === 'ask_user' && msg.sessionId === sessions.get().currentSessionId) {
       deps.ensureAskInlineTile({ toolInput: msg.toolInput });
     }
@@ -633,22 +648,24 @@ const broadcastHandlers = {
   },
 
   // Fires for cross-device user decisions and for server-side timeouts.
-  approval_resolved(msg) {
-    const wasPending = approvals.get().pending.some((a) => a.approvalId === msg.approvalId);
-    approvals.removePending(msg.approvalId);
+  approval_resolved(msg, backendId, active) {
+    const A = approvals.forBackend(backendId);
+    if (!A) return;
+    const wasPending = A.get().pending.some((a) => a.approvalId === msg.approvalId);
+    A.removePending(msg.approvalId);
     // Store-notifying write: the Sessions rail repaints only off
     // subagents.subscribe, so a direct in-place decision flip would leave its
     // subagent live-tail frozen until an unrelated store tick.
     subagents.resolveApproval(msg.approvalId, msg.decision, msg.timedOut);
     // Timed-out tile is recorded in the target session's transcript (was
     // previously dropped for background sessions).
-    if (msg.timedOut && wasPending && msg.sessionId && !msg.agentId) {
+    if (msg.timedOut && wasPending && msg.sessionId && !msg.agentId && sessions.getSlice(msg.sessionId)) {
       sessions.for(msg.sessionId).appendTranscript({
         role: 'error',
         text: `${msg.toolName} approval timed out after 10 minutes — re-prompt to retry.`,
       });
     }
-    if (msg.sessionId === sessions.get().currentSessionId) {
+    if (active && msg.sessionId === sessions.get().currentSessionId) {
       const view = sessions.get().view;
       if (view === 'session') deps.renderSession();
       else if (view === 'list') deps.renderList();

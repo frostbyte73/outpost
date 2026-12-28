@@ -6,7 +6,9 @@
 // it lands, which is what drives the repaint that swaps the fallback for the real window.
 
 import { createStore } from './create-store.js';
-import { workApi } from '../net/work.js';
+import { createWorkApi } from '../net/work.js';
+import { getBackend } from './backends.js';
+import { jobBackendId } from './work.js';
 
 const store = createStore({ version: 0, byStep: new Map() });
 
@@ -37,7 +39,7 @@ export const prPatches = {
       return { ...s, byStep };
     });
 
-    workApi.getPrPatches(jobId, stepId).then(
+    createWorkApi(getBackend(jobBackendId(jobId)) ?? undefined).getPrPatches(jobId, stepId).then(
       (data) => land(key, data?.patches ?? {}, headRefOid ?? null),
       // A failed fetch is not an error state worth surfacing — every thread still renders from
       // its own hunk. Park the sha so this doesn't retry on a loop while the step repaints.

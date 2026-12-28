@@ -1,6 +1,8 @@
 import { createStore } from './create-store.js';
 import { stableStringify } from '../components/tool-use-tile.js';
 import { register, push } from './preferences.js';
+import { workspace } from './workspace.js';
+import { backends, getBackend } from './backends.js';
 
 const IDENTITY_FIELDS = ['cwd', 'spawnCwd', 'fromTicketId', 'title', 'worktreePath', 'worktreeBranch'];
 
@@ -95,6 +97,29 @@ const initial = {
 };
 
 const store = createStore(initial);
+
+// Kept off the store so a wholesale sessions.set() can't drop a background backend's list.
+const projectsByBackend = new Map();
+// sessionId → the backend it was entered on, for a session no project list carries yet.
+const enteredOn = new Map();
+
+workspace.subscribe(({ activeId }) => {
+  const projects = projectsByBackend.get(activeId);
+  store.set((s) => ({ ...s, projects: projects ?? [], projectsLoaded: !!projects }));
+});
+
+backends.subscribe(({ list }) => {
+  const known = (id) => list.some((b) => b.id === id);
+  for (const id of projectsByBackend.keys()) if (!known(id)) projectsByBackend.delete(id);
+  for (const [sid, id] of enteredOn) if (!known(id)) enteredOn.delete(sid);
+});
+
+export function sessionBackendId(sid) {
+  for (const [backendId, projects] of projectsByBackend) {
+    if (projects.some((p) => p.sessions?.some((s) => s.id === sid))) return backendId;
+  }
+  return enteredOn.get(sid) ?? null;
+}
 
 function withSlice(s, id, mut) {
   const prev = s.sessionsById.get(id);
@@ -267,7 +292,10 @@ export const sessions = {
   // Global (non-per-session)
   // ────────────────────────────────────────────────────────────────────
 
-  setProjects(projects) {
+  setProjects(projects, backendId = workspace.get().activeId) {
+    if (!getBackend(backendId)) return;
+    projectsByBackend.set(backendId, projects ?? []);
+    if (backendId !== workspace.get().activeId) return;
     store.set((s) => ({ ...s, projects, projectsLoaded: true }));
   },
 
@@ -276,6 +304,7 @@ export const sessions = {
   // per-session state (that's the whole point of multi-live — going back to a
   // session preserves its transcript, tool state, etc.).
   enterSession({ id, cwd, spawnCwd, approvalMode, fromTicketId }) {
+    if (!enteredOn.has(id)) enteredOn.set(id, workspace.get().activeId);
     store.set((s) => {
       const withEnsured = ensureSliceInState(s, id, { cwd, spawnCwd, approvalMode, fromTicketId });
       // If caller provided fresher identity metadata (e.g. approvalMode override),

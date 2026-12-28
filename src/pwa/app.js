@@ -11,6 +11,7 @@ import {
 } from './components/session-view/session-ws.js';
 import { conn } from './state/conn.js';
 import { workspace } from './state/workspace.js';
+import { getBackend } from './state/backends.js';
 import { apiFetch } from './net/backend.js';
 import {
   openNotifyWs,
@@ -174,25 +175,35 @@ async function loadDaemonInfo() {
   } catch { /* offline-ok */ }
 }
 
-async function loadSessions() {
+// Pending approvals belong to the notify socket's snapshot and events; only boot, before any socket, seeds them here.
+async function loadSessions(backendId = workspace.get().activeId, { withPending = false } = {}) {
+  const backend = getBackend(backendId);
+  if (!backend) return false;
+  const isActive = () => backendId === workspace.get().activeId;
   try {
-    const r = await apiFetch('/api/sessions');
+    const r = await apiFetch('/api/sessions', undefined, backend);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
-    sessions.setProjects(data.projects);
+    sessions.setProjects(data.projects, backendId);
     seedRunStates(data.projects ?? []);
-    sessionActivity.seed(data.projects ?? []);
-    approvals.setPending(data.pending ?? []);
-    for (const a of approvals.get().pending) {
-      if (isHighDetailTool(a.tool) && a.sessionId) {
-        sessions.for(a.sessionId).markToolExpanded(`approval-${a.approvalId}`, true);
+    sessionActivity.forBackend(backendId)?.seed(data.projects ?? []);
+    if (withPending) {
+      const A = approvals.forBackend(backendId);
+      A?.setPending(data.pending ?? []);
+      for (const a of A?.get().pending ?? []) {
+        if (isHighDetailTool(a.tool) && a.sessionId) {
+          sessions.for(a.sessionId).markToolExpanded(`approval-${a.approvalId}`, true);
+        }
       }
     }
-    render();
+    if (isActive()) render();
+    return true;
   } catch (e) {
     // The shell is already mounted (render() runs at boot) — surfaces show
     // their own empty states, so a failed fetch must not blow away #root.
-    showStatusToast(`Failed to load sessions: ${String(e.message)}`);
+    // A background backend failing is expected (a sleeping laptop); only the active one toasts.
+    if (isActive()) showStatusToast(`Failed to load sessions: ${String(e.message)}`);
+    return false;
   }
 }
 
@@ -898,14 +909,22 @@ installDispatchDeps({
 onLayoutChange(() => render());
 
 loadDaemonInfo();
-loadSessions().then(() => {
+// The boot load covers the active backend's first socket open, unless it failed.
+const bootId = workspace.get().activeId;
+const bootLoaded = new Set([bootId]);
+loadSessions(bootId, { withPending: true }).then((ok) => {
+  if (!ok) bootLoaded.delete(bootId);
   if (initialDeepLink) applyDeepLink(initialDeepLink);
 });
 // Daemon-backed preferences (Spec A): all stores' register() calls above have
 // already run, so hydrate can safely reconcile against them.
 void hydratePreferences();
-function loadActiveBackend() {
-  void work.loadAll();
+function hydrateBackend(id) {
+  if (!bootLoaded.delete(id)) void loadSessions(id);
+  void work.forBackend(id)?.loadAll();
+}
+// Stores that aren't per backend yet, so they only ever hold the active one's data.
+function loadActiveOnly() {
   // Runs/Schedules surfaces are mounted on both layouts now (P3) — each
   // surface's own list.js also lazy-loads on first mount (loading/loaded
   // guarded), so this is just a warm boot preload, not the only load path.
@@ -916,13 +935,12 @@ function loadActiveBackend() {
   // Library surface is visited, which is the exact blind spot the surface exists to close.
   import('./state/actions.js').then(({ actions }) => actions.load());
 }
-// Until the stores are per-backend, only the active backend's broadcasts are applied.
 installNotifyHandlers({
-  onMessage: (msg, id) => { if (id === workspace.get().activeId) dispatchBroadcast(msg); },
+  onMessage: (msg, id) => dispatchBroadcast(msg, id),
   onOpen: (id) => {
-    if (id !== workspace.get().activeId) return;
-    flushPendingDecides();
-    loadActiveBackend();
+    flushPendingDecides(id);
+    hydrateBackend(id);
+    if (id === workspace.get().activeId) loadActiveOnly();
   },
 });
 openNotifyWs();
@@ -931,8 +949,9 @@ workspace.subscribe(({ activeId }) => {
   if (activeId === lastActiveBackend) return;
   lastActiveBackend = activeId;
   if (sessions.get().currentSessionId) leaveSession();
-  else loadSessions();
-  loadActiveBackend();
+  else if (!sessions.get().projectsLoaded) loadSessions(activeId);
+  loadActiveOnly();
+  render();
 });
 
 // View changes need to trigger a render; the rest of the app updates view via

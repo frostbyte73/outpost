@@ -6,8 +6,9 @@
 // The "Always allow" suggestion path derives an allowlist rule from a tool
 // call and POSTs it to /api/allowlist/rules on user confirmation.
 
-import { sessions } from '../state/sessions.js';
+import { sessions, sessionBackendId } from '../state/sessions.js';
 import { approvals } from '../state/approvals.js';
+import { workspace } from '../state/workspace.js';
 import { subagents } from '../state/subagents.js';
 import { usage } from '../state/usage.js';
 import { escapeHtml } from '../util.js';
@@ -169,6 +170,7 @@ export function suggestAllowRule(toolName, toolInput) {
 export async function confirmSuggestion(approval, scope, button) {
   const suggestion = approval?.suggestion;
   if (!suggestion) return;
+  const backendId = workspace.get().activeId;
   if (button) button.disabled = true;
   try {
     const r = await apiFetch('/api/allowlist/rules', {
@@ -181,7 +183,7 @@ export async function confirmSuggestion(approval, scope, button) {
       }),
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    sendApprovalDecide({ approvalId: approval.approvalId, decision: 'allow' });
+    sendApprovalDecide({ approvalId: approval.approvalId, decision: 'allow' }, backendId);
   } catch (e) {
     console.error('promotion failed', e);
     if (button) button.disabled = false;
@@ -199,6 +201,7 @@ export async function alwaysAllowAndApprove(approvalId, toolName, toolInput) {
     _deps.showStatusToast('Cannot derive a rule from this call');
     return;
   }
+  const backendId = workspace.get().activeId;
   const ok = await confirmInSheet({
     title: 'Always allow this?',
     body: `Future tool calls matching “${suggested.label}” will be auto-approved without prompting. Saved to the allowlist on disk.`,
@@ -220,7 +223,7 @@ export async function alwaysAllowAndApprove(approvalId, toolName, toolInput) {
     _deps.showStatusToast(`Save failed: ${(e && e.message) || 'unknown'}`);
     return;
   }
-  decideApproval(approvalId, 'allow');
+  decideApproval(approvalId, 'allow', undefined, backendId);
 }
 
 // Approval countdown — "8m left" / "45s left" / "expired". Reads the timeout
@@ -298,20 +301,20 @@ export function showApprovalToast(a) {
 // Notifications WS is preferred — it survives iOS backgrounding and is the
 // channel that delivered the approval_pending. If both WSs are down, queue
 // the decide for flush when the notifications WS next opens.
-export function sendApprovalDecide(payload) {
+export function sendApprovalDecide(payload, backendId = workspace.get().activeId) {
   const wire = JSON.stringify({ type: 'approval_decide', ...payload });
-  if (sendOnNotifyWs(wire)) return true;
+  if (sendOnNotifyWs(wire, backendId)) return true;
   const sid = sessions.get().currentSessionId;
-  if (sid && sendOnSessionWs(sid, wire)) return true;
-  approvals.enqueueDecide(payload);
+  if (sid && (sessionBackendId(sid) ?? workspace.get().activeId) === backendId && sendOnSessionWs(sid, wire)) return true;
+  approvals.forBackend(backendId)?.enqueueDecide(payload);
   return false;
 }
 
-export function flushPendingDecides() {
-  if (approvals.get().pendingDecides.length === 0) return;
-  if (notifyWsReadyState() !== WebSocket.OPEN) return;
-  const drain = approvals.drainDecides();
-  for (const p of drain) sendOnNotifyWs({ type: 'approval_decide', ...p });
+export function flushPendingDecides(backendId = workspace.get().activeId) {
+  const A = approvals.forBackend(backendId);
+  if (!A || A.get().pendingDecides.length === 0) return;
+  if (notifyWsReadyState(backendId) !== WebSocket.OPEN) return;
+  for (const p of A.drainDecides()) sendOnNotifyWs({ type: 'approval_decide', ...p }, backendId);
 }
 
 // Reject-with-note flow. The reject button swaps the card's actions for a
@@ -344,18 +347,19 @@ export function submitRejectWithNote(id) {
   decideApproval(id, 'deny', reason);
 }
 
-export function decideApproval(id, decision, reason) {
+export function decideApproval(id, decision, reason, backendId = workspace.get().activeId) {
+  const A = approvals.forBackend(backendId) ?? approvals;
   // For denials, capture the transcript stamp before removePending wipes the
   // approval — the tool_use tile needs { decision: 'deny', rejectReason } to
   // render as rejected in both the current session-view and any late-
   // arriving tool_use block. Use the approval's own sessionId so cross-
   // session rejections stamp the right slice.
   if (decision === 'deny') {
-    const approval = approvals.get().pending.find((a) => a.approvalId === id);
+    const approval = A.get().pending.find((a) => a.approvalId === id);
     const useId = approval?.toolUseId;
     const sid = approval?.sessionId;
     if (useId) {
-      approvals.recordRejection(useId, reason || '');
+      A.recordRejection(useId, reason || '');
       if (sid) {
         sessions.for(sid).mapTranscript((m) =>
           m.role === 'tool_use' && m.toolUseId === useId
@@ -365,9 +369,9 @@ export function decideApproval(id, decision, reason) {
       }
     }
   }
-  const sent = sendApprovalDecide({ approvalId: id, decision, ...(reason ? { reason } : {}) });
+  const sent = sendApprovalDecide({ approvalId: id, decision, ...(reason ? { reason } : {}) }, backendId);
   if (!sent) _deps.showStatusToast('Queued — will send when connected');
-  approvals.removePending(id);
+  A.removePending(id);
   // Mirror the decision into any matching subagent bucket entry.
   for (const [, slice] of subagents.get().bySession) {
     for (const [, bucket] of slice.byId) {
