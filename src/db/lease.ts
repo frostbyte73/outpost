@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import type { Backend, Lease } from './backend.js';
@@ -17,6 +17,9 @@ export interface BootedStore {
 export async function bootStore(runtimeDir: string, env: NodeJS.ProcessEnv): Promise<BootedStore> {
   const url = parseStoreUrl(env.OUTPOST_STORE, runtimeDir);
   if (url.kind !== 'sqlite') throw new Error(`OUTPOST_STORE ${url.kind}: is not supported; outpost.db is SQLite only (see docs/design/storage.md)`);
+  // The runtime dir holds .env and every store; a custom OUTPOST_STORE path's own dir is left alone.
+  mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
+  chmodSync(runtimeDir, 0o700);
   const holderId = resolveHolderId(runtimeDir);
   const { db, backend } = openOutpostDb(url.path);
   try {

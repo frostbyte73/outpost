@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, renameSync, rmSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import type { AdapterOptions, Backend } from '../backend.js';
 import { BOOTSTRAP_SQL } from '../migrate.js';
@@ -39,6 +40,7 @@ export function sqliteBackend(db: DatabaseSync, path: string, opts?: AdapterOpti
 }
 
 export function openSqliteDb(path: string): DatabaseSync {
+  if (path !== ':memory:') ownerOnly(path);
   const db = new DatabaseSync(path);
   for (const [name, set, want] of PRAGMAS) {
     db.exec(`PRAGMA ${name} = ${set}`);
@@ -51,6 +53,13 @@ export function openSqliteDb(path: string): DatabaseSync {
   }
   db.exec(BOOTSTRAP_SQL);
   return db;
+}
+
+// SQLite gives -wal/-shm the db file's mode, so only files from a looser install need chmodding.
+function ownerOnly(path: string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  closeSync(openSync(path, 'a', 0o600));
+  for (const f of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(f)) chmodSync(f, 0o600);
 }
 
 // An existing .bak-<v> is the pre-migration copy from an earlier failed boot; overwriting it could save a half-migrated db.

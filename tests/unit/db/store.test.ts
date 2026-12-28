@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -15,6 +15,19 @@ async function boot(dir: string): Promise<BootedStore> {
   open.push(s);
   return s;
 }
+
+describe('db file permissions', () => {
+  it('tightens a world-readable runtime dir, db and wal to owner-only on boot', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-perms-'));
+    chmodSync(dir, 0o755);
+    writeFileSync(join(dir, 'outpost.db'), '', { mode: 0o644 });
+    await boot(dir);
+    const mode = (p: string) => statSync(p).mode & 0o777;
+    expect(mode(dir)).toBe(0o700);
+    expect(mode(join(dir, 'outpost.db'))).toBe(0o600);
+    expect(mode(join(dir, 'outpost.db-wal'))).toBe(0o600);
+  });
+});
 
 describe('runImports', () => {
   it('imports all or nothing, once, and never touches the file', async () => {
