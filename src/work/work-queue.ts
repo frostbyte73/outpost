@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { JobEvent, JobRecord } from './work-types.js';
 import { migrateJob } from '../storage/jobs-migrate.js';
-import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
+import { listLegacyDir, openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 
 export type QueueEvent =
   | { kind: 'upsert'; jobId: string; job: JobRecord }
@@ -189,12 +189,14 @@ function legacyJob(raw: unknown): JobRecord {
 export function jobsImport(runtimeDir: string): LegacyImport<JobsLegacy> {
   const dir = join(runtimeDir, 'jobs');
   const metaPath = join(dir, 'meta.json');
-  const entries = existsSync(dir) ? readdirSync(dir, { withFileTypes: true }) : [];
-  const files = [
-    ...entries.filter((e) => e.isFile() && e.name.endsWith('.json') && e.name !== 'meta.json').map((e) => join(dir, e.name)),
-    metaPath,
-    ...entries.filter((e) => e.isDirectory()).map((e) => join(dir, e.name, 'events.jsonl')),
-  ];
+  const files = () => {
+    const entries = listLegacyDir(dir);
+    return [
+      ...entries.filter((e) => e.isFile() && e.name.endsWith('.json') && e.name !== 'meta.json').map((e) => join(dir, e.name)),
+      metaPath,
+      ...entries.filter((e) => e.isDirectory()).map((e) => join(dir, e.name, 'events.jsonl')),
+    ];
+  };
   return {
     store: 'jobs',
     files,

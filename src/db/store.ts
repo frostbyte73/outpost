@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, type Dirent } from 'node:fs';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 import type { Backend } from './backend.js';
 import { openSqliteDb, sqliteBackend } from './adapters/sqlite.js';
@@ -62,9 +62,10 @@ export class OutpostDb {
 }
 
 // A legacy ~/.outpost JSON store, imported once. parse throws on anything it can't read whole.
+// Only ENOENT counts as absent; any other read error fails the import.
 export interface LegacyImport<T> {
   store: string;
-  files: string[];
+  files: string[] | (() => string[]);
   // A failed fatal import stops boot instead of retrying next boot with the store started empty.
   fatal?: boolean;
   // Leave out a file that can't be read rather than failing the whole import.
@@ -73,12 +74,24 @@ export interface LegacyImport<T> {
   insert(tx: OutpostDb, data: T): void;
 }
 
-function readPresent(imp: LegacyImport<unknown>): Map<string, string> {
+const isMissing = (err: unknown) => (err as NodeJS.ErrnoException).code === 'ENOENT';
+
+export function listLegacyDir(dir: string): Dirent[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if (isMissing(err)) return [];
+    throw err;
+  }
+}
+
+function readPresent(imp: LegacyImport<unknown>, files: string[]): Map<string, string> {
   const raw = new Map<string, string>();
-  for (const path of imp.files.filter((f) => existsSync(f))) {
+  for (const path of files) {
     try {
       raw.set(path, readFileSync(path, 'utf8'));
     } catch (err) {
+      if (isMissing(err)) continue;
       if (!imp.skipUnreadable) throw err;
       console.warn(`[store] import ${imp.store}: skipping ${path}: ${(err as Error).message}`);
     }
@@ -90,7 +103,7 @@ export function runImports(db: OutpostDb, imports: LegacyImport<any>[]): void {
   for (const imp of imports) {
     if (db.get('SELECT 1 FROM imports WHERE store = ?', [imp.store])) continue;
     try {
-      const raw = readPresent(imp);
+      const raw = readPresent(imp, typeof imp.files === 'function' ? imp.files() : imp.files);
       const data = raw.size ? imp.parse(raw) : undefined;
       db.write((tx) => {
         if (raw.size) imp.insert(tx, data);

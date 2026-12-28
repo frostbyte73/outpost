@@ -1,6 +1,5 @@
-import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
+import { listLegacyDir, openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 import type { ActionAuthor } from './action-revisions-store.js';
 import type { EvalOutcome } from '../eval/eval-verdict.js';
 
@@ -78,18 +77,10 @@ export class ActionEditsStore {
 
 export function actionEditsImport(runtimeDir: string): LegacyImport<ActionEdit[]> {
   const root = join(runtimeDir, 'action-edits');
-  let files: string[] = [];
-  let listed = true;
-  try {
-    files = readdirSync(root).map((sessionId) => join(root, sessionId, 'edit.json'));
-  } catch (e) {
-    // Listing the dir itself makes readPresent throw, so the import retries next boot instead of recording nothing.
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') { files = [root]; listed = false; }
-  }
   return {
     store: 'action-edits',
-    files,
-    skipUnreadable: listed,
+    files: () => listLegacyDir(root).filter((e) => e.isDirectory()).map((e) => join(root, e.name, 'edit.json')),
+    skipUnreadable: true,
     // A file the old loader couldn't parse was treated as absent; the constructor drops stale and applying rows.
     parse: (raw) => [...raw.values()].flatMap((text) => {
       try {

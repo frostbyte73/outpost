@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
+import { listLegacyDir, openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
 
 const DEFAULT_MAX_BYTES = 256 * 1024;
 const DIGEST = /^[0-9a-f]{64}$/;
@@ -38,18 +37,10 @@ export class BlobStore {
 
 export function runBlobsImport(runtimeDir: string): LegacyImport<Array<[string, string]>> {
   const dir = join(runtimeDir, 'run-snapshots', 'blobs');
-  let files: string[] = [];
-  let listed = true;
-  try {
-    files = readdirSync(dir).filter((n) => !n.startsWith('.')).map((n) => join(dir, n));
-  } catch (e) {
-    // Listing the dir itself makes readPresent throw, so the import retries next boot instead of recording nothing.
-    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') { files = [dir]; listed = false; }
-  }
   return {
     store: 'run-blobs',
-    files,
-    skipUnreadable: listed,
+    files: () => listLegacyDir(dir).filter((e) => e.isFile() && !e.name.startsWith('.')).map((e) => join(dir, e.name)),
+    skipUnreadable: true,
     parse: (raw) => [...raw].flatMap(([path, text]) => {
       const ref = basename(path);
       return DIGEST.test(ref) && sha256(text) === ref ? [[ref, text] as [string, string]] : [];

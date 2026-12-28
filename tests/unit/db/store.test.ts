@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { bootStore, type BootedStore } from '../../../src/db/lease.js';
 import { LeaseLost, runImports } from '../../../src/db/store.js';
+import { actionEditsImport } from '../../../src/storage/action-edits-store.js';
 import { PreferencesStore, preferencesImport } from '../../../src/storage/preferences-store.js';
 
 const open: BootedStore[] = [];
@@ -76,6 +77,39 @@ describe('runImports', () => {
     runImports(db, [imp]);
     expect(parsed).toEqual([good]);
     expect(db.get('SELECT files FROM imports WHERE store = ?', ['skip'])).toEqual({ files: JSON.stringify([good]) });
+  });
+
+  // Root ignores mode bits, so these can't lock it out.
+  const asRoot = process.getuid?.() === 0;
+
+  it.skipIf(asRoot)('fails a fatal import whose file sits under an unsearchable dir, recording nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-import-locked-'));
+    const { db } = await boot(dir);
+    const locked = join(dir, 'locked');
+    mkdirSync(locked);
+    writeFileSync(join(locked, 'store.json'), '{}');
+    const imp = { store: 'locked', files: [join(locked, 'store.json')], fatal: true, parse: () => ({}), insert: () => {} };
+    chmodSync(locked, 0);
+    try {
+      expect(() => runImports(db, [imp])).toThrow(/EACCES/);
+      expect(db.all('SELECT store FROM imports')).toEqual([]);
+    } finally {
+      chmodSync(locked, 0o700);
+    }
+  });
+
+  it.skipIf(asRoot)('records no import when a store dir cannot be listed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-import-unlisted-'));
+    const { db } = await boot(dir);
+    const root = join(dir, 'action-edits');
+    mkdirSync(root);
+    chmodSync(root, 0);
+    try {
+      runImports(db, [actionEditsImport(dir)]);
+      expect(db.all('SELECT store FROM imports')).toEqual([]);
+    } finally {
+      chmodSync(root, 0o700);
+    }
   });
 });
 

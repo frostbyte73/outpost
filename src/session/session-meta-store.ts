@@ -1,7 +1,6 @@
-import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { SQLInputValue } from 'node:sqlite';
-import type { LegacyImport, OutpostDb } from '../db/store.js';
+import { listLegacyDir, type LegacyImport, type OutpostDb } from '../db/store.js';
 import type { RuntimeId } from '../runtime/types.js';
 
 export interface TranscriptSegment {
@@ -115,12 +114,9 @@ function legacyMeta(parsed: Record<string, unknown>): SessionMeta {
 
 export function sessionMetaImport(runtimeDir: string): LegacyImport<[string, SessionMeta][]> {
   const dir = join(runtimeDir, 'session-meta');
-  const files = existsSync(dir)
-    ? readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile() && /^[\w-]+\.json$/.test(e.name)).map((e) => join(dir, e.name))
-    : [];
   return {
     store: 'session-meta',
-    files,
+    files: () => listLegacyDir(dir).filter((e) => e.isFile() && /^[\w-]+\.json$/.test(e.name)).map((e) => join(dir, e.name)),
     // A daemon serving sessions before this lands would write rows the late import can't reconcile with the files.
     fatal: true,
     skipUnreadable: true,
