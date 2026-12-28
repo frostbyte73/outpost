@@ -83,3 +83,28 @@ describe('per-backend work and approval stores', () => {
     expect(draftIds()).toEqual(['d-b']);
   });
 });
+
+describe('update store ensureFresh', () => {
+  it('refetches after a failed status load, but not once a later call succeeded, so an action error stays shown', async () => {
+    vi.resetModules();
+    // @ts-expect-error PWA modules are plain JS.
+    const { updateStore } = await import('../../src/pwa/state/update.js');
+    const fetchMock = vi.fn(async (_url: string) => new Response('daemon asleep', { status: 503 }));
+    const statusGets = () => fetchMock.mock.calls.filter(([url]) => url.endsWith('/api/update')).length;
+    vi.stubGlobal('fetch', fetchMock);
+
+    await updateStore.ensureLoaded();
+    await updateStore.ensureFresh();
+    expect(statusGets()).toBe(2);
+
+    fetchMock.mockImplementation(async (url) => (url.endsWith('/apply')
+      ? new Response('apply failed', { status: 500 })
+      : new Response(JSON.stringify({ behind: 1 }), { status: 200 })));
+    await updateStore.check();
+    await updateStore.apply();
+    await updateStore.ensureFresh();
+    expect(statusGets()).toBe(2);
+    expect(updateStore.get().error).toBe('apply failed');
+    vi.unstubAllGlobals();
+  });
+});

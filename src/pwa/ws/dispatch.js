@@ -89,6 +89,7 @@ const BACKEND_SCOPED = new Set([
   'work_job_changed', 'work_launch_changed', 'session_activity', 'sessions_changed',
   'run_appended', 'schedules_changed', 'schedule_run_changed', 'schedule_draft_ready', 'schedule_draft_failed',
   'actions_changed', 'action_edit_activity', 'action_run_settled', 'action_revised',
+  'claude_auth_failed', 'user_prs_changed', 'update_status', 'daemon_account_usage',
 ]);
 
 // Entry point for notification-WS messages. No sid resolution — these are
@@ -429,14 +430,14 @@ function completeToolCall(item, sid) {
 }
 
 const broadcastHandlers = {
-  daemon_account_usage(msg) {
+  daemon_account_usage(msg, backendId) {
     // `breakdown` (per-model cost/burn-rate/runway) rides alongside rateLimits
     // in the same broadcast — folded into accountUsage so both the mobile meter
     // (five_hour/seven_day) and the desktop sidebar-foot popover (breakdown) read
     // one field. Absent on daemons that haven't computed it yet; consumers guard.
     // setAccountUsage's store mutation drives both the mobile meter and the
     // desktop sidebar-foot popover via their own usage.subscribe() hooks.
-    usage.setAccountUsage(msg.rateLimits ? { ...msg.rateLimits, breakdown: msg.breakdown ?? null } : null);
+    usage.forBackend(backendId)?.setAccountUsage(msg.rateLimits ? { ...msg.rateLimits, breakdown: msg.breakdown ?? null } : null);
   },
 
   notifications_snapshot(msg, backendId, active) {
@@ -494,16 +495,16 @@ const broadcastHandlers = {
   // Claude's own sign-in lapsed. Refetching is what lights the Settings warn-dot without
   // waiting for someone to open the section — the failure itself arrives on the stderr of one
   // dying session, which nobody is necessarily watching.
-  claude_auth_failed() {
-    import('../state/grants.js').then(({ grantsStore: g }) => { void g.loadClaudeAuth(); });
+  claude_auth_failed(_msg, backendId) {
+    import('../state/grants.js').then(({ grantsStore: g }) => { void g.forBackend(backendId)?.loadClaudeAuth(); });
   },
 
-  user_prs_changed(msg) {
-    import('../state/user-prs.js').then(({ userPrs }) => userPrs.applyWsEvent(msg.snapshot));
+  user_prs_changed(msg, backendId) {
+    import('../state/user-prs.js').then(({ userPrs }) => userPrs.forBackend(backendId)?.applyWsEvent(msg.snapshot));
   },
 
-  update_status(msg) {
-    import('../state/update.js').then(({ updateStore }) => updateStore.applyWsEvent(msg.status));
+  update_status(msg, backendId) {
+    import('../state/update.js').then(({ updateStore }) => updateStore.forBackend(backendId)?.applyWsEvent(msg.status));
   },
 
   run_appended(msg, backendId) {

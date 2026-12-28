@@ -1,5 +1,6 @@
 import { createStore } from './create-store.js';
-import { metaApi } from '../net/meta.js';
+import { perBackend } from './workspace.js';
+import { createMetaApi } from '../net/meta.js';
 import { mcpNeedsAttention } from '../vm/settings.js';
 
 // Backs the Settings > Permissions and Settings > MCP connections sections.
@@ -12,76 +13,79 @@ import { mcpNeedsAttention } from '../vm/settings.js';
 // from a local guess at what the PUT did — the daemon normalizes the group and
 // can refuse part of an edit, so optimistic state is a lie waiting to happen.
 
-const store = createStore({
-  groups: [],
-  rules: [],
-  mcpServers: [],
-  pendingDenials: [],
-  claudeAuth: null,
-  groupsLoaded: false,
-  rulesLoaded: false,
-  mcpLoaded: false,
-  mcpLoading: false,
-  pendingLoaded: false,
-  pendingLoading: false,
-  // Per-resource load errors. A shared `err` cannot answer the question each panel asks — "did
-  // MY fetch fail?" — and a panel that can't answer it renders its spinner forever.
-  groupsErr: null,
-  rulesErr: null,
-  pendingErr: null,
-  err: null,
-});
+function createGrantsStore(backend) {
+  const api = createMetaApi(backend);
+  const store = createStore({
+    groups: [],
+    rules: [],
+    mcpServers: [],
+    pendingDenials: [],
+    claudeAuth: null,
+    groupsLoaded: false,
+    groupsLoading: false,
+    rulesLoaded: false,
+    rulesLoading: false,
+    mcpLoaded: false,
+    mcpLoading: false,
+    pendingLoaded: false,
+    pendingLoading: false,
+    // Per-resource load errors. A shared `err` cannot answer the question each panel asks — "did
+    // MY fetch fail?" — and a panel that can't answer it renders its spinner forever.
+    groupsErr: null,
+    rulesErr: null,
+    pendingErr: null,
+    mcpErr: null,
+    err: null,
+  });
 
-export const grantsStore = {
-  get: store.get,
-  subscribe: store.subscribe,
-
-  async reloadGroups() {
+  async function reloadGroups() {
+    store.set((s) => ({ ...s, groupsLoading: true }));
     try {
-      const data = await metaApi.permissionGroups();
-      store.set((s) => ({ ...s, groups: Array.isArray(data?.groups) ? data.groups : [], groupsLoaded: true, groupsErr: null }));
+      const data = await api.permissionGroups();
+      store.set((s) => ({ ...s, groups: Array.isArray(data?.groups) ? data.groups : [], groupsLoaded: true, groupsLoading: false, groupsErr: null }));
     } catch (e) {
-      store.set((s) => ({ ...s, err: e.message, groupsErr: e.message }));
+      store.set((s) => ({ ...s, err: e.message, groupsErr: e.message, groupsLoading: false }));
     }
-  },
+  }
 
-  async reloadRules() {
+  async function reloadRules() {
+    store.set((s) => ({ ...s, rulesLoading: true }));
     try {
-      const data = await metaApi.allowlistRules();
-      store.set((s) => ({ ...s, rules: Array.isArray(data?.rules) ? data.rules : [], rulesLoaded: true, rulesErr: null }));
+      const data = await api.allowlistRules();
+      store.set((s) => ({ ...s, rules: Array.isArray(data?.rules) ? data.rules : [], rulesLoaded: true, rulesLoading: false, rulesErr: null }));
     } catch (e) {
-      store.set((s) => ({ ...s, err: e.message, rulesErr: e.message }));
+      store.set((s) => ({ ...s, err: e.message, rulesErr: e.message, rulesLoading: false }));
     }
-  },
+  }
 
-  async loadGroups() {
+  async function loadGroups() {
     if (store.get().groupsLoaded) return;
-    await this.reloadGroups();
-  },
+    await reloadGroups();
+  }
 
-  async loadRules() {
+  async function loadRules() {
     if (store.get().rulesLoaded) return;
-    await this.reloadRules();
-  },
+    await reloadRules();
+  }
 
-  async loadMcp() {
+  async function loadMcp() {
     store.set((s) => ({ ...s, mcpLoading: true }));
     try {
-      const data = await metaApi.mcpStatus();
-      store.set((s) => ({ ...s, mcpServers: Array.isArray(data?.servers) ? data.servers : [], mcpLoaded: true, mcpLoading: false }));
+      const data = await api.mcpStatus();
+      store.set((s) => ({ ...s, mcpServers: Array.isArray(data?.servers) ? data.servers : [], mcpLoaded: true, mcpLoading: false, mcpErr: null }));
     } catch (e) {
-      store.set((s) => ({ ...s, err: e.message, mcpLoading: false }));
+      store.set((s) => ({ ...s, err: e.message, mcpErr: e.message, mcpLoading: false }));
     }
-  },
+  }
 
   // Unlike groups/rules, a verdict POST always reloads this from the server rather than
   // patching local state (the Pending panel repaints from what the daemon actually resolved,
   // same discipline as commit() in groups.js) — so this is called unconditionally, not just
   // once per tab.
-  async reloadPending() {
+  async function reloadPending() {
     store.set((s) => ({ ...s, pendingLoading: true }));
     try {
-      const data = await metaApi.pending();
+      const data = await api.pending();
       store.set((s) => ({
         ...s,
         pendingDenials: Array.isArray(data?.denials) ? data.denials : [],
@@ -92,33 +96,58 @@ export const grantsStore = {
     } catch (e) {
       store.set((s) => ({ ...s, err: e.message, pendingErr: e.message, pendingLoading: false }));
     }
-  },
+  }
 
-  async loadPending() {
+  async function loadPending() {
     if (store.get().pendingLoaded) return;
-    await this.reloadPending();
-  },
+    await reloadPending();
+  }
 
   // Always re-fetched rather than cached: the answer changes underneath the tab (a credential
   // lapses, a login lands on another device) and it is the one panel that has to be right at
   // the moment it is read.
-  async loadClaudeAuth() {
+  async function loadClaudeAuth() {
     try {
-      const data = await metaApi.claudeAuth();
+      const data = await api.claudeAuth();
       store.set((s) => ({ ...s, claudeAuth: data ?? null }));
     } catch (e) {
       store.set((s) => ({ ...s, err: e.message }));
     }
-  },
+  }
 
-  async ensurePermissionsLoaded() {
-    await Promise.all([this.loadGroups(), this.loadRules()]);
-  },
-  async ensureMcpLoaded() {
+  async function ensureMcpLoaded() {
     if (store.get().mcpLoaded || store.get().mcpLoading) return;
-    await this.loadMcp();
-  },
-};
+    await loadMcp();
+  }
+
+  return {
+    get: store.get,
+    subscribe: store.subscribe,
+    reloadGroups,
+    reloadRules,
+    loadGroups,
+    loadRules,
+    loadMcp,
+    reloadPending,
+    loadPending,
+    loadClaudeAuth,
+    ensureMcpLoaded,
+    async ensurePermissionsLoaded() {
+      await Promise.all([loadGroups(), loadRules()]);
+    },
+    // Panels don't remount on a workspace switch, so the new backend loads what the old one had.
+    loadSameAs(other) {
+      if (!other) return;
+      if (other.groupsLoaded || other.groupsLoading || other.groupsErr) void loadGroups();
+      if (other.rulesLoaded || other.rulesLoading || other.rulesErr) void loadRules();
+      if (other.pendingLoaded || other.pendingLoading || other.pendingErr) void loadPending();
+      if (other.mcpLoaded || other.mcpLoading || other.mcpErr) void ensureMcpLoaded();
+      void loadClaudeAuth();
+    },
+  };
+}
+
+export const grantsStore = perBackend(createGrantsStore);
 
 // Cross-section warn-dot signal: the MCP connections nav item lights up if any configured
 // server is unreachable, or if an OAuth credential has lapsed or is about to. The second half

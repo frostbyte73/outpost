@@ -35,6 +35,7 @@ import { sessionActivity } from './state/session-activity.js';
 import { approvals } from './state/approvals.js';
 import { settings, VALID_THEMES, VALID_MODES } from './state/settings.js';
 import { hydrate as hydratePreferences } from './state/preferences.js';
+import { grantsStore } from './state/grants.js';
 import './state/keymap.js'; // registers the `hotkeys` prefs key on import
 import {
   subagents,
@@ -160,20 +161,11 @@ const state = {
 const initialButton = document.getElementById('add-project-initial');
 if (initialButton) initialButton.onclick = () => openAddProjectSheet();
 
-async function loadDaemonInfo() {
-  try {
-    const r = await apiFetch('/api/info');
-    if (!r.ok) return;
-    const info = await r.json();
-    usage.setDaemonInfo(info);
-    if (Array.isArray(info.slashCommands)) {
-      usage.setSlashCommands(info.slashCommands);
-    }
-    // session-view's own regions already react to the `usage`/`sessions`
-    // stores directly (usage.subscribe/subscribeSlice) — avoid render()'s
-    // remount churn while a session is actively mounted.
-    if (sessions.get().view !== 'session') render();
-  } catch { /* offline-ok */ }
+function loadDaemonInfo(id) {
+  usage.forBackend(id)?.loadInfo().then((ok) => {
+    // Session-view regions react to `usage` directly; skip render()'s remount churn while one is mounted.
+    if (ok && id === workspace.get().activeId && sessions.get().view !== 'session') render();
+  });
 }
 
 // Pending approvals belong to the notify socket's snapshot and events; only boot, before any socket, seeds them here.
@@ -909,9 +901,9 @@ installDispatchDeps({
 // mobile-shell mounting into stale detached ones (former blank-view bug).
 onLayoutChange(() => render());
 
-loadDaemonInfo();
 // The boot load covers the active backend's first socket open, unless it failed.
 const bootId = workspace.get().activeId;
+loadDaemonInfo(bootId);
 const bootLoaded = new Set([bootId]);
 loadSessions(bootId, { withPending: true }).then((ok) => {
   if (!ok) bootLoaded.delete(bootId);
@@ -921,11 +913,15 @@ loadSessions(bootId, { withPending: true }).then((ok) => {
 // already run, so hydrate can safely reconcile against them.
 void hydratePreferences();
 function hydrateBackend(id) {
-  if (!bootLoaded.delete(id)) void loadSessions(id);
+  if (!bootLoaded.delete(id)) {
+    void loadSessions(id);
+    loadDaemonInfo(id);
+  }
   void work.forBackend(id)?.loadAll();
   loadSurfaceStores(id);
 }
 function loadSurfaceStores(id, runFilters) {
+  import('./state/update.js').then(({ updateStore }) => updateStore.forBackend(id)?.ensureFresh());
   import('./state/runs.js').then(({ runs }) => runs.forBackend(id)?.load(runFilters));
   import('./state/schedules.js').then(({ schedulesStore }) => schedulesStore.forBackend(id)?.load());
   // A proposal posted before this tab opened fires no actions_changed, and the cockpit counts pending ones.
@@ -946,6 +942,8 @@ workspace.subscribe(({ activeId }) => {
   lastActiveBackend = activeId;
   if (sessions.get().currentSessionId) leaveSession();
   else if (!sessions.get().projectsLoaded) loadSessions(activeId);
+  grantsStore.forBackend(activeId)?.loadSameAs(grantsStore.forBackend(previousId)?.get());
+  if (!usage.forBackend(activeId)?.get().daemonInfo) loadDaemonInfo(activeId);
   // Surfaces don't remount on a switch, so a mounted Runs view keeps the filters it set on the previous backend.
   import('./state/runs.js').then(({ runs }) => loadSurfaceStores(activeId, runs.forBackend(previousId)?.get().filters));
   render();
