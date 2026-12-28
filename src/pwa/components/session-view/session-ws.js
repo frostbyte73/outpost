@@ -17,6 +17,7 @@ import { sessions, reconcileTurnState } from '../../state/sessions.js';
 import { conn } from '../../state/conn.js';
 import { catchUpFromDisk, openSession, refreshSessions } from '../../app-bridge.js';
 import { wsUrl } from '../../net/backend.js';
+import { activeBackend, workspace } from '../../state/workspace.js';
 
 const BACKOFF_MS = 750;
 const MAX_BACKOFF_MULT = 6;
@@ -52,7 +53,9 @@ export function _installWsHandler(fn) { _handleWsMessage = fn; }
 // 'failed' beats 'reconnecting' beats 'connected' beats 'idle'.
 function republishConn() {
   let worst = 'idle';
+  const activeId = workspace.get().activeId;
   for (const info of conns.values()) {
+    if (info.backend?.id !== activeId) continue;
     if (info.ws && info.ws.readyState === WebSocket.OPEN) {
       if (worst === 'idle') worst = 'connected';
       continue;
@@ -63,7 +66,7 @@ function republishConn() {
   conn.setSession(worst);
 }
 
-function sessionWsUrl(id, sinceSeq, spawn, epoch) {
+function sessionWsUrl(id, sinceSeq, spawn, epoch, backend) {
   const params = new URLSearchParams();
   params.set('since', String(sinceSeq | 0));
   if (epoch) params.set('epoch', epoch);
@@ -77,7 +80,7 @@ function sessionWsUrl(id, sinceSeq, spawn, epoch) {
   if (spawn?.runtime)     params.set('runtime', spawn.runtime);
   if (spawn?.approvalMode) params.set('mode', spawn.approvalMode);
   const q = params.toString();
-  return wsUrl(`/ws/sessions/${id}${q ? `?${q}` : ''}`);
+  return wsUrl(`/ws/sessions/${id}${q ? `?${q}` : ''}`, backend);
 }
 
 // Detach a socket being replaced. iOS can deliver a severed socket's onclose long after
@@ -94,7 +97,7 @@ function connect(id) {
   if (info.ws) abandon(info.ws);
   const slice = sessions.getSlice(id);
   const since = slice?.lastSeenSeq ?? 0;
-  const ws = new WebSocket(sessionWsUrl(id, since, info.spawn, info.epoch));
+  const ws = new WebSocket(sessionWsUrl(id, since, info.spawn, info.epoch, info.backend));
   info.ws = ws;
   let replayBuffer;
   let refreshingEpoch;
@@ -106,7 +109,7 @@ function connect(id) {
     replayBuffer = pending;
     const current = () => info.ws === ws && replayBuffer === pending;
     const refresh = async () => {
-      const snapshot = await catchUpFromDisk(id, current, epoch);
+      const snapshot = await catchUpFromDisk(id, current, epoch, info.backend);
       if (!current()) return;
       if (!snapshot) {
         setTimeout(() => { if (current()) void refresh(); }, BACKOFF_MS);
@@ -165,7 +168,7 @@ function connect(id) {
     }
     if (msg.type === 'replay_gap') {
       sessions.for(id).incrReplayGap();
-      catchUpFromDisk(id);
+      catchUpFromDisk(id, undefined, undefined, info.backend);
       const sl2 = sessions.getSlice(id);
       const nextSeq = Math.max(sl2?.lastSeenSeq ?? 0, (msg.earliest ?? 1) - 1);
       sessions.for(id).setLastSeenSeq(nextSeq);
@@ -217,7 +220,7 @@ function connect(id) {
       }
     }
     // Re-run disk catch-up on every open so gaps from suspend/reconnect fill in.
-    catchUpFromDisk(id, () => info.ws === ws && !replayBuffer);
+    catchUpFromDisk(id, () => info.ws === ws && !replayBuffer, undefined, info.backend);
   };
   ws.onclose = () => {
     if (conns.get(id) !== info) return;
@@ -248,10 +251,13 @@ export function openSessionWs(id, spawn) {
     if (info.graceTimer) { clearTimeout(info.graceTimer); info.graceTimer = null; }
     return;
   }
-  info = { ws: null, refCount: 1, retries: 0, timer: null, graceTimer: null, closingIntent: false, spawn: spawn || null, pendingMode: null };
+  info = { ws: null, refCount: 1, retries: 0, timer: null, graceTimer: null, closingIntent: false, spawn: spawn || null, pendingMode: null, backend: activeBackend() };
   conns.set(id, info);
   connect(id);
 }
+
+// Conns stay on the backend they were opened on across a switch and close through the usual grace path.
+workspace.subscribe(republishConn);
 
 // Decrement the view refcount. When it hits zero, arm a grace timer instead of
 // closing immediately — see CLOSE_GRACE_MS. If a view reopens within the grace
@@ -270,7 +276,10 @@ export function closeSessionWs(id) {
     info.closingIntent = true;
     if (info.timer) { clearTimeout(info.timer); info.timer = null; }
     if (info.ws && info.ws.readyState === WebSocket.OPEN) info.ws.close();
-    else conns.delete(id);
+    else {
+      if (info.ws) abandon(info.ws);
+      conns.delete(id);
+    }
   }, CLOSE_GRACE_MS);
 }
 

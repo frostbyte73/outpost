@@ -1,6 +1,4 @@
-function activeBackend() {
-  return { origin: location.origin };
-}
+import { activeBackend } from '../state/workspace.js';
 
 export function apiUrl(path, backend = activeBackend()) {
   return `${backend.origin}${path}`;

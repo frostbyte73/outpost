@@ -1,7 +1,8 @@
 import { createStore } from './create-store.js';
 import { register, push } from './preferences.js';
+import { activeBackend, workspace } from './workspace.js';
 
-// Replaces state/workspace.js's activity+paneTree model for the desktop shell
+// Replaces the old workspace store's activity+paneTree model for the desktop shell
 // (D1/D8 of the UX redesign). Surfaces are the new top-level nav destinations;
 // each remembers its own last-selected item so switching surfaces and back
 // doesn't lose your place. No pane tree — one surface is visible at a time.
@@ -23,10 +24,8 @@ const ACTIVITY_TO_SURFACE = {
 };
 
 function hostKey() {
-  // Same daemon origin can be reached from multiple hostnames (localhost, LAN
-  // IP, Tailscale magic-DNS) — keyed by host so one host's nav state doesn't
-  // clobber another's, matching state/workspace.js's precedent.
-  return (typeof location !== 'undefined' && location.host) || 'default';
+  // The serving daemon's host is location.host, so existing per-host state is read unchanged.
+  try { return new URL(activeBackend().origin).host || 'default'; } catch { return 'default'; }
 }
 
 const DENSITY_MIRROR_KEY = 'cr:density';
@@ -118,19 +117,28 @@ function persist(state) {
   } catch { /* localStorage full or blocked — drop silently */ }
 }
 
-const persisted = loadPersisted();
+function hostSlice() {
+  const persisted = loadPersisted();
+  return {
+    surface: persisted?.surface ?? 'cockpit',
+    selectionBySurface: persisted?.selectionBySurface ?? {},
+    listWidth: persisted?.listWidth ?? DEFAULT_LIST_WIDTH,
+    contextCollapsed: persisted?.contextCollapsed ?? false,
+    sidebarCollapsed: persisted?.sidebarCollapsed ?? false,
+  };
+}
 
-const initial = {
-  surface: persisted?.surface ?? 'cockpit',
-  selectionBySurface: persisted?.selectionBySurface ?? {},
-  listWidth: persisted?.listWidth ?? DEFAULT_LIST_WIDTH,
-  contextCollapsed: persisted?.contextCollapsed ?? false,
-  sidebarCollapsed: persisted?.sidebarCollapsed ?? false,
-  density: loadDensity(),
-};
+const initial = { ...hostSlice(), density: loadDensity() };
 
 const store = createStore(initial);
 store.subscribe(persist);
+
+let navBackendId = workspace.get().activeId;
+workspace.subscribe(({ activeId }) => {
+  if (activeId === navBackendId) return;
+  navBackendId = activeId;
+  store.set((s) => ({ ...s, ...hostSlice() }));
+});
 
 if (typeof document !== 'undefined') {
   document.documentElement.setAttribute('data-density', initial.density);

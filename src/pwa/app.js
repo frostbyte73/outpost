@@ -10,6 +10,7 @@ import {
   getSessionWs,
 } from './components/session-view/session-ws.js';
 import { conn } from './state/conn.js';
+import { workspace } from './state/workspace.js';
 import { apiFetch } from './net/backend.js';
 import {
   openNotifyWs,
@@ -473,9 +474,9 @@ async function openSession(id, opts) {
 // Runs for both foreground and background sessions — the WS is opened
 // explicitly for `id` upstream, so the catch-up target is `id`, not
 // currentSessionId.
-async function catchUpFromDisk(id, shouldApply = () => true, epoch) {
+async function catchUpFromDisk(id, shouldApply = () => true, epoch, backend) {
   try {
-    const r = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/messages`);
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/messages`, undefined, backend);
     if (!r.ok || !sessions.getSlice(id)) return;
     const snapshot = await r.json();
     if (epoch && snapshot.epoch !== epoch) return;
@@ -492,7 +493,7 @@ async function catchUpFromDisk(id, shouldApply = () => true, epoch) {
     if (epoch || diskAssistantCount > memAssistantCount + 1) {
       rebuildTranscriptFromDisk(messages, id);
       try {
-        const r2 = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/subagents`);
+        const r2 = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/subagents`, undefined, backend);
         if (r2.ok && shouldApply() && sessions.getSlice(id)) {
           const body = await r2.json();
           if (shouldApply()) applyDiskSubagents(body.subagents || [], id);
@@ -541,7 +542,7 @@ async function catchUpFromDisk(id, shouldApply = () => true, epoch) {
       added = true;
     }
     try {
-      const r2 = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/subagents`);
+      const r2 = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/subagents`, undefined, backend);
       if (r2.ok && sessions.getSlice(id)) {
         const body = await r2.json();
         applyDiskSubagents(body.subagents || [], id);
@@ -786,6 +787,7 @@ document.addEventListener('visibilitychange', () => {
   const { currentSessionId, view } = sessions.get();
   const sessionDead = currentSessionId && sessionWsReadyState(currentSessionId) !== WebSocket.OPEN;
   if (notifyDead || sessionDead) forceReconnect();
+  else openNotifyWs();
   // Even if both WSs survived the background, in-memory state may have drifted from
   // disk truth — e.g. a backgrounded subagent's task-notification can land on disk but
   // not on the WS our PWA was listening to. Force a disk reconcile on every foreground
@@ -902,23 +904,36 @@ loadSessions().then(() => {
 // Daemon-backed preferences (Spec A): all stores' register() calls above have
 // already run, so hydrate can safely reconcile against them.
 void hydratePreferences();
+function loadActiveBackend() {
+  void work.loadAll();
+  // Runs/Schedules surfaces are mounted on both layouts now (P3) — each
+  // surface's own list.js also lazy-loads on first mount (loading/loaded
+  // guarded), so this is just a warm boot preload, not the only load path.
+  import('./state/runs.js').then(({ runs }) => runs.load());
+  import('./state/schedules.js').then(({ schedulesStore }) => schedulesStore.load());
+  // Cockpit counts pending action proposals, and a proposal posted before this tab
+  // opened fires no actions_changed — without this the inbox misses it until the
+  // Library surface is visited, which is the exact blind spot the surface exists to close.
+  import('./state/actions.js').then(({ actions }) => actions.load());
+}
+// Until the stores are per-backend, only the active backend's broadcasts are applied.
 installNotifyHandlers({
-  onMessage: dispatchBroadcast,
-  onOpen: () => {
+  onMessage: (msg, id) => { if (id === workspace.get().activeId) dispatchBroadcast(msg); },
+  onOpen: (id) => {
+    if (id !== workspace.get().activeId) return;
     flushPendingDecides();
-    void work.loadAll();
-    // Runs/Schedules surfaces are mounted on both layouts now (P3) — each
-    // surface's own list.js also lazy-loads on first mount (loading/loaded
-    // guarded), so this is just a warm boot preload, not the only load path.
-    import('./state/runs.js').then(({ runs }) => runs.load());
-    import('./state/schedules.js').then(({ schedulesStore }) => schedulesStore.load());
-    // Cockpit counts pending action proposals, and a proposal posted before this tab
-    // opened fires no actions_changed — without this the inbox misses it until the
-    // Library surface is visited, which is the exact blind spot the surface exists to close.
-    import('./state/actions.js').then(({ actions }) => actions.load());
+    loadActiveBackend();
   },
 });
 openNotifyWs();
+let lastActiveBackend = workspace.get().activeId;
+workspace.subscribe(({ activeId }) => {
+  if (activeId === lastActiveBackend) return;
+  lastActiveBackend = activeId;
+  if (sessions.get().currentSessionId) leaveSession();
+  else loadSessions();
+  loadActiveBackend();
+});
 
 // View changes need to trigger a render; the rest of the app updates view via
 // explicit render() calls at each call site, but the work tabs and back buttons
