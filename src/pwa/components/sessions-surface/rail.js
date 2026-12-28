@@ -13,6 +13,7 @@ import { reconcileKeyedRows, resetKeyedRows } from '../../utils/keyed-rows.js';
 import { sortedTodoEntries, todoProvenanceText } from '../todos-core.js';
 import { subagentCardHtml } from '../agents-sheet/cards.js';
 import { openAgentsForSession } from '../../app-bridge.js';
+import { apiFetch } from '../../net/backend.js';
 
 const MODE_LABEL = { ask: 'Ask (safe)', plan: 'Plan', 'accept-edits': 'Accept edits', bypass: 'Bypass' };
 
@@ -20,7 +21,7 @@ let mcpCache = null; // { servers, fetchedAt } — process-wide, not per-session
 async function fetchMcpStatus() {
   if (mcpCache && Date.now() - mcpCache.fetchedAt < 30_000) return mcpCache.servers;
   try {
-    const r = await fetch('/api/mcp/status');
+    const r = await apiFetch('/api/mcp/status');
     if (r.ok) {
       const data = await r.json();
       mcpCache = { servers: data.servers ?? [], fetchedAt: Date.now() };

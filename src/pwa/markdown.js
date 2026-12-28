@@ -1,4 +1,5 @@
 import { escapeHtml } from './util.js';
+import { apiUrl } from './net/backend.js';
 
 // Safe-HTML allowlist — GitHub-style rendering of raw tags in markdown
 // (Devin/CodeRabbit and other review bots use <details>, <img>, <sub>, <br>, etc.).
@@ -38,7 +39,7 @@ const SAFE_HREF_RE = /^(?:https?:\/\/|mailto:|tel:|\/)[^\x00]*$/;
 const SHOT_SRC_RE = /^(?:.*\/)?screenshots\/([0-9]{1,16}-[0-9a-f]{8}\.png)$/;
 
 function shotLink(cls, label, name) {
-  const src = `/api/screenshots/${name}`;
+  const src = apiUrl(`/api/screenshots/${name}`);
   // The label still holds code/HTML placeholders, which renderMarkdown fills in after this runs.
   const alt = label.replace(/\x00[A-Z]+\d+\x00/g, '');
   return `<a class="${cls}" href="${src}" data-shot><img src="${src}" alt="${alt}" loading="lazy" decoding="async"></a>`;

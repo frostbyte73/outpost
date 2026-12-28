@@ -341,7 +341,7 @@ shotTest('screenshots in a gate render side by side and open full size', async (
   const viewer = outpostPage.locator('dialog.shot-viewer');
   await figures.nth(0).locator('a[data-shot]').click();
   await expect(viewer).toHaveAttribute('open', '');
-  await expect(viewer.locator('.shot-viewer-frame img')).toHaveAttribute('src', `/api/screenshots/${SHOTS[0]}`);
+  await expect(viewer.locator('.shot-viewer-frame img')).toHaveAttribute('src', new URL(`/api/screenshots/${SHOTS[0]}`, outpostPage.url()).href);
   await expect(viewer.locator('.shot-viewer-label')).toHaveText('A — current');
   await outpostPage.keyboard.press('Escape');
   await expect(viewer).not.toHaveAttribute('open', '');
@@ -364,6 +364,6 @@ shotTest.describe('on a phone', () => {
     await figures.nth(1).locator('a[data-shot]').tap();
     const viewer = outpostPage.locator('dialog.shot-viewer');
     await expect(viewer).toHaveAttribute('open', '');
-    await expect(viewer.locator('.shot-viewer-frame img')).toHaveAttribute('src', `/api/screenshots/${SHOTS[1]}`);
+    await expect(viewer.locator('.shot-viewer-frame img')).toHaveAttribute('src', new URL(`/api/screenshots/${SHOTS[1]}`, outpostPage.url()).href);
   });
 });

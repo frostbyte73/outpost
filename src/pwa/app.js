@@ -10,6 +10,7 @@ import {
   getSessionWs,
 } from './components/session-view/session-ws.js';
 import { conn } from './state/conn.js';
+import { apiFetch } from './net/backend.js';
 import {
   openNotifyWs,
   installNotifyHandlers,
@@ -158,7 +159,7 @@ if (initialButton) initialButton.onclick = () => openAddProjectSheet();
 
 async function loadDaemonInfo() {
   try {
-    const r = await fetch('/api/info');
+    const r = await apiFetch('/api/info');
     if (!r.ok) return;
     const info = await r.json();
     usage.setDaemonInfo(info);
@@ -174,7 +175,7 @@ async function loadDaemonInfo() {
 
 async function loadSessions() {
   try {
-    const r = await fetch('/api/sessions');
+    const r = await apiFetch('/api/sessions');
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
     sessions.setProjects(data.projects);
@@ -423,7 +424,7 @@ async function openSession(id, opts) {
   render();
   if (!isNew) {
     // race against currentSessionId so a fast tab-switch doesn't leak buckets
-    fetch(`/api/sessions/${encodeURIComponent(id)}/subagents`)
+    apiFetch(`/api/sessions/${encodeURIComponent(id)}/subagents`)
       .then((r) => (r.ok ? r.json() : null))
       .then((body) => {
         if (!body || sessions.get().currentSessionId !== id) return;
@@ -432,7 +433,7 @@ async function openSession(id, opts) {
       })
       .catch((e) => console.warn('failed to load subagents:', e));
     try {
-      const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/messages`);
+      const r = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/messages`);
       if (r.ok) {
         const messages = (await r.json()).items.flatMap(itemToEntries);
         if (sessions.get().currentSessionId === id) {
@@ -474,7 +475,7 @@ async function openSession(id, opts) {
 // currentSessionId.
 async function catchUpFromDisk(id, shouldApply = () => true, epoch) {
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/messages`);
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/messages`);
     if (!r.ok || !sessions.getSlice(id)) return;
     const snapshot = await r.json();
     if (epoch && snapshot.epoch !== epoch) return;
@@ -491,7 +492,7 @@ async function catchUpFromDisk(id, shouldApply = () => true, epoch) {
     if (epoch || diskAssistantCount > memAssistantCount + 1) {
       rebuildTranscriptFromDisk(messages, id);
       try {
-        const r2 = await fetch(`/api/sessions/${encodeURIComponent(id)}/subagents`);
+        const r2 = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/subagents`);
         if (r2.ok && shouldApply() && sessions.getSlice(id)) {
           const body = await r2.json();
           if (shouldApply()) applyDiskSubagents(body.subagents || [], id);
@@ -540,7 +541,7 @@ async function catchUpFromDisk(id, shouldApply = () => true, epoch) {
       added = true;
     }
     try {
-      const r2 = await fetch(`/api/sessions/${encodeURIComponent(id)}/subagents`);
+      const r2 = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/subagents`);
       if (r2.ok && sessions.getSlice(id)) {
         const body = await r2.json();
         applyDiskSubagents(body.subagents || [], id);

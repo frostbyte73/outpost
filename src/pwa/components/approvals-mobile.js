@@ -17,6 +17,7 @@ import { sendOnSessionWs } from './session-view/session-ws.js';
 import { askApprovalCardHtml } from './ask-flow.js';
 import { confirmInSheet } from './sheet-utils.js';
 import { openAgentsForSession, openSession } from '../app-bridge.js';
+import { apiFetch } from '../net/backend.js';
 
 let _deps = {
   showStatusToast: () => {},
@@ -170,7 +171,7 @@ export async function confirmSuggestion(approval, scope, button) {
   if (!suggestion) return;
   if (button) button.disabled = true;
   try {
-    const r = await fetch('/api/allowlist/rules', {
+    const r = await apiFetch('/api/allowlist/rules', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
@@ -206,7 +207,7 @@ export async function alwaysAllowAndApprove(approvalId, toolName, toolInput) {
   });
   if (!ok) return;
   try {
-    const r = await fetch('/api/allowlist/rules', {
+    const r = await apiFetch('/api/allowlist/rules', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ kind: suggested.kind, value: suggested.value }),

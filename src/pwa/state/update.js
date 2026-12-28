@@ -1,4 +1,5 @@
 import { createStore } from './create-store.js';
+import { apiFetch } from '../net/backend.js';
 
 const store = createStore({ status: null, busy: false, error: null });
 let loading = null;
@@ -6,7 +7,7 @@ let loading = null;
 async function call(path, init) {
   store.set((s) => ({ ...s, busy: true, error: null }));
   try {
-    const res = await fetch(path, init);
+    const res = await apiFetch(path, init);
     if (!res.ok) throw new Error(await res.text() || `update api ${res.status}`);
     const status = await res.json();
     store.set((s) => ({ ...s, status, busy: false }));

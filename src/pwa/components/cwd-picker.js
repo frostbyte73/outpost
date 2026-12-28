@@ -10,6 +10,7 @@
 import { sessions } from '../state/sessions.js';
 import { usage } from '../state/usage.js';
 import { escapeHtml } from '../util.js';
+import { apiFetch } from '../net/backend.js';
 import {
   dismissSoftKeyboard,
   pinSheetBelowHeader,
@@ -119,7 +120,7 @@ export function openAddProjectSheet() {
     const home = usage.get().daemonInfo?.home;
     const cwd = (home && raw.startsWith('~')) ? raw.replace(/^~/, home) : raw;
     try {
-      const res = await fetch('/api/projects', {
+      const res = await apiFetch('/api/projects', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ cwd }),

@@ -5,6 +5,7 @@ import { renderMarkdown } from '../../src/pwa/markdown.js';
 
 const NAME = '1795000000000-abcdef12.png';
 const ROUTE = `/api/screenshots/${NAME}`;
+const SRC = `${location.origin}${ROUTE}`;
 
 function parse(md: string, opts?: { allowHtml?: boolean }): HTMLElement {
   const el = document.createElement('div');
@@ -17,8 +18,8 @@ describe('renderMarkdown — screenshots', () => {
     for (const src of [ROUTE, `/Users/x/.outpost/screenshots/${NAME}`]) {
       const el = parse(`![Home](${src})`);
       const img = el.querySelector('figure.md-shot a[data-shot] img')!;
-      expect(img.getAttribute('src')).toBe(ROUTE);
-      expect(img.closest('a')!.getAttribute('href')).toBe(ROUTE);
+      expect(img.getAttribute('src')).toBe(SRC);
+      expect(img.closest('a')!.getAttribute('href')).toBe(SRC);
       expect(el.querySelector('figcaption')!.textContent).toBe('Home');
     }
   });
@@ -47,7 +48,7 @@ describe('renderMarkdown — screenshots', () => {
       const imgs = parse(md, opts).querySelectorAll('img');
       expect(imgs, md).toHaveLength(1);
       expect(imgs[0]!.hasAttribute('onerror'), md).toBe(false);
-      expect(imgs[0]!.getAttribute('src'), md).toBe(ROUTE);
+      expect(imgs[0]!.getAttribute('src'), md).toBe(SRC);
     }
   });
 

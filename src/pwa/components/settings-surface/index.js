@@ -34,6 +34,7 @@ import { renderPreapprovalDefaults } from './preapprovals.js';
 import { renderImprover } from './improver.js';
 import { renderUpdates } from './updates.js';
 import { updateStore, updateAvailable } from '../../state/update.js';
+import { apiFetch } from '../../net/backend.js';
 
 const MODEL_LABELS = { default: 'Daemon default', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 // Shell launchers, not app names — each is what that editor installs on PATH for exactly
@@ -316,7 +317,7 @@ function renderProjects(mount) {
     if (!confirm(`Remove ${cwd} from Outpost? Sessions and worktrees on disk are untouched.`)) return;
     btn.disabled = true;
     try {
-      const res = await fetch('/api/projects', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cwd }) });
+      const res = await apiFetch('/api/projects', { method: 'DELETE', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cwd }) });
       if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`);
       refreshSessions();
     } catch (err) {

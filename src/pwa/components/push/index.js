@@ -8,6 +8,7 @@
 // than one mounted copy stays in sync.
 
 import { usage } from '../../state/usage.js';
+import { apiFetch } from '../../net/backend.js';
 
 const PUSH = {
   permission: typeof Notification !== 'undefined' ? Notification.permission : 'denied',
@@ -81,7 +82,7 @@ async function subscribePush() {
       });
     }
     const subJson = sub.toJSON();
-    const r = await fetch('/api/push/subscribe', {
+    const r = await apiFetch('/api/push/subscribe', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ subscription: subJson, userAgent: navigator.userAgent }),
@@ -104,7 +105,7 @@ async function unsubscribePush() {
     if (sub) {
       const endpoint = sub.endpoint;
       await sub.unsubscribe();
-      await fetch('/api/push/subscribe', {
+      await apiFetch('/api/push/subscribe', {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ endpoint }),
@@ -123,7 +124,7 @@ async function unsubscribePush() {
 async function sendTestPush() {
   try {
     setPushStatus('Sending…');
-    const r = await fetch('/api/push/test', { method: 'POST' });
+    const r = await apiFetch('/api/push/test', { method: 'POST' });
     if (!r.ok) throw new Error(`test POST ${r.status}`);
     setPushStatus('Test push sent.');
   } catch (e) {

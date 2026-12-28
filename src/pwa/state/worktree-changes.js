@@ -13,6 +13,7 @@
 // `note()` with the status it already fetched.
 
 import { createStore } from './create-store.js';
+import { apiFetch } from '../net/backend.js';
 
 const store = createStore({ version: 0, bySession: new Map() });
 
@@ -41,7 +42,7 @@ export const worktreeChanges = {
     if (entry && entry.sig === key && Date.now() - entry.at < STALE_MS) return;
 
     write(sessionId, (prev) => ({ ...prev, pending: true }));
-    fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/changes`)
+    apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/changes`)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => land(sessionId, key, typeof data?.changed === 'number' ? data.changed : null))
       // A worktree that can't be read (archived, torn down, daemon hiccup) lands as unknown,

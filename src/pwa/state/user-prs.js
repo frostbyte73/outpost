@@ -1,4 +1,5 @@
 import { createStore } from './create-store.js';
+import { apiFetch } from '../net/backend.js';
 
 const initial = {
   prs: [],
@@ -11,7 +12,7 @@ const initial = {
 const store = createStore(initial);
 
 async function fetchJson(path, init) {
-  const res = await fetch(path, init);
+  const res = await apiFetch(path, init);
   if (!res.ok) throw new Error(`user-prs api ${res.status}`);
   return res.json();
 }
