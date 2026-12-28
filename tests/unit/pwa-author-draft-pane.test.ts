@@ -53,7 +53,7 @@ describe('author draft pane', () => {
     root.innerHTML = authorDraftPaneHtml(v, ids);
     const imgs = [...root.querySelectorAll('img[data-diagram-url]')];
     expect(imgs.map((i) => i.getAttribute('data-diagram-url')))
-      .toEqual([0, 1, 2].map((n) => `/api/work/jobs/j/steps/s/draft-diagram/${n}.svg`));
+      .toEqual([0, 1, 2].map((n) => `${location.origin}/api/work/jobs/j/steps/s/draft-diagram/${n}.svg`));
     expect(imgs[2]!.getAttribute('alt')).toBe('Diagram 3');
     expect(root.querySelector('code.lang-ts')?.textContent).toBe('const x = 1;');
   });

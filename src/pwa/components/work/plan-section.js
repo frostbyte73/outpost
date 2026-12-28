@@ -15,8 +15,9 @@ import { actionCategory, actionDisplayName } from './action-icon.js';
 import { readPreapprovalsControl, renderPreapprovalsControl, wirePreapprovalsControl, clearPreapprovalsScope } from './preapprovals-control.js';
 import { effective, loosened } from '../../vm/preapprovals.js';
 import { settings } from '../../state/settings.js';
+import { apiUrl } from '../../net/backend.js';
 
-const diagramUrl = (j) => `/api/work/jobs/${encodeURIComponent(j.id)}/diagram.svg`;
+const diagramUrl = (j) => apiUrl(`/api/work/jobs/${encodeURIComponent(j.id)}/diagram.svg`);
 
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
 

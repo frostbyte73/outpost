@@ -30,6 +30,7 @@ function draftOutput(): ProjectOutput {
 }
 
 const step = (output: ProjectOutput, state = 'waiting') => ({ state, authorDraft: { version: 3, output: JSON.stringify(output) } });
+const STEP_URL = `${location.origin}/api/work/jobs/j/steps/s`;
 
 describe('project draft view-model', () => {
   it('leads with story map, changes and checklist, and drops the raw map.json tab', () => {
@@ -128,17 +129,17 @@ describe('mockup matrix', () => {
     bindMockups(pane);
     const imgs = () => [...pane.querySelectorAll('img')].map((i) => i.getAttribute('src'));
     expect(imgs()).toEqual([
-      '/api/work/jobs/j/steps/s/mockup/_kit.png?width=1440&theme=light',
-      '/api/work/jobs/j/steps/s/mockup/S-reader.png?width=1440&theme=light&state=loading',
-      '/api/work/jobs/j/steps/s/mockup/S-reader.png?width=1440&theme=light&state=populated',
+      `${STEP_URL}/mockup/_kit.png?width=1440&theme=light`,
+      `${STEP_URL}/mockup/S-reader.png?width=1440&theme=light&state=loading`,
+      `${STEP_URL}/mockup/S-reader.png?width=1440&theme=light&state=populated`,
     ]);
     pane.querySelector<HTMLButtonElement>('[data-mock-width="375"]')!.click();
     pane.querySelector<HTMLButtonElement>('[data-mock-theme="dark"]')!.click();
-    expect(imgs()[1]).toBe('/api/work/jobs/j/steps/s/mockup/S-reader.png?width=375&theme=dark&state=loading');
+    expect(imgs()[1]).toBe(`${STEP_URL}/mockup/S-reader.png?width=375&theme=dark&state=loading`);
     pane.querySelector<HTMLButtonElement>('[data-mock-proto="S-reader"]')!.click();
     const frame = pane.querySelector('iframe')!;
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
-    expect(frame.getAttribute('src')).toBe('/api/work/jobs/j/steps/s/mockup/S-reader.html');
+    expect(frame.getAttribute('src')).toBe(`${STEP_URL}/mockup/S-reader.html`);
   });
 });
 
@@ -158,6 +159,6 @@ describe('explore prototypes', () => {
     bindMockups(pane);
     expect(pane.querySelector('.pd-mock-bar')).toBeNull();
     pane.querySelector<HTMLButtonElement>('[data-mock-proto="feel-dash"]')!.click();
-    expect(pane.querySelector('iframe')!.getAttribute('src')).toBe('/api/work/jobs/j/steps/s/prototype/feel-dash.html');
+    expect(pane.querySelector('iframe')!.getAttribute('src')).toBe(`${STEP_URL}/prototype/feel-dash.html`);
   });
 });

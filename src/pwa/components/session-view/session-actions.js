@@ -6,6 +6,7 @@
 import { sessions } from '../../state/sessions.js';
 import { refreshSessions } from '../../app-bridge.js';
 import { fmtElapsedDuration } from '../../vm/sessions.js';
+import { apiFetch } from '../../net/backend.js';
 
 // Whether this session's project is diffable and, if so, what branch to label
 // it with. Falls back to matching the project by the slice's cwd for freshly-
@@ -75,7 +76,7 @@ const defaultConfirm = async ({ body }) => window.confirm(body);
 // An empty title resets to the derived one. Resolves the title the daemon now
 // lists, so callers report what it confirmed; throws with its refusal text.
 export async function saveSessionTitle(sessionId, title) {
-  const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/title`, {
+  const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/title`, {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ title }),
@@ -123,7 +124,7 @@ export async function archiveSession(sessionId, confirm = defaultConfirm, { repo
   // tile with a Reopen button.
   sessions.for(sessionId).expectArchive();
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, { method: 'POST' });
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, { method: 'POST' });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
   } catch (e) {
     sessions.for(sessionId).clearExpectArchive();
@@ -145,7 +146,7 @@ export async function deleteSession(sessionId, confirm = defaultConfirm) {
   });
   if (!ok) return false;
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
     if (!r.ok && r.status !== 204) throw new Error(`HTTP ${r.status}`);
   } catch (e) {
     window.alert(`Delete failed: ${e.message}`);

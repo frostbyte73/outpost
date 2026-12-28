@@ -28,6 +28,7 @@ import { keymap } from '../../state/keymap.js';
 import { settings } from '../../state/settings.js';
 import { startSession } from '../../session-launch.js';
 import { loadRuntimeOptions } from '../../net/sessions.js';
+import { apiFetch } from '../../net/backend.js';
 import { startScheduleDraft } from '../schedules/draft.js';
 import { cancelFileSearch, computeAutocompleteToken, debouncedFileSearch, skillItems } from './autocomplete-sources.js';
 import { hasSessionWs, reconnectAndSend } from '../session-view/session-ws.js';
@@ -621,7 +622,7 @@ async function hydrateBranches() {
   patchCwdBar();
   try {
     const sanitized = cwd.replace(/\//g, '-');
-    const r = await fetch(`/api/projects/${encodeURIComponent(sanitized)}/branches`);
+    const r = await apiFetch(`/api/projects/${encodeURIComponent(sanitized)}/branches`);
     if (r.ok) {
       const data = await r.json();
       const entry = { branches: data.branches ?? [], defaultBranch: data.defaultBranch ?? null, at: Date.now() };

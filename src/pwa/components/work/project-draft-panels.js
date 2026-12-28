@@ -2,6 +2,7 @@
 // the changes against the base, and the checklist that gates Approve. HTML only; the pane binds them.
 
 import { escapeHtml } from '../../util.js';
+import { apiUrl } from '../../net/backend.js';
 
 const esc = (v) => escapeHtml(String(v ?? ''));
 
@@ -69,12 +70,12 @@ const THEMES = ['light', 'dark'];
 const viewport = new Map();
 
 function mockupUrl(ids, screen, ext, params) {
-  const base = `/api/work/jobs/${encodeURIComponent(ids.jobId)}/steps/${encodeURIComponent(ids.stepId)}/mockup/${encodeURIComponent(screen)}.${ext}`;
+  const base = apiUrl(`/api/work/jobs/${encodeURIComponent(ids.jobId)}/steps/${encodeURIComponent(ids.stepId)}/mockup/${encodeURIComponent(screen)}.${ext}`);
   return params ? `${base}?${new URLSearchParams(params)}` : base;
 }
 
 function protoUrl(ids, name) {
-  return `/api/work/jobs/${encodeURIComponent(ids.jobId)}/steps/${encodeURIComponent(ids.stepId)}/prototype/${encodeURIComponent(name)}.html`;
+  return apiUrl(`/api/work/jobs/${encodeURIComponent(ids.jobId)}/steps/${encodeURIComponent(ids.stepId)}/prototype/${encodeURIComponent(name)}.html`);
 }
 
 function cellHtml(ids, screen, state, vp) {
@@ -115,11 +116,11 @@ export function bindMockups(pane) {
   const repoint = () => {
     const vp = viewport.get(k) ?? { width: '1440', theme: 'light' };
     pane.querySelectorAll('img[data-mock-screen]').forEach((img) => {
-      const url = new URL(img.getAttribute('src'), location.href);
+      const url = new URL(img.getAttribute('src'));
       url.searchParams.set('width', vp.width);
       url.searchParams.set('theme', vp.theme);
-      img.setAttribute('src', url.pathname + url.search);
-      img.parentElement?.setAttribute('href', url.pathname + url.search);
+      img.setAttribute('src', url.href);
+      img.parentElement?.setAttribute('href', url.href);
       const state = img.getAttribute('data-mock-state');
       img.setAttribute('alt', `${img.getAttribute('data-mock-screen')}${state ? ` · ${state}` : ''} at ${vp.width} px, ${vp.theme}`);
     });

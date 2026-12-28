@@ -45,6 +45,7 @@ import { inlineApprovalCardHtml, bindApprovalCardHandlers } from './approval-car
 import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, deleteSession } from './session-actions.js';
 import { startTitleEdit } from './title-edit.js';
 import { loadRuntimeOptions, sessionsApi } from '../../net/sessions.js';
+import { apiFetch } from '../../net/backend.js';
 import { agentsStripHtml, refreshAgentsSheet } from '../agents-sheet/index.js';
 import { refreshTodosSheet } from '../todos-sheet.js';
 import { deriveSkillLabel } from '../../vm/sessions.js';
@@ -991,7 +992,7 @@ export function mountSessionView(mount, sessionId, meta = {}) {
     isVisible: () => document.visibilityState === 'visible',
     activityFor: (id) => sessionActivity.get().get(id),
     postSeen: async (id) => {
-      const r = await fetch(`/api/sessions/${encodeURIComponent(id)}/seen`, { method: 'POST' });
+      const r = await apiFetch(`/api/sessions/${encodeURIComponent(id)}/seen`, { method: 'POST' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return (await r.json()).seenAt;
     },

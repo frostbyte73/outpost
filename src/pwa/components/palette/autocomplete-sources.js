@@ -2,6 +2,7 @@
 // and the debounced `@` file search. No DOM; index.js owns the panel.
 import { usage } from '../../state/usage.js';
 import { actions } from '../../state/actions.js';
+import { apiFetch } from '../../net/backend.js';
 
 let fileFetchToken = 0;
 let fileDebounceTimer = null;
@@ -64,7 +65,7 @@ export function debouncedFileSearch(cwd, q, cb) {
   clearTimeout(fileDebounceTimer);
   fileDebounceTimer = setTimeout(async () => {
     try {
-      const r = await fetch(`/api/files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(q)}&limit=20`);
+      const r = await apiFetch(`/api/files?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(q)}&limit=20`);
       if (token !== fileFetchToken) return;
       if (!r.ok) { cb([]); return; }
       const data = await r.json();

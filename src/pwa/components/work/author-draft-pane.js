@@ -6,6 +6,7 @@ import { work } from '../../state/work.js';
 import { renderMarkdown } from '../../markdown.js';
 import { diagram } from './finding.js';
 import { escapeHtml } from '../../util.js';
+import { apiUrl } from '../../net/backend.js';
 import { bindMockups, changesHtml, checklistHtml, triggersHtml, mockupsHtml, storyMapHtml } from './project-draft-panels.js';
 
 // UI mode, not job state: which tab is open and the last refusal both outlive the repaint a
@@ -21,7 +22,7 @@ function markdownHtml(tab, { jobId, stepId }, counter) {
   const fence = (lang) => {
     if (lang !== 'd2') return undefined;
     const n = counter.n++;
-    const url = `/api/work/jobs/${encodeURIComponent(jobId)}/steps/${encodeURIComponent(stepId)}/draft-diagram/${n}.svg`;
+    const url = apiUrl(`/api/work/jobs/${encodeURIComponent(jobId)}/steps/${encodeURIComponent(stepId)}/draft-diagram/${n}.svg`);
     return diagram(url, `Diagram ${n + 1}`);
   };
   return `<div class="md-body">${renderMarkdown(tab.content, { fence })}</div>`;
@@ -41,8 +42,10 @@ function featuresHtml(rows) {
 }
 
 function imagesHtml(images) {
-  return `<div class="ad-images">${images.map((src) =>
-    `<a href="${escapeHtml(src)}" target="_blank" rel="noopener"><img src="${escapeHtml(src)}" alt="${escapeHtml(src.split('/').pop())}" loading="lazy"></a>`).join('')}</div>`;
+  return `<div class="ad-images">${images.map((route) => {
+    const src = escapeHtml(apiUrl(route));
+    return `<a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${escapeHtml(route.split('/').pop())}" loading="lazy"></a>`;
+  }).join('')}</div>`;
 }
 
 function panelHtml(tab, ids, counter) {

@@ -15,6 +15,7 @@
 //     session-view git button via app-bridge's openDiffForSession).
 
 import { escapeHtml } from '../../util.js';
+import { apiFetch } from '../../net/backend.js';
 import { sendUserMessage as tabSendUserMessage } from '../session-view/session-ws.js';
 import { sessions } from '../../state/sessions.js';
 import { work } from '../../state/work.js';
@@ -156,7 +157,7 @@ async function draftPr(sessionId) {
   c.prError = '';
   paintPrDraft();
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/pr-draft`, { method: 'POST' });
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/pr-draft`, { method: 'POST' });
     const body = await r.json().catch(() => null);
     if (diffState.commit !== c) return; // the overlay moved on to another session meanwhile
     if (!r.ok || !body?.title) throw new Error(body?.error || `HTTP ${r.status}`);
@@ -408,7 +409,7 @@ async function openInEditor() {
   }
   setSourceFeedback('ok', 'Opening…');
   try {
-    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/open-editor`, { method: 'POST' });
+    const res = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/open-editor`, { method: 'POST' });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
       setSourceFeedback('err', body.error || `Open in editor failed (${res.status}).`);
@@ -502,7 +503,7 @@ async function fetchAndRenderDiff() {
 
   let payload;
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/diff?mode=${diffState.mode}`);
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/diff?mode=${diffState.mode}`);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     payload = await r.json();
   } catch (err) {
@@ -775,7 +776,7 @@ function loadFullFile(path, oldPath) {
   if (pending) return pending;
   const qs = new URLSearchParams({ mode: diffState.mode, path });
   if (oldPath) qs.set('oldPath', oldPath);
-  pending = fetch(`/api/sessions/${encodeURIComponent(diffState.ctx.sessionId)}/diff/file?${qs}`)
+  pending = apiFetch(`/api/sessions/${encodeURIComponent(diffState.ctx.sessionId)}/diff/file?${qs}`)
     .then((r) => (r.ok ? r.json() : null))
     .then((body) => body?.file ?? null)
     .catch(() => null)
@@ -901,7 +902,7 @@ function stageFileFromUi(sessionId, path, action) {
 async function stageFileImpl(sessionId, path, action) {
   if (!sessionId) return;
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/stage`, {
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/stage`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ paths: [path], action }),
@@ -1294,7 +1295,7 @@ async function submitReview() {
   }
 
   try {
-    await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/review`, {
+    await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/review`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ text }),
@@ -1318,7 +1319,7 @@ function maybeRefreshHeaderBranch(sessionId) {
   const cached = getGitHeader(sessionId);
   if (cached?.branch != null || cached?.inFlight) return;
   setGitHeader(sessionId, { inFlight: true });
-  fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/status`)
+  apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/status`)
     .then((r) => r.ok ? r.json() : null)
     .then((data) => {
       if (!data) return;
@@ -1336,8 +1337,8 @@ async function refreshSourceControl(sessionId) {
   let status = null; let log = [];
   try {
     const [sResp, lResp] = await Promise.all([
-      fetch(`/api/sessions/${encodeURIComponent(id)}/git/status`),
-      fetch(`/api/sessions/${encodeURIComponent(id)}/git/log?limit=30`),
+      apiFetch(`/api/sessions/${encodeURIComponent(id)}/git/status`),
+      apiFetch(`/api/sessions/${encodeURIComponent(id)}/git/log?limit=30`),
     ]);
     status = sResp.ok ? await sResp.json() : null;
     log = lResp.ok ? ((await lResp.json()).entries ?? []) : [];
@@ -1733,7 +1734,7 @@ async function runSourceAction(kind, path, fetchOpts, msgs) {
   setSourceFeedback();
   renderFooter();
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/${path}`, {
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/${path}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       ...fetchOpts,
@@ -1749,7 +1750,7 @@ async function runSourceAction(kind, path, fetchOpts, msgs) {
       }
       if (['commit', 'pull', 'create-branch', 'open-pr', 'discard'].includes(kind)) {
         try {
-          const l = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/log?limit=30`);
+          const l = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/log?limit=30`);
           if (l.ok) sourceCtl.log = (await l.json()).entries ?? [];
         } catch { /* leave log as-is */ }
         if (kind === 'commit' || kind === 'discard') diffState.collapsed.clear();
@@ -1791,7 +1792,7 @@ async function doCommit(sessionId, message) {
       const paths = (sourceCtl.status?.files ?? []).filter((f) => f.index !== '!').map((f) => f.path);
       if (paths.length > 0) {
         const ok = await new Promise((resolve) => {
-          fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/stage`, {
+          apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/stage`, {
             method: 'POST', headers: { 'content-type': 'application/json' },
             body: JSON.stringify({ paths, action: 'stage' }),
           }).then((r) => r.json()).then((b) => { if (b?.status) sourceCtl.status = b.status; resolve(Boolean(b?.ok)); }).catch(() => resolve(false));
@@ -1819,7 +1820,7 @@ async function doFinalize(sessionId, payload) {
   setGitBusy(sessionId, 'finalize');
   renderFooter();
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/finalize`, {
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/finalize`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
     });
     const body = await r.json().catch(() => null);
@@ -1834,7 +1835,7 @@ async function doFinalize(sessionId, payload) {
     const okMsg = payload.kind === 'merge-to-base' ? 'Merged.' : (body.url ? 'PR opened.' : 'Pushed to PR.');
     setSourceFeedback('ok', okMsg, body.url || null);
     if (body.warning) showStatusToast(`PR opened, but: ${body.warning}`);
-    try { await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, { method: 'POST' }); } catch { /* manual archive fallback */ }
+    try { await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, { method: 'POST' }); } catch { /* manual archive fallback */ }
     closeDiffOverlay();
     _deps.leaveSession();
     return true;
@@ -1862,7 +1863,7 @@ async function doSquashToBase(sessionId) {
   setGitBusy(sessionId, 'finalize');
   renderFooter();
   try {
-    const r = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/squash-to-base`, {
+    const r = await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/git/squash-to-base`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ message }),
     });
     const body = await r.json().catch(() => null);
@@ -1871,7 +1872,7 @@ async function doSquashToBase(sessionId) {
       setSourceFeedback('ok', 'Squashed to base.');
       // Step sessions are closed+archived server-side when the step resolves; a plain
       // session has no step, so archive it here like doFinalize does.
-      if (!ctx?.stepId) { try { await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, { method: 'POST' }); } catch { /* fallback */ } }
+      if (!ctx?.stepId) { try { await apiFetch(`/api/sessions/${encodeURIComponent(sessionId)}/archive`, { method: 'POST' }); } catch { /* fallback */ } }
       closeDiffOverlay();
       _deps.leaveSession();
       return true;

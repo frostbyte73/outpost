@@ -107,7 +107,7 @@ async function expectCard(page: Page, step: ReturnType<Page['locator']>) {
   await expect(pane.locator('.ad-panel:not([hidden]) h1')).toHaveText('Space game');
   await expect(pane.locator('.ad-panel:not([hidden]) h2')).toHaveText('Problem');
   await expect(pane.locator('.ad-panel:not([hidden]) img[data-diagram-url]'))
-    .toHaveAttribute('data-diagram-url', `/api/work/jobs/${JOB_ID}/steps/${STEP_ID}/draft-diagram/0.svg`);
+    .toHaveAttribute('data-diagram-url', new URL(`/api/work/jobs/${JOB_ID}/steps/${STEP_ID}/draft-diagram/0.svg`, page.url()).href);
   await pane.locator('[role="tab"]', { hasText: 'features.json' }).click();
   await expect(pane.locator('.ad-panel:not([hidden]) table')).toContainText('Fly the ship');
   await pane.locator('[role="tab"]', { hasText: 'brief.md' }).click();
