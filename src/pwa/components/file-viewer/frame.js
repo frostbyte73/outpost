@@ -19,11 +19,19 @@ export function renderHtml(body, { name, text, file, fetchSource, renderSource }
   const [rendered, source] = body.querySelectorAll('[data-view]');
   frame.srcdoc = frameDoc(text);
   let loaded = false;
+  let scrolled = false;
+  // Once, on the first time the loaded source is on screen, so a hidden pane doesn't use it up
+  const scrollToLine = () => {
+    if (scrolled || !loaded || pane.hidden) return;
+    scrolled = true;
+    requestAnimationFrame(() => pane.querySelector('.write-line.is-target')?.scrollIntoView({ block: 'center' }));
+  };
   const show = (src) => {
     rendered.setAttribute('aria-pressed', String(!src));
     source.setAttribute('aria-pressed', String(src));
     frame.hidden = src;
     pane.hidden = !src;
+    scrollToLine();
   };
   rendered.addEventListener('click', () => show(false));
   source.addEventListener('click', async () => {
@@ -37,6 +45,7 @@ export function renderHtml(body, { name, text, file, fetchSource, renderSource }
       if (original === null) return;
       pane.innerHTML = renderSource(original.text, original.more);
       loaded = true;
+      scrollToLine();
     } catch (e) {
       pane.innerHTML = `<p class="file-viewer-error" role="alert">${escapeHtml(errorCopy(e))}</p>`;
     } finally {
@@ -52,7 +61,10 @@ export function renderHtml(body, { name, text, file, fetchSource, renderSource }
 
 function noteHtml(note) {
   if (!note) return '';
-  if (note.failed) return `<p class="file-viewer-bar-note">Linked files couldn't be inlined</p>`;
+  if (note.failed) {
+    const text = note.why ? `Rendered without its styles, images and fonts: ${note.why}` : 'Rendered without its linked files';
+    return `<p class="file-viewer-bar-note">${escapeHtml(text)}</p>`;
+  }
   const summary = note.count === 1 ? "1 reference wasn't loaded" : `${note.count} references weren't loaded`;
   const items = note.refs.map((r) => `<li>${escapeHtml(r)}</li>`).join('');
   const more = note.more > 0 ? `<p>and ${note.more} more</p>` : '';

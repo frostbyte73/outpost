@@ -39,6 +39,7 @@ export const filesApi = {
       more: header('more') === 'true',
       mediaType: header('media-type') ?? '',
       inlined: inlined === null ? null : inlined === 'true',
+      inlineSkipped: header('inline-skipped'),
       blocked,
       blockedTotal: Number(header('blocked-total')) || blocked.length,
     };

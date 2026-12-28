@@ -3,7 +3,7 @@ import { escapeHtml } from '../../util.js';
 import { renderMarkdown } from '../../markdown.js';
 import { noteSheetClose, noteSheetOpen } from '../sheet-utils.js';
 import { filesApi, FIRST_WINDOW, MAX_WINDOW, TAIL_LINES } from '../../net/files.js';
-import { binaryLabel, errorCopy, fileTitle, formatBytes, lineTarget, pageCut, pageLabel, pickRenderer, sizeGate } from '../../vm/file-viewer.js';
+import { binaryLabel, errorCopy, fileTitle, formatBytes, lineTarget, pageCut, pageLabel, pickRenderer, sizeGate, unrenderedReason } from '../../vm/file-viewer.js';
 import { renderHtml, renderPdf } from './frame.js';
 
 let dialog = null;
@@ -147,6 +147,8 @@ function render(token, file, kind, req) {
   if (file.more || req.offset) return renderPage(token, file, kind, req);
   const text = new TextDecoder('utf-8').decode(file.bytes);
   if (kind === 'html' && req.inline) {
+    const unrendered = unrenderedReason(file);
+    if (unrendered) return showSource(`<p class="file-viewer-note">Not rendered: ${escapeHtml(unrendered)}</p>` + sourceHtml(text, view.line, false));
     setBody('', false, true);
     return renderHtml(dialog.querySelector('.file-viewer-body'), {
       name, text, file,

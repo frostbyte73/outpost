@@ -1,5 +1,9 @@
 import { posix } from 'node:path';
 import { parse, type DefaultTreeAdapterTypes as T } from 'parse5';
+import { linkEdits } from './frame-links.js';
+import {
+  attr, attrRange, elements, escapeAttr, HTML_NS, HTML_SPACE, isCssSpace, isHtmlSpace, isHttpSpace, isUrlSpace, splice, trimWith, within, type Edit, type Range,
+} from './html-source.js';
 
 // Takes a path already resolved against the referring file; undefined when it can't be served (outside the roots, missing, not a regular file, over maxBytes)
 export type AssetLoader = (path: string, maxBytes: number) => Buffer | undefined;
@@ -18,17 +22,10 @@ const TYPES: Record<string, string> = {
 };
 // Parsing cost grows with the square of nesting depth, so a page past this many start tags goes out as it is; mockups and reports have a few thousand
 const MAX_TAGS = 20_000;
-const HTML_NS = 'http://www.w3.org/1999/xhtml';
 
-interface Range {
-  startOffset: number;
-  endOffset: number;
-}
-interface Edit {
-  start: number;
-  end: number;
-  text: string;
-}
+// Why assets weren't inlined; with no html back, the page's links couldn't be checked either
+export type SkipReason = 'tags' | 'parse' | 'srcdoc' | 'select' | 'base' | 'policy' | 'charset' | 'escapes' | 'size' | 'encoding';
+
 const LISTED: Record<string, string[]> = {
   script: ['src'], iframe: ['src'], frame: ['src'], embed: ['src'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], track: ['src'],
   object: ['data'], input: ['src'], img: ['srcset'], link: ['imagesrcset'], body: ['background'], table: ['background'], thead: ['background'], tbody: ['background'],
@@ -37,13 +34,14 @@ const LISTED: Record<string, string[]> = {
 // SVG elements that load their href; parse5 keeps one of href and xlink:href, so both are read from the source
 const SVG_HREF = new Set(['image', 'use', 'feimage', 'script']);
 
-// One self-contained document of at most budget bytes; html is undefined when it gives up, and the caller sends the original
-export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoader, budget: number): { html?: string; blocked: string[] } {
+// One self-contained document of at most budget bytes with its links kept in the frame; with `skipped` the links are fixed but nothing is inlined, and with no html the page can't be rendered safely
+export function inlineAssets(
+  html: string, baseDir: string, loadAsset: AssetLoader, budget: number, assets = true,
+): { html?: string; blocked: string[]; skipped?: SkipReason } {
   const blocked = new Set<string>();
-  const inlined = new Set<string>();
   // Each path is read at most once per limit it could still pass: its bytes, or the largest limit it failed
   const loads = new Map<string, Buffer | number>();
-  let used = Buffer.byteLength(html);
+  let used = 0;
   // Bytes read and held, never refunded: `used` gives back what an unplaced edit cost, but the buffer stays in `loads`
   let read = 0;
 
@@ -99,7 +97,6 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
       blocked.add(raw);
       return null;
     }
-    inlined.add(raw);
     pending.push(raw);
     return out;
   };
@@ -120,8 +117,7 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
     return out + css.slice(pos);
   };
 
-  const giveUp = () => ({ blocked: [...new Set([...blocked, ...inlined])] });
-  if (tooManyTags(html)) return giveUp();
+  if (tooManyTags(html)) return { blocked: [], skipped: 'tags' };
   // Edits are spliced in by source offset; a BOM would make the parser drop the doctype, so it is parsed without one and kept
   const bom = html.startsWith('﻿') ? 1 : 0;
   let all: T.Element[];
@@ -129,19 +125,24 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
     // Without scripting, as the viewer renders it, so <noscript> content is markup
     all = elements(parse(html.slice(bom), { scriptingEnabled: false, sourceCodeLocationInfo: true }));
   } catch {
-    return giveUp();
+    return { blocked: [], skipped: 'parse' };
   }
+  const links = linkEdits(html, bom, all);
+  if ('unsafe' in links) return { blocked: [], skipped: links.unsafe };
+  const linked = splice(html, links.edits);
+  const linksOnly = (skipped: SkipReason) => ({ html: linked, blocked: [], skipped });
+  if (!assets) return linksOnly('encoding');
+  // Charged first, so assets get only the room the link edits leave
+  used = Buffer.byteLength(html) + links.delta;
   const isHtmlEl = (el: T.Element) => el.namespaceURI === HTML_NS;
-  // Refs would resolve against the base, not the file; a srcdoc document's refs can't be reached; a policy could block the inlined styles and data: images
-  if (all.some((el) => isHtmlEl(el) && ((el.tagName === 'base' && attr(el, 'href') !== undefined) || (el.tagName === 'iframe' && attr(el, 'srcdoc') !== undefined)))) {
-    return giveUp();
-  }
+  // Refs would resolve against the base, not the file; a policy could block the inlined styles and data: images
+  if (all.some((el) => isHtmlEl(el) && el.tagName === 'base' && attr(el, 'href') !== undefined)) return linksOnly('base');
   const metas = all.filter((el) => isHtmlEl(el) && el.tagName === 'meta');
   const policy = (el: T.Element) => {
     const equiv = attr(el, 'http-equiv');
     return equiv !== undefined && trimWith(equiv, isHtmlSpace).toLowerCase() === 'content-security-policy';
   };
-  if (metas.some(policy)) return giveUp();
+  if (metas.some(policy)) return linksOnly('policy');
   // UTF-8 spliced into a page declaring another charset decodes as that one; labels are read from the source tag (repeated attributes) and decoded values (character references)
   const declared = metas.flatMap((el) => {
     const tag = el.sourceCodeLocation?.startTag;
@@ -152,7 +153,7 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
       ...encodingLabels(attr(el, 'content') ?? '', 'charset'),
     ];
   });
-  if (notUtf8([...declared, ...prescanLabels(html, bom)])) return giveUp();
+  if (notUtf8([...declared, ...prescanLabels(html, bom)])) return linksOnly('charset');
   // An element the parser moved ahead of one that starts earlier in the source (a <link> fostered out of a <table>) would land in a different place in the cascade if rewritten where its source sits
   // A formatting element parse5 reconstructed keeps its original's offset, so only an offset's first visit counts
   const located = [...new Set(all.flatMap((el) => (el.sourceCodeLocation ? [el.sourceCodeLocation.startOffset] : [])))];
@@ -175,15 +176,6 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
     edits.push({ start: range.startOffset + bom, end: range.endOffset + bom, text });
     pending = [];
     pendingCost = 0;
-  };
-  // An attribute's `name=value` range, measured from the source: parse5 ends it at the name when no space follows the value
-  const attrRange = (loc: T.Element['sourceCodeLocation'], name: string): Range | undefined => {
-    const start = loc?.attrs?.[name]?.startOffset;
-    const tagEnd = loc?.startTag?.endOffset;
-    if (start === undefined || tagEnd === undefined) return undefined;
-    const source = html.slice(start + bom, tagEnd + bom);
-    const m = new RegExp(`^${name}[\\t\\n\\f\\r ]*=[\\t\\n\\f\\r ]*(?:"[^"]*"|'[^']*'|[^\\t\\n\\f\\r >]+)`, 'i').exec(source);
-    return m ? { startOffset: start, endOffset: start + m[0].length } : undefined;
   };
   // parse5 rebuilds a misnested formatting element with its original's location, so one source element can be visited twice
   const seen = new Set<number>();
@@ -209,6 +201,7 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
       }
       for (const value of values) if (value && isLoad(value)) blocked.add(value);
     };
+    if (loc && links.removed(loc.startOffset)) continue;
     const style = attr(el, 'style');
     if (style?.includes('\\')) {
       escaped = true;
@@ -246,7 +239,7 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
       }
     } else if (tag === 'img' && src && isHtml) {
       // Checked before loading, so nothing is read for an edit that can't be placed
-      const range = attrRange(loc, 'src');
+      const range = attrRange(html, bom, loc, 'src');
       const uri = range ? inlineRef(src, baseDir, dataUri) : undefined;
       if (uri) edit(range, `src="${escapeAttr(uri)}"`);
       else if (!range && isLoad(src)) blocked.add(src);
@@ -278,40 +271,24 @@ export function inlineAssets(html: string, baseDir: string, loadAsset: AssetLoad
       for (const r of cssRefs(text, true)) if (isLoad(r.ref)) blocked.add(r.ref);
     }
     if (style) {
-      const range = attrRange(loc, 'style');
+      const range = attrRange(html, bom, loc, 'style');
       // A declaration list has no @import
       const out = range ? inlineCss(style, baseDir, false) : style;
       if (out !== style) edit(range, `style="${escapeAttr(out)}"`);
       else if (!range) for (const r of cssRefs(style, false)) if (isLoad(r.ref)) blocked.add(r.ref);
     }
   }
-  if (escaped) return giveUp();
+  if (escaped) return linksOnly('escapes');
   unplaced();
 
-  const spliced = splice(html, edits);
-  // The prescan reads the output, where an inlined sheet's text can now hold a label of its own
-  if (Buffer.byteLength(spliced) > budget || notUtf8(prescanLabels(spliced, bom))) return giveUp();
+  // A rel rewrite inside a <link> that became a <style> goes with the element
+  const replaced = edits.filter((e) => e.end > e.start).sort((a, b) => a.start - b.start);
+  const linkKept = links.edits.filter((l) => !within(replaced, l.start, l.end));
+  const spliced = splice(html, [...edits, ...linkKept]);
+  if (Buffer.byteLength(spliced) > budget) return linksOnly('size');
+  // The prescan reads the output, where an inlined sheet's text can now hold a label of its own; one the link edits pulled into reach is in the fallback too
+  if (notUtf8(prescanLabels(spliced, bom)) && !notUtf8(prescanLabels(linked, bom))) return linksOnly('charset');
   return { html: spliced, blocked: [...blocked] };
-}
-
-// Pre-order, as a selector walk visits them; a <template>'s content follows the template itself. A stack, since MAX_TAGS allows nesting deeper than the call stack
-function elements(doc: T.Document): T.Element[] {
-  const out: T.Element[] = [];
-  const stack: T.ChildNode[] = [...doc.childNodes].reverse();
-  while (stack.length) {
-    const node = stack.pop()!;
-    if (!('tagName' in node)) continue;
-    out.push(node);
-    // Only an HTML <template> has content; a foreign one keeps its children
-    const parent = node.nodeName === 'template' && node.namespaceURI === HTML_NS ? (node as T.Template).content : node;
-    for (let i = parent.childNodes.length - 1; i >= 0; i--) stack.push(parent.childNodes[i]!);
-  }
-  return out;
-}
-
-// parse5 splits a foreign attribute into prefix and name (xlink:href is prefix xlink, name href)
-function attr(el: T.Element, name: string): string | undefined {
-  return el.attrs.find((a) => (a.prefix ? `${a.prefix}:${a.name}` : a.name) === name)?.value;
 }
 
 // What the browser's byte prescan reads: the first 1024 characters, finishing a tag that straddles the end, and a leading XML declaration
@@ -333,18 +310,6 @@ function tooManyTags(html: string): boolean {
   let n = 0;
   for (const _ of html.matchAll(/<[A-Za-z]/g)) if (++n > MAX_TAGS) return true;
   return false;
-}
-
-// One forward pass; at the same start an insertion goes ahead of a replacement
-function splice(html: string, edits: Edit[]): string {
-  const parts: string[] = [];
-  let pos = 0;
-  for (const e of [...edits].sort((a, b) => a.start - b.start || a.end - b.end)) {
-    parts.push(html.slice(pos, e.start), e.text);
-    pos = e.end;
-  }
-  parts.push(html.slice(pos));
-  return parts.join('');
 }
 
 function resolveRef(raw: string, base: string): string | undefined {
@@ -376,25 +341,10 @@ function isLoad(ref: string): boolean {
   return !/^(data:|#)/i.test(trimWith(ref, isUrlSpace));
 }
 
-// JS trim() and \s also take U+00A0 and U+FEFF, which URLs and CSS keep
-const isUrlSpace = (c: string) => c <= ' ';
-const isCssSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f';
-const isHtmlSpace = isCssSpace;
-const isHttpSpace = (c: string) => c === ' ' || c === '\t' || c === '\n' || c === '\r';
-const HTML_SPACE = /[\t\n\f\r ]+/;
-
 // Every `<key>=` label in text, read leniently enough that no browser finds a label where this finds none: controls, spaces and quotes before it are skipped
 function encodingLabels(text: string, key: 'charset' | 'encoding'): string[] {
   const pattern = new RegExp(`${key}[\\x00-\\x20]*=[\\x00-\\x20"';>]*([^\\x00-\\x20"';>]*)`, 'gi');
   return [...text.matchAll(pattern)].map((m) => m[1]!);
-}
-
-function trimWith(s: string, isSpace: (c: string) => boolean): string {
-  let start = 0;
-  let end = s.length;
-  while (start < end && isSpace(s[start]!)) start++;
-  while (end > start && isSpace(s[end - 1]!)) end--;
-  return s.slice(start, end);
 }
 
 // A sheet is inlined only when it is UTF-8, as a browser would decode it by its own BOM or @charset
@@ -413,10 +363,6 @@ function decodeSheet(buf: Buffer): string | undefined {
 
 function escapeStyle(css: string): string {
   return css.replace(/<\/style/gi, '<\\/style');
-}
-
-function escapeAttr(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 }
 
 // url() and @import refs outside comments and strings; an @import counts only as a statement of its own in the prelude, and a ref with a backslash comes back bad

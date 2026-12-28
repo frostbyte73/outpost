@@ -1,0 +1,66 @@
+import type { DefaultTreeAdapterTypes as T } from 'parse5';
+import { attr, attrRange, escapeAttr, HTML_NS, HTML_SPACE, isHtmlSpace, isUrlSpace, SVG_NS, trimWith, within, type Edit } from './html-source.js';
+
+// `removed(offset)`: whether an element starting there was cut out, alone or inside another
+export type LinkCheck = { edits: Edit[]; delta: number; removed: (offset: number) => boolean } | { unsafe: 'srcdoc' | 'parse' | 'select' };
+
+const HINTS = new Set(['dns-prefetch', 'preconnect', 'prefetch', 'preload', 'modulepreload', 'prerender']);
+const REMOVED_EQUIV = new Set(['refresh', 'x-dns-prefetch-control']);
+const ANIMATIONS = new Set(['set', 'animate', 'animatetransform', 'animatemotion']);
+const LINK_ATTRS = new Set(['href', 'xlink:href', 'target']);
+const TARGET = ' target=_blank';
+// A cut element leaves this behind, so the text on either side can't join into a tag
+const CUT = '<!---->';
+// parse5 drops nearly every tag inside <select>, but a customizable select renders them
+const SELECT = /<select[\t\n\f\r />]/i;
+
+// Edits that stop an authored link, a resource hint or a refresh from reaching past the frame
+export function linkEdits(html: string, bom: number, all: T.Element[]): LinkCheck {
+  if (SELECT.test(html)) return { unsafe: 'select' };
+  const edits: Edit[] = [];
+  const cut: { start: number; end: number }[] = [];
+  const removed = (offset: number) => within(cut, offset, offset + 1);
+  const seen = new Set<number>();
+  for (const el of all) {
+    const loc = el.sourceCodeLocation;
+    if (!loc || seen.has(loc.startOffset) || removed(loc.startOffset)) continue;
+    seen.add(loc.startOffset);
+    const isHtml = el.namespaceURI === HTML_NS;
+    const isSvg = el.namespaceURI === SVG_NS;
+    const tag = el.tagName;
+    if (isHtml && tag === 'iframe' && attr(el, 'srcdoc') !== undefined) return { unsafe: 'srcdoc' };
+    let href: string | undefined;
+    if (isHtml && (tag === 'a' || tag === 'area')) href = attr(el, 'target') === undefined ? undefined : attr(el, 'href');
+    // <base target> doesn't reach an SVG <a>, so every one that leaves the page needs its own
+    else if (isSvg && tag === 'a') href = attr(el, 'href') ?? attr(el, 'xlink:href');
+    if (href !== undefined) {
+      const target = attr(el, 'target');
+      // The frame's URL is about:srcdoc, so a #fragment only scrolls
+      if (trimWith(href, isUrlSpace).startsWith('#') || (target !== undefined && trimWith(target, isHtmlSpace).toLowerCase() === '_blank')) continue;
+      const at = loc.startOffset + bom + 1 + tag.length;
+      if (html.slice(at - tag.length - 1, at).toLowerCase() !== `<${tag}`) return { unsafe: 'parse' };
+      // First, since browsers and parse5 both keep the first of a repeated attribute
+      edits.push({ start: at, end: at, text: TARGET });
+      continue;
+    }
+    const rels = isHtml && tag === 'link' ? (attr(el, 'rel') ?? '').toLowerCase().split(HTML_SPACE) : [];
+    if (rels.includes('stylesheet') && rels.some((r) => HINTS.has(r))) {
+      const range = attrRange(html, bom, loc, 'rel');
+      if (!range) return { unsafe: 'parse' };
+      edits.push({ start: range.startOffset + bom, end: range.endOffset + bom, text: `rel="${escapeAttr(rels.filter((r) => r && !HINTS.has(r)).join(' '))}"` });
+      continue;
+    }
+    // SMIL runs without scripts, and a link follows its animated href and target
+    const remove = (rels.length && rels.some((r) => HINTS.has(r))) ||
+      (isHtml && tag === 'meta' && REMOVED_EQUIV.has(trimWith(attr(el, 'http-equiv') ?? '', isHtmlSpace).toLowerCase())) ||
+      (isSvg && ANIMATIONS.has(tag.toLowerCase()) && LINK_ATTRS.has(trimWith(attr(el, 'attributeName') ?? '', isHtmlSpace).toLowerCase()));
+    if (remove) {
+      edits.push({ start: loc.startOffset + bom, end: loc.endOffset + bom, text: CUT });
+      let i = cut.length;
+      while (i > 0 && cut[i - 1]!.start > loc.startOffset) i--;
+      cut.splice(i, 0, { start: loc.startOffset, end: loc.endOffset });
+    }
+  }
+  const delta = edits.reduce((sum, e) => sum + Buffer.byteLength(e.text) - Buffer.byteLength(html.slice(e.start, e.end)), 0);
+  return { edits, delta, removed };
+}

@@ -1,14 +1,14 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { dirname } from 'node:path';
 import type { Server } from '../server.js';
-import { inlineAssets } from '../files/inline.js';
+import { inlineAssets, type SkipReason } from '../files/inline.js';
 import { isUtf8, MAX_CALL, MAX_TAIL, readRootsAsset, readSessionFile, type FileRead, type ReadWindow } from '../files/read.js';
 import { FileError, sessionRoots, type Roots, type RootsDeps } from '../files/roots.js';
 
 const ID = /^\/api\/sessions\/([\w-]+)\/file$/;
 const UINT = /^\d+$/;
 const META_HEADERS = ['x-outpost-realpath', 'x-outpost-size', 'x-outpost-offset', 'x-outpost-length', 'x-outpost-more', 'x-outpost-media-type',
-  'x-outpost-inlined', 'x-outpost-blocked', 'x-outpost-blocked-total'];
+  'x-outpost-inlined', 'x-outpost-inline-skipped', 'x-outpost-blocked', 'x-outpost-blocked-total'];
 // A page can name thousands of refs; the header carries the first ones and the total says how many there were
 const BLOCKED_HEADER_MAX = 8192;
 
@@ -37,20 +37,27 @@ async function serveSessionFile(deps: RootsDeps, req: IncomingMessage, res: Serv
     throw e;
   }
   const out = inline === '1' ? maybeInline(roots, file) : undefined;
-  writeFile(res, out?.file ?? file, out?.blocked);
+  writeFile(res, out?.file ?? file, out);
 }
 
-// The inlined document replaces the file, so size and length describe what is sent
-function maybeInline(roots: Roots, file: FileRead): { file: FileRead; blocked: string[] | null } {
-  if (file.mediaType !== 'text/html' || file.offset !== 0 || file.more || !isUtf8(file.bytes, false)) return { file, blocked: null };
-  const out = inlineAssets(file.bytes.toString('utf8'), dirname(file.realpath), (p, max) => readRootsAsset(roots, p, max), MAX_CALL);
-  if (out.html === undefined) return { file, blocked: null };
+interface Inlined {
+  file: FileRead;
+  blocked: string[] | null;
+  skipped?: SkipReason;
+}
+
+// The rewritten document replaces the file, so size and length describe what is sent
+function maybeInline(roots: Roots, file: FileRead): Inlined {
+  if (file.mediaType !== 'text/html' || file.offset !== 0 || file.more) return { file, blocked: null };
+  // Decoded with replacement, as the PWA's own decoder would show a file that isn't valid UTF-8
+  const out = inlineAssets(file.bytes.toString('utf8'), dirname(file.realpath), (p, max) => readRootsAsset(roots, p, max), MAX_CALL, isUtf8(file.bytes, false));
+  if (out.html === undefined) return { file, blocked: null, skipped: out.skipped };
   const bytes = Buffer.from(out.html);
-  return { file: { ...file, bytes, size: bytes.length, length: bytes.length }, blocked: out.blocked };
+  return { file: { ...file, bytes, size: bytes.length, length: bytes.length }, blocked: out.skipped ? null : out.blocked, skipped: out.skipped };
 }
 
-// `blocked`: undefined when inlining wasn't asked for, null when the original bytes went out
-function writeFile(res: ServerResponse, file: FileRead, blocked: string[] | null | undefined): void {
+// `blocked` is null when nothing was inlined; `inline` is undefined when inlining wasn't asked for
+function writeFile(res: ServerResponse, file: FileRead, inline: Inlined | undefined): void {
   res.statusCode = 200;
   res.setHeader('content-type', file.mediaType.startsWith('text/') ? `${file.mediaType}; charset=utf-8` : file.mediaType);
   res.setHeader('x-outpost-realpath', encodeURIComponent(file.realpath));
@@ -59,10 +66,11 @@ function writeFile(res: ServerResponse, file: FileRead, blocked: string[] | null
   res.setHeader('x-outpost-length', String(file.length));
   res.setHeader('x-outpost-more', String(file.more));
   res.setHeader('x-outpost-media-type', file.mediaType);
-  if (blocked !== undefined) res.setHeader('x-outpost-inlined', String(blocked !== null));
-  if (blocked) {
-    res.setHeader('x-outpost-blocked', blockedHeader(blocked));
-    res.setHeader('x-outpost-blocked-total', String(blocked.length));
+  if (inline) res.setHeader('x-outpost-inlined', String(inline.blocked !== null));
+  if (inline?.skipped) res.setHeader('x-outpost-inline-skipped', inline.skipped);
+  if (inline?.blocked) {
+    res.setHeader('x-outpost-blocked', blockedHeader(inline.blocked));
+    res.setHeader('x-outpost-blocked-total', String(inline.blocked.length));
   }
   res.setHeader('access-control-expose-headers', META_HEADERS.join(', '));
   res.setHeader('x-content-type-options', 'nosniff');

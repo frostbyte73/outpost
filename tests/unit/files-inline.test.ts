@@ -98,6 +98,79 @@ it('inlines an asset inside the roots and lists a symlink that leads out of them
   }
 });
 
+it('puts target=_blank first on every link that could navigate the frame, and leaves the rest alone', () => {
+  const rewritten = [
+    '<a href=x target=_self>', '<a href=x target=" _TOP ">', '<area href=x target=_parent>', '<a href=x target="">', '<a href=x target>',
+    '<iframe name=f></iframe><a href=x target=f>', '<a href="\x01https://e" target=_self>', '<svg><a href="x">s</a></svg>', '<svg><a xlink:href="x">t</a></svg>',
+  ];
+  const kept = ['<a href=x target=_blank target=_self>', '<a href=y>', '<a href=" \t#top" target=_self>', '<svg><a href="#s">u</a></svg>'];
+  for (const page of rewritten) {
+    const out = inlineAssets(page, '/p', () => undefined, 1e6);
+    expect(out.html).toBe(page.replace(/<(a|area) /, '<$1 target=_blank '));
+    expect(out.skipped).toBeUndefined();
+  }
+  for (const page of kept) expect(inlineAssets(page, '/p', () => undefined, 1e6).html).toBe(page);
+  // parse5 reopens the <a> in the second <p> with the first one's location
+  const reopened = inlineAssets('<p><a href=m target=_self>q</p><p>r</p>', '/p', () => undefined, 1e6).html!;
+  expect(reopened.split('target=_blank').length - 1).toBe(1);
+});
+
+it('keeps the link fix when inlining gives up, and renders nothing it could not check', () => {
+  const link = '<a href=x target=_self>';
+  const fixed = '<a target=_blank href=x target=_self>';
+  const policy = '<meta http-equiv=Content-Security-Policy content=x>';
+  expect(inlineAssets(policy + link, '/p', () => undefined, 1e6)).toEqual({ html: policy + fixed, blocked: [], skipped: 'policy' });
+  expect(inlineAssets(`<base href="https://e/">${link}`, '/p', () => undefined, 1e6)).toMatchObject({ html: `<base href="https://e/">${fixed}`, skipped: 'base' });
+  expect(inlineAssets(link, '/p', () => undefined, 1e6, false)).toMatchObject({ html: fixed, skipped: 'encoding' });
+  expect(inlineAssets('<iframe srcdoc="<a href=x>"></iframe>', '/p', () => undefined, 1e6)).toEqual({ blocked: [], skipped: 'srcdoc' });
+});
+
+it('charges the link edits to the budget before any asset', () => {
+  const page = '<svg><a href="x">x</a></svg><img src="a.png">';
+  const linked = page.replace('<a ', '<a target=_blank ');
+  const uri = 'data:image/png;base64,cG5n';
+  const fits = Buffer.byteLength(linked) + uri.length;
+  const at = (budget: number) => inlineAssets(page, '/p', (_, max) => (max >= 3 ? Buffer.from('png') : undefined), budget);
+  expect(at(fits)).toEqual({ html: linked.replace('a.png', uri), blocked: [] });
+  expect(at(fits - 1)).toEqual({ html: linked, blocked: ['a.png'] });
+  expect(at(Buffer.byteLength(page))).toEqual({ html: linked, blocked: [], skipped: 'size' });
+});
+
+it('drops resource hints and refreshes rather than listing them', () => {
+  const page = '<link rel=preconnect href=https://e><link rel="DNS-Prefetch" href=//e><meta http-equiv=refresh content="0;url=https://e">' +
+    '<link rel="preload stylesheet" href=a.css>';
+  expect(inlineAssets(page, '/p', () => Buffer.from('p{}'), 1e6)).toEqual({ html: '<!----><!----><!----><style>p{}</style>', blocked: [] });
+  const kept = inlineAssets('<meta http-equiv=X-DNS-Prefetch-Control content=on><link rel="stylesheet preconnect" href="https://e/x.css">', '/p', () => undefined, 1e6);
+  expect(kept.html).toBe('<!----><link rel="stylesheet" href="https://e/x.css">');
+  // A quote in a rewritten rel would otherwise close it and open a link nothing checked
+  const quoted = `<link rel='stylesheet preload x"><a/href="https://e/"/target="_self">go' href=missing.css>`;
+  expect(inlineAssets(quoted, '/p', () => undefined, 1e6).html).toBe(
+    '<link rel="stylesheet x&quot;><a/href=&quot;https://e/&quot;/target=&quot;_self&quot;>go" href=missing.css>',
+  );
+  // A cut that left nothing would join `<` and the text after it into a link
+  expect(inlineAssets('<<link rel=preconnect>a href=x target=_self>go', '/p', () => undefined, 1e6).html).toBe('<<!---->a href=x target=_self>go');
+});
+
+it('cuts out an SVG animation that would retarget a link, with everything inside it', () => {
+  const page = (anim: string) => `<svg><a href="#x">${anim}<text>t</text></a></svg>`;
+  for (const anim of ['<set attributeName="href" to="https://e"/>', '<animate attributeName="target" values="_self"><a href="y"></a></animate>']) {
+    expect(inlineAssets(page(anim), '/p', () => undefined, 1e6).html).toBe(page('<!---->'));
+  }
+});
+
+it('renders nothing from a page with a <select>, whose markup parse5 drops and a customizable select shows', () => {
+  const pages = [
+    '<select><a href=https://e target=_self>go</a></select>', '<select><option>a</option></select>', '<SELECT>', '<p><select/>',
+  ];
+  for (const page of pages) expect(inlineAssets(page, '/p', () => undefined, 1e6)).toEqual({ blocked: [], skipped: 'select' });
+  expect(inlineAssets('<p>selected</p><selectx>', '/p', () => undefined, 1e6).skipped).toBeUndefined();
+});
+
+it('does not blame the assets for a charset label the link edits pulled into the prescan window', () => {
+  const page = `<meta http-equiv=refresh content="${'0'.repeat(1100)}"><!-- charset=latin1 --><link rel=stylesheet href=a.css>`;
+  expect(inlineAssets(page, '/p', () => Buffer.from('p{}'), 1e6)).toEqual({ html: '<!----><!-- charset=latin1 --><style>p{}</style>', blocked: [] });
+});
+
 it('walks a foreign <template> and nesting deeper than the call stack', () => {
   const deep = '<div>'.repeat(15_000);
   const out = inlineAssets(`<svg><template><image href="x.png"/></template></svg>${deep}<img src="a.png">`, '/p', () => Buffer.from('png'), 1e6);

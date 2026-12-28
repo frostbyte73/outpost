@@ -36,8 +36,25 @@ export function pageCut(bytes, more) {
   return end > 0 && bytes[end - 1] >= 0xc0 ? end - 1 : bytes.length;
 }
 
-export function blockedNote({ inlined, blocked, blockedTotal }) {
-  if (inlined === false) return { failed: true };
+// Why the daemon sent a page without its assets (it still renders) or couldn't check its links (it doesn't)
+const WITHOUT_ASSETS = {
+  base: 'the page sets a <base> URL', policy: 'the page sets its own Content-Security-Policy',
+  charset: 'the page declares a charset other than UTF-8', encoding: "the file isn't valid UTF-8",
+  escapes: 'its CSS uses backslash escapes', size: 'with them inlined it would pass 10 MB',
+};
+const UNRENDERED = {
+  tags: 'it has more than 20,000 tags', parse: "it couldn't be parsed", srcdoc: 'it embeds a page in an <iframe srcdoc>',
+  select: "it has a <select>, which some browsers fill with markup this check can't read",
+};
+
+const reason = (table, key) => (key && Object.hasOwn(table, key) ? table[key] : null);
+
+export function unrenderedReason({ inlined, inlineSkipped }) {
+  return inlined === false ? reason(UNRENDERED, inlineSkipped) : null;
+}
+
+export function blockedNote({ inlined, inlineSkipped, blocked, blockedTotal }) {
+  if (inlined === false) return { failed: true, why: reason(WITHOUT_ASSETS, inlineSkipped) };
   if (!blockedTotal) return null;
   return { count: blockedTotal, refs: blocked, more: blockedTotal - blocked.length };
 }

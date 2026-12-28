@@ -25,7 +25,7 @@ export interface FileRead {
   bytes: Buffer;
 }
 
-type ReadAt = (pos: number, len: number) => Promise<Buffer>;
+export type ReadAt = (pos: number, len: number) => Promise<Buffer>;
 
 // One window (≤ 10 MB) of a regular file inside the session's roots.
 export async function readSessionFile(roots: Roots, requested: string, w: ReadWindow): Promise<FileRead> {
@@ -128,21 +128,25 @@ function hasLink(real: string): boolean {
   return false;
 }
 
-// The first byte of the last n lines (at most 10 MB back); a final newline ends the last line, not starts one.
-async function tailStart(read: ReadAt, size: number, n: number): Promise<number> {
+// The first byte of the last n lines (at most 10 MB back), always on a line's start unless the last line alone passes 10 MB; a final newline ends the last line, not starts one.
+export async function tailStart(read: ReadAt, size: number, n: number): Promise<number> {
   const floor = Math.max(0, size - MAX_CALL);
   let end = size;
   if (end > 0 && (await read(end - 1, 1))[0] === 0x0a) end--;
   let seen = 0;
+  let first = -1;
   for (let pos = end; pos > floor; ) {
     const from = Math.max(floor, pos - TAIL_BLOCK);
     const block = await read(from, pos - from);
     for (let i = block.length - 1; i >= 0; i--) {
-      if (block[i] === 0x0a && ++seen === n) return from + i + 1;
+      if (block[i] !== 0x0a) continue;
+      if (++seen === n) return from + i + 1;
+      first = from + i;
     }
     pos = from;
   }
-  return floor;
+  if (floor === 0 || first < 0) return floor;
+  return (await read(floor - 1, 1))[0] === 0x0a ? floor : first + 1;
 }
 
 // `cut`: the sample stops before the end of the file
