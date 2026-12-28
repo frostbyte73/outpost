@@ -1,6 +1,7 @@
 # 0005 — One local daemon owns ~/.outpost/, on a SQLite store by default
 
 - Status: accepted, 2026-11-29
+- Superseded by 0007
 
 ## Context
 
