@@ -46,7 +46,7 @@ function renderTail(slice, sessionId) {
   // Path context is this inline preview's own session, not whichever session
   // the Sessions surface last painted — Tracked can mount several of these
   // concurrently for different sessions/projects.
-  const ctx = { cwd: slice.cwd ?? null, worktreePath: slice.spawnCwd ?? null };
+  const ctx = { cwd: slice.cwd ?? null, worktreePath: slice.spawnCwd ?? null, sessionId };
   const cards = approvals.get().pending.filter((a) => a.sessionId === sessionId && !a.agentId);
   if (cards.length > 0) {
     return cards.map((a) => (

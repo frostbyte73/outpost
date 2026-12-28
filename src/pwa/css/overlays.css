@@ -293,8 +293,8 @@
       padding: 1px 4px;
     }
 
-    /* Full-size screenshot viewer (components/shot-viewer). */
-    .shot-viewer {
+    /* Full-size screenshot viewer (components/shot-viewer) and file viewer (components/file-viewer). */
+    .shot-viewer, .file-viewer {
       width: calc(100vw - 2 * var(--gap-4));
       height: calc(100dvh - 2 * var(--gap-4));
       max-width: none;
@@ -306,9 +306,9 @@
       color: var(--text);
       box-shadow: var(--shadow-pop);
     }
-    .shot-viewer[open] { display: flex; flex-direction: column; }
-    .shot-viewer::backdrop { background: var(--scrim); }
-    .shot-viewer-head {
+    .shot-viewer[open], .file-viewer[open] { display: flex; flex-direction: column; }
+    .shot-viewer::backdrop, .file-viewer::backdrop { background: var(--scrim); }
+    .shot-viewer-head, .file-viewer-head {
       display: flex; align-items: center; gap: var(--gap-2);
       padding: var(--gap-2) var(--gap-2) var(--gap-2) var(--gap-4);
       border-bottom: 1px solid var(--line);
@@ -323,3 +323,50 @@
     .shot-viewer-frame img { margin: auto; max-width: 100%; max-height: 100%; cursor: zoom-in; }
     .shot-viewer-frame.is-actual img { max-width: none; max-height: none; cursor: zoom-out; }
     .shot-viewer-error { color: var(--text-dim); }
+
+    /* Sized to the file up to a cap; fit-content, since a modal dialog is inset 0 and auto would stretch it full height. */
+    @media (min-width: 768px) {
+      .file-viewer { height: fit-content; max-height: calc(100dvh - 2 * var(--gap-4)); }
+    }
+    @media (min-width: 1024px) {
+      .file-viewer { width: min(960px, calc(100vw - 2 * var(--gap-4))); }
+    }
+    @media (max-width: 767px) {
+      .file-viewer-title { flex-direction: column; align-items: flex-start; gap: 0; }
+      .file-viewer-name, .file-viewer-dir { max-width: 100%; }
+      .file-viewer .md-pre code { white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
+    }
+    .file-viewer-title { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: var(--gap-2); overflow: hidden; }
+    .file-viewer-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; }
+    .file-viewer-dir {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      font-family: var(--font-mono); font-size: 12px; color: var(--text-mute);
+    }
+    .file-viewer-body { flex: 1; min-height: 0; overflow: auto; padding-bottom: env(safe-area-inset-bottom); }
+    .file-viewer-body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+    .file-viewer-note, .file-viewer-error { margin: 0; padding: var(--gap-4); font-size: 13px; color: var(--text-mute); }
+    .file-viewer-error { color: var(--text); overflow-wrap: anywhere; }
+    .file-viewer-gate { display: flex; flex-direction: column; align-items: flex-start; gap: var(--gap-3); padding-bottom: var(--gap-4); }
+    .file-viewer-gate .o-btn { margin-left: var(--gap-4); }
+    .file-viewer-img { display: block; margin: var(--gap-4) auto; max-width: calc(100% - 2 * var(--gap-4)); }
+    .file-viewer .tool-write .write-line { font-size: 12px; }
+    .file-viewer .tool-write .write-ln { color: var(--text-mute); }
+    .file-viewer .tool-write .write-line.is-target { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+    .file-viewer .tool-write .write-md { font-size: 14px; padding: var(--gap-4) var(--gap-6) var(--gap-6); }
+    .file-viewer .tool-write .write-md > * { max-width: 72ch; }
+
+    /* Touch has no hover, so a dotted underline marks the path at rest; a button is one atomic box, so it ellipsizes itself. */
+    .file-link {
+      all: unset;
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      vertical-align: top;
+      cursor: pointer;
+      text-decoration: underline dotted var(--text-dim);
+      text-underline-offset: 2px;
+      transition: text-decoration-color var(--dur-1) var(--ease);
+    }
+    .file-link:hover, .file-link:focus-visible { text-decoration: underline solid currentColor; }
+    .file-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--r-control); }

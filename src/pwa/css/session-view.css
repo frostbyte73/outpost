@@ -3178,8 +3178,8 @@ html[data-layout="mobile"] #header .mh-menu-item-danger { color: var(--danger); 
 
     /* Status toast — slim pill for transient feedback. Danger tone is the default (used by
        send-while-disconnected etc.); success tone for confirmation messages (clipboard
-       copy etc.). Same slide-in chrome as the approval toast but a single line of mono
-       caps copy, no body section. Auto-dismisses in 3.5s. */
+       copy etc.). Same slide-in chrome as the approval toast, but a single line of text
+       and no expandable section. Auto-dismisses in 3.5s. */
     .status-toast {
       position: fixed;
       top: calc(env(safe-area-inset-top) + var(--header-h, 56px) + 4px);
@@ -3192,8 +3192,8 @@ html[data-layout="mobile"] #header .mh-menu-item-danger { color: var(--danger); 
       box-shadow: 0 0 0 4px var(--danger-soft), var(--shadow-pop);
       padding: 11px 14px;
       z-index: 1400;
-      font-family: var(--font-mono);
-      font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 600;
+      font-family: var(--font-body);
+      font-size: 13px; font-weight: 500;
       color: var(--danger);
       text-align: center;
       animation:
@@ -3204,5 +3204,22 @@ html[data-layout="mobile"] #header .mh-menu-item-danger { color: var(--danger); 
       border-color: var(--ok);
       box-shadow: 0 0 0 4px var(--ok-soft), var(--shadow-pop);
       color: var(--ok);
+    }
+    /* Under the mobile header sits each list's filter input, so the phone toast rises from the bottom, above the FAB (86px + 52px). */
+    html[data-layout="mobile"] .status-toast {
+      top: auto;
+      bottom: calc(env(safe-area-inset-bottom) + 3 * var(--gap-12));
+      transform: translateX(-50%) translateY(160%);
+      animation:
+        toast-rise 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards,
+        toast-sink 0.28s cubic-bezier(0.55, 0, 0.45, 0.95) 3.2s forwards;
+    }
+    @keyframes toast-rise {
+      from { transform: translateX(-50%) translateY(160%); opacity: 0; }
+      to   { transform: translateX(-50%) translateY(0); opacity: 1; }
+    }
+    @keyframes toast-sink {
+      from { transform: translateX(-50%) translateY(0); opacity: 1; }
+      to   { transform: translateX(-50%) translateY(160%); opacity: 0; }
     }
 

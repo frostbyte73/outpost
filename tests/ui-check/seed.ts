@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,6 +41,7 @@ export function seedOpts(variant: SeedVariant = 'default'): { opts: StartDaemonO
       .replace('"summary":"Investigate flaky test"', `"summary":"${LONG_TITLE}"`)
       .replace('"content":"check the flaky test"', `"content":"${LONG_TITLE} in ${LONG_TOKEN}"`);
   }
+  jsonl += seedFileRows(repo, long);
   const draft = long ? `## ${LONG_TITLE}\n\nUNKNOWN flaps in ${LONG_TOKEN}.\n` : '## Problem\n\nUNKNOWN flaps.\n';
   const now = Date.now();
   const job = {
@@ -70,4 +71,47 @@ export function seedOpts(variant: SeedVariant = 'default'): { opts: StartDaemonO
       rmSync(home, { recursive: true, force: true });
     },
   };
+}
+
+const PLAN_MD = `# Watcher plan
+
+The PR watcher wakes a controller only on a signal some ladder row can act on.
+
+## Steps
+
+- Read the mergeable flag after CI settles, not on every poll.
+- Hold a flip to UNKNOWN for one poll before reporting it.
+- Keep the cockpit row in place while the flag is unknown.
+
+\`\`\`ts
+if (prev === 'MERGEABLE' && next === 'UNKNOWN') return prev;
+\`\`\`
+`;
+
+// Completed file tool rows: a markdown Write, a Read from line 40, and a Read of a file that no longer exists.
+function seedFileRows(repo: string, long: boolean): string {
+  const plan = join(repo, 'docs', long ? `${'a'.repeat(60)}-plan.md` : 'plan.md');
+  const watcher = join(repo, 'src', 'watcher.js');
+  mkdirSync(join(repo, 'docs'), { recursive: true });
+  mkdirSync(join(repo, 'src'), { recursive: true });
+  writeFileSync(plan, PLAN_MD);
+  writeFileSync(watcher, Array.from({ length: 80 }, (_, i) => `const step${i + 1} = poll(${i + 1});`).join('\n') + '\n');
+  const at = `${new Date().toISOString().slice(0, 10)}T10:00:0`;
+  const usage = { input_tokens: 5, output_tokens: 3, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
+  const call = (n: number, id: string, name: string, input: object) => ({
+    type: 'assistant', timestamp: `${at}${n}Z`,
+    message: { id: `msg_seed_${id}`, role: 'assistant', content: [{ type: 'tool_use', id, name, input }], model: 'claude-opus-4-7', usage },
+  });
+  const result = (n: number, id: string) => ({
+    type: 'user', timestamp: `${at}${n}Z`,
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] },
+  });
+  return [
+    call(2, 'toolu_seed_w', 'Write', { file_path: plan, content: PLAN_MD }),
+    result(3, 'toolu_seed_w'),
+    call(4, 'toolu_seed_r', 'Read', { file_path: watcher, offset: 40, limit: 20 }),
+    result(5, 'toolu_seed_r'),
+    call(6, 'toolu_seed_gone', 'Read', { file_path: join(repo, 'notes', 'deleted.md') }),
+    result(7, 'toolu_seed_gone'),
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n';
 }

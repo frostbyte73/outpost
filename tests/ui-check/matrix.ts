@@ -11,9 +11,11 @@ import { seedOpts } from './seed.js';
 const STATES = ['empty', 'loading', 'error', 'long-text'] as const;
 const VIEWPORTS = [{ width: 375, height: 812 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }];
 const SCHEMES = ['light', 'dark'] as const;
-const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--json]';
+const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--json]';
 
 type State = (typeof STATES)[number];
+// `open`: a selector clicked after navigation, for an overlay only reachable from inside a surface.
+type Args = { surface: string; detail: boolean; open: string; json: boolean };
 type Scheme = (typeof SCHEMES)[number];
 type Raw = { rule: string; locator: string; detail: string };
 
@@ -37,19 +39,22 @@ interface Cell {
 
 class UsageError extends Error {}
 
-function parseArgs(argv: string[]): { surface: string; detail: boolean; json: boolean } {
+function parseArgs(argv: string[]): Args {
   let surface = '';
   let detail = false;
+  let open = '';
   let json = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--surface') surface = argv[++i] ?? '';
     else if (a === '--detail') detail = true;
+    else if (a === '--open') open = argv[++i] ?? '';
     else if (a === '--json') json = true;
     else throw new UsageError(`unknown argument ${a}`);
   }
   if (!DESKTOP_SURFACES.includes(surface)) throw new UsageError(surface ? `unknown surface ${surface}` : '--surface is required');
-  return { surface, detail, json };
+  if (argv.includes('--open') && (!open || open.startsWith('--'))) throw new UsageError('--open needs a selector');
+  return { surface, detail, open, json };
 }
 
 // Runs in the page. Line boxes, not the bounding box: a wrapped inline's bounding box covers its neighbours.
@@ -130,7 +135,7 @@ async function setDaemonMode(baseUrl: string, scheme: Scheme): Promise<void> {
 }
 
 async function captureCell(
-  browser: Browser, baseUrl: string, dir: string, args: { surface: string; detail: boolean },
+  browser: Browser, baseUrl: string, dir: string, args: Args,
   state: State, viewport: { width: number; height: number }, scheme: Scheme,
 ): Promise<Cell> {
   const cell: Cell = { id: `${state}-${viewport.width}-${scheme}`, state, width: viewport.width, scheme };
@@ -159,6 +164,17 @@ async function captureCell(
     if (!settlesOffline) await setDaemonMode(baseUrl, scheme);
     await page.goto(baseUrl, { waitUntil: settlesOffline ? 'domcontentloaded' : 'networkidle' });
     cell.error = await navigate(page, args.surface, args.detail);
+    if (args.open && !cell.error) {
+      // The detail pane paints its transcript after the row click resolves, so wait for the target rather than count it.
+      const target = page.locator(args.open).locator('visible=true').first();
+      try {
+        await target.click({ timeout: 5000 });
+      } catch {
+        cell.error = `no match for --open ${args.open}`;
+      }
+      // Whatever opened may still be fetching its content; it marks itself aria-busy until it lands.
+      await page.waitForFunction(() => !document.querySelector('[aria-busy="true"]'), undefined, { timeout: 5000 }).catch(() => {});
+    }
     if (settlesOffline) await page.waitForTimeout(500);
     else await page.waitForLoadState('networkidle');
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -184,7 +200,7 @@ async function captureCell(
   return cell;
 }
 
-async function captureState(browser: Browser, dir: string, args: { surface: string; detail: boolean }, state: State): Promise<Cell[]> {
+async function captureState(browser: Browser, dir: string, args: Args, state: State): Promise<Cell[]> {
   const seed = seedOpts(state === 'empty' ? 'empty' : state === 'long-text' ? 'long-text' : 'default');
   let daemon: DaemonHandle | undefined;
   try {
@@ -214,8 +230,8 @@ function gitHead(): string {
   }
 }
 
-function markdown(m: { surface: string; detail: boolean; head: string; worktree: string; cells: Cell[] }): string {
-  const out = [`# ui:matrix — ${m.surface}${m.detail ? ' detail' : ''}`, '', `worktree ${m.worktree} · head ${m.head} · ${new Date().toISOString()}`];
+function markdown(m: { surface: string; detail: boolean; open: string; head: string; worktree: string; cells: Cell[] }): string {
+  const out = [`# ui:matrix — ${m.surface}${m.detail ? ' detail' : ''}${m.open ? ` open ${m.open}` : ''}`, '', `worktree ${m.worktree} · head ${m.head} · ${new Date().toISOString()}`];
   for (const state of STATES) {
     out.push('', `## ${state}`, '');
     for (const c of m.cells.filter((x) => x.state === state)) {
@@ -259,7 +275,7 @@ async function main(): Promise<number> {
   } finally {
     await browser.close();
   }
-  const manifest = { surface: args.surface, detail: args.detail, head: gitHead(), worktree: process.cwd(), cells };
+  const manifest = { surface: args.surface, detail: args.detail, open: args.open, head: gitHead(), worktree: process.cwd(), cells };
   // One capture serves both readers: the manifest for code.review-visual, the markdown for the gate.
   console.log(args.json ? JSON.stringify({ ...manifest, markdown: markdown(manifest) }, null, 2) : markdown(manifest));
   return cells.every((c) => c.shot) ? 0 : 1;

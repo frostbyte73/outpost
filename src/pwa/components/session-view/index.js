@@ -408,7 +408,7 @@ function renderTranscript(dom, slice, sessionId) {
     dom.inner.innerHTML = '<div class="sv-empty">Loading session…</div>';
     return;
   }
-  const ctx = { cwd: slice.cwd ?? null, worktreePath: slice.spawnCwd ?? null };
+  const ctx = { cwd: slice.cwd ?? null, worktreePath: slice.spawnCwd ?? null, sessionId };
   const t = dom.transcript;
   const wasNearBottom = (t.scrollHeight - t.scrollTop - t.clientHeight) < 40;
 

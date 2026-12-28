@@ -107,6 +107,7 @@ import { mountShell, unmountShell } from './components/shell/index.js';
 import { mountMobileShell, unmountMobileShell, repaintMobileShell } from './components/mobile-shell/index.js';
 import { initPalette } from './components/palette/index.js';
 import { installShotViewer } from './components/shot-viewer/index.js';
+import { installFileViewer } from './components/file-viewer/index.js';
 import {
   initDiffOverlay,
   openDiffOverlay,
@@ -1015,6 +1016,7 @@ installTestHooks({
 });
 
 installShotViewer();
+installFileViewer();
 
 // Install the cross-module callback bridge. Extracted components (session-view,
 // work cards, etc.) can't import from app.js without cycling, so they import

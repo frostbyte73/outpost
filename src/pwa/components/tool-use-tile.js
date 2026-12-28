@@ -1,6 +1,7 @@
 import { escapeHtml } from '../util.js';
 import { sessions } from '../state/sessions.js';
 import { renderMarkdown } from '../markdown.js';
+import { fileLinkHtml } from './file-viewer/index.js';
 
 // Path context is passed explicitly by callers as `{ cwd, worktreePath }` —
 // there is deliberately no shared/global "current session" pointer here.
@@ -408,7 +409,7 @@ export function readLineHtml(input, ctx) {
   return (
     `<div class="msg msg-read">` +
       `<span class="read-verb">&lt;&lt;</span>` +
-      `<span class="read-target">${escapeHtml(path)}</span>` +
+      `<span class="read-target">${fileLinkHtml(ctx, String(input?.file_path ?? ''), escapeHtml(path), Number(input?.offset))}</span>` +
       rangeLine +
     `</div>`
   );
@@ -447,7 +448,7 @@ export function renderEditDiff(input, ctx) {
   // body via shared border-left + bottom-only divider. The collapsed summary above is
   // hidden when expanded (see CSS) so the path appears only once.
   const flag = input?.replace_all ? `<span class="diff-head-flag">replace-all</span>` : '';
-  const head = `<div class="diff-head"><span class="diff-head-marker">~</span>${escapeHtml(path)}${flag}</div>`;
+  const head = `<div class="diff-head"><span class="diff-head-marker">~</span>${fileLinkHtml(ctx, String(input?.file_path ?? ''), escapeHtml(path))}${flag}</div>`;
   return `<div class="tool-diff">${head}<div class="diff-body">${editDiffRowsHtml(input)}</div></div>`;
 }
 
@@ -478,7 +479,7 @@ export function editWriteTileHtml(m, opts = {}) {
   const head =
     `<div class="diff-head">` +
       `<span class="diff-head-marker">${marker}</span>` +
-      `<span class="editwrite-path">${escapeHtml(path)}</span>` +
+      `<span class="editwrite-path">${fileLinkHtml(ctx, String(input.file_path ?? ''), escapeHtml(path))}</span>` +
       flag + chev +
     `</div>`;
   // Same lazy rule as toolUseHtml: the diff/content body is display:none while
@@ -513,7 +514,7 @@ export function patchTileHtml(m, opts = {}) {
   const chev = id ? `<span class="tool-chev" aria-hidden="true"></span>` : '';
   const multi = changes.length > 1;
   const head = multi
-    ? diffHeadHtml('~', changes.map((c) => String(c.path ?? '').split('/').pop()).join(', '),
+    ? diffHeadHtml('~', escapeHtml(changes.map((c) => String(c.path ?? '').split('/').pop()).join(', ')),
       `<span class="diff-head-flag">${changes.length} files</span>${chev}`)
     : changes[0] ? patchHeadHtml(changes[0], ctx, chev) : '';
   if (!expanded) return `<div class="${cls}"${idAttr}>${head}</div>`;
@@ -524,14 +525,16 @@ export function patchTileHtml(m, opts = {}) {
 function patchHeadHtml(change, ctx, trailing) {
   const path = projectRelativePath(String(change.path ?? ''), ctx);
   const moved = change.kind?.move_path ? ` → ${projectRelativePath(String(change.kind.move_path), ctx)}` : '';
-  return diffHeadHtml(PATCH_MARKERS[change.kind?.type] ?? '~', path + moved, trailing);
+  const label = escapeHtml(path + moved);
+  const linked = change.kind?.type === 'delete' ? label : fileLinkHtml(ctx, String(change.kind?.move_path ?? change.path ?? ''), label);
+  return diffHeadHtml(PATCH_MARKERS[change.kind?.type] ?? '~', linked, trailing);
 }
 
-function diffHeadHtml(marker, text, trailing) {
+function diffHeadHtml(marker, labelHtml, trailing) {
   return (
     `<div class="diff-head">` +
       `<span class="diff-head-marker">${marker}</span>` +
-      `<span class="editwrite-path">${escapeHtml(text)}</span>` +
+      `<span class="editwrite-path">${labelHtml}</span>` +
       trailing +
     `</div>`
   );
