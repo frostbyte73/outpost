@@ -87,6 +87,8 @@ export function dispatchSession(msg, sid) {
 const BACKEND_SCOPED = new Set([
   'notifications_snapshot', 'approval_pending', 'approval_resolved',
   'work_job_changed', 'work_launch_changed', 'session_activity', 'sessions_changed',
+  'run_appended', 'schedules_changed', 'schedule_run_changed', 'schedule_draft_ready', 'schedule_draft_failed',
+  'actions_changed', 'action_edit_activity', 'action_run_settled', 'action_revised',
 ]);
 
 // Entry point for notification-WS messages. No sid resolution — these are
@@ -485,8 +487,8 @@ const broadcastHandlers = {
     deps.loadSessions(backendId);
   },
 
-  actions_changed() {
-    import('../state/actions.js').then(({ actions: actStore }) => { void actStore.load(); });
+  actions_changed(_msg, backendId) {
+    import('../state/actions.js').then(({ actions: actStore }) => { void actStore.forBackend(backendId)?.load(); });
   },
 
   // Claude's own sign-in lapsed. Refetching is what lights the Settings warn-dot without
@@ -504,17 +506,17 @@ const broadcastHandlers = {
     import('../state/update.js').then(({ updateStore }) => updateStore.applyWsEvent(msg.status));
   },
 
-  run_appended(msg) {
-    import('../state/runs.js').then(({ runs }) => runs.applyWsAppend(msg.run));
+  run_appended(msg, backendId) {
+    import('../state/runs.js').then(({ runs }) => runs.forBackend(backendId)?.applyWsAppend(msg.run));
   },
 
-  action_run_settled(msg) {
-    import('../state/library.js').then(({ library }) => library.invalidateScorecard(msg.action));
+  action_run_settled(msg, backendId) {
+    import('../state/library.js').then(({ library }) => library.forBackend(backendId)?.invalidateScorecard(msg.action));
   },
 
   // The acting client refreshes its own history; improver edits land while nobody is acting.
-  action_revised(msg) {
-    import('../state/library.js').then(({ library }) => library.invalidateRevisions(msg.action));
+  action_revised(msg, backendId) {
+    import('../state/library.js').then(({ library }) => library.forBackend(backendId)?.invalidateRevisions(msg.action));
   },
 
   launch_concurrency_changed(msg) {
@@ -528,31 +530,31 @@ const broadcastHandlers = {
     scheduleLaunchStatusRefetch(backendId);
   },
 
-  schedules_changed(msg) {
-    import('../state/schedules.js').then(({ schedulesStore }) => schedulesStore.applyWsEvent(msg));
+  schedules_changed(msg, backendId) {
+    import('../state/schedules.js').then(({ schedulesStore }) => schedulesStore.forBackend(backendId)?.applyWsEvent(msg));
   },
 
-  schedule_run_changed(msg) {
-    import('../state/schedules.js').then(({ schedulesStore }) => schedulesStore.applyWsEvent(msg));
+  schedule_run_changed(msg, backendId) {
+    import('../state/schedules.js').then(({ schedulesStore }) => schedulesStore.forBackend(backendId)?.applyWsEvent(msg));
   },
 
-  schedule_draft_ready(msg) {
+  schedule_draft_ready(msg, backendId) {
     import('../state/schedules.js').then(({ schedulesStore }) => {
-      schedulesStore.setDraft(msg.sessionId, {
+      schedulesStore.forBackend(backendId)?.setDraft(msg.sessionId, {
         name: msg.name, summary: msg.summary, trigger: msg.trigger, what: msg.what,
       });
     });
   },
 
-  schedule_draft_failed(msg) {
+  schedule_draft_failed(msg, backendId) {
     import('../state/schedules.js').then(({ schedulesStore }) => {
-      schedulesStore.setDraftFailed(msg.sessionId, msg.reason);
+      schedulesStore.forBackend(backendId)?.setDraftFailed(msg.sessionId, msg.reason);
     });
   },
 
-  action_edit_activity(msg) {
+  action_edit_activity(msg, backendId) {
     import('../state/actions.js').then(({ actions: actStore }) => {
-      actStore.pushActivity(msg.sessionId, msg.tool, msg.at);
+      actStore.forBackend(backendId)?.pushActivity(msg.sessionId, msg.tool, msg.at);
     });
   },
 

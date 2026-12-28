@@ -922,35 +922,31 @@ void hydratePreferences();
 function hydrateBackend(id) {
   if (!bootLoaded.delete(id)) void loadSessions(id);
   void work.forBackend(id)?.loadAll();
+  loadSurfaceStores(id);
 }
-// Stores that aren't per backend yet, so they only ever hold the active one's data.
-function loadActiveOnly() {
-  // Runs/Schedules surfaces are mounted on both layouts now (P3) — each
-  // surface's own list.js also lazy-loads on first mount (loading/loaded
-  // guarded), so this is just a warm boot preload, not the only load path.
-  import('./state/runs.js').then(({ runs }) => runs.load());
-  import('./state/schedules.js').then(({ schedulesStore }) => schedulesStore.load());
-  // Cockpit counts pending action proposals, and a proposal posted before this tab
-  // opened fires no actions_changed — without this the inbox misses it until the
-  // Library surface is visited, which is the exact blind spot the surface exists to close.
-  import('./state/actions.js').then(({ actions }) => actions.load());
+function loadSurfaceStores(id, runFilters) {
+  import('./state/runs.js').then(({ runs }) => runs.forBackend(id)?.load(runFilters));
+  import('./state/schedules.js').then(({ schedulesStore }) => schedulesStore.forBackend(id)?.load());
+  // A proposal posted before this tab opened fires no actions_changed, and the cockpit counts pending ones.
+  import('./state/actions.js').then(({ actions }) => actions.forBackend(id)?.load());
 }
 installNotifyHandlers({
   onMessage: (msg, id) => dispatchBroadcast(msg, id),
   onOpen: (id) => {
     flushPendingDecides(id);
     hydrateBackend(id);
-    if (id === workspace.get().activeId) loadActiveOnly();
   },
 });
 openNotifyWs();
 let lastActiveBackend = workspace.get().activeId;
 workspace.subscribe(({ activeId }) => {
   if (activeId === lastActiveBackend) return;
+  const previousId = lastActiveBackend;
   lastActiveBackend = activeId;
   if (sessions.get().currentSessionId) leaveSession();
   else if (!sessions.get().projectsLoaded) loadSessions(activeId);
-  loadActiveOnly();
+  // Surfaces don't remount on a switch, so a mounted Runs view keeps the filters it set on the previous backend.
+  import('./state/runs.js').then(({ runs }) => loadSurfaceStores(activeId, runs.forBackend(previousId)?.get().filters));
   render();
 });
 

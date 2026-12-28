@@ -51,4 +51,35 @@ describe('per-backend work and approval stores', () => {
     expect(jobIds()).toEqual(['b1']);
     expect(approvalIds()).toEqual(['ap-b']);
   });
+
+  it('routes run and schedule broadcasts to the delivering backend', async () => {
+    vi.resetModules();
+    // @ts-expect-error PWA modules are plain JS.
+    const { backends, servingId } = await import('../../src/pwa/state/backends.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { workspace } = await import('../../src/pwa/state/workspace.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { runs } = await import('../../src/pwa/state/runs.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { schedulesStore } = await import('../../src/pwa/state/schedules.js');
+    // @ts-expect-error PWA modules are plain JS.
+    const { dispatchBroadcast } = await import('../../src/pwa/ws/dispatch.js');
+    backends.add({ origin: PEER });
+    const serving = servingId();
+
+    dispatchBroadcast({ type: 'run_appended', run: { id: 'r-a' } }, serving);
+    dispatchBroadcast({ type: 'run_appended', run: { id: 'r-b' } }, PEER);
+    dispatchBroadcast({ type: 'schedule_draft_ready', sessionId: 'd-a', name: 'a' }, serving);
+    dispatchBroadcast({ type: 'schedule_draft_ready', sessionId: 'd-b', name: 'b' }, PEER);
+    await vi.dynamicImportSettled();
+
+    const runIds = () => runs.get().runs.map((r: any) => r.id);
+    const draftIds = () => [...schedulesStore.get().draftBySession.keys()];
+    expect(runIds()).toEqual(['r-a']);
+    expect(draftIds()).toEqual(['d-a']);
+
+    workspace.switchTo(PEER);
+    expect(runIds()).toEqual(['r-b']);
+    expect(draftIds()).toEqual(['d-b']);
+  });
 });

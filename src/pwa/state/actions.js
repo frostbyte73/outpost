@@ -1,5 +1,6 @@
 import { createStore } from './create-store.js';
-import { actionsApi } from '../net/actions.js';
+import { perBackend } from './workspace.js';
+import { createActionsApi } from '../net/actions.js';
 
 const initial = {
   // On-disk action registry (with merged allowlist) — what the Actions tab renders.
@@ -21,8 +22,6 @@ const initial = {
   err: null,
 };
 
-const store = createStore(initial);
-
 // Maps a canonical tool name (src/runtime/tools.ts) to the verb shown next to the glowy ellipses.
 function verbForTool(tool) {
   if (!tool) return 'thinking';
@@ -35,40 +34,47 @@ function verbForTool(tool) {
   return 'thinking';
 }
 
-export const actions = {
-  get: store.get,
-  subscribe: store.subscribe,
-  async load() {
-    store.set((s) => ({ ...s, loading: true, err: null }));
-    try {
-      const j = await actionsApi.list();
-      store.set((s) => ({
-        ...s,
-        actions: j.actions ?? [],
-        catalog: j.catalog ?? [],
-        skills: j.skills ?? [],
-        edits: j.edits ?? [],
-        autoApplied: j.autoApplied ?? [],
-        localEdits: j.localEdits ?? [],
-        denials: j.denials ?? {},
-        loaded: true,
-        loading: false,
-        err: null,
-      }));
-    } catch (e) {
-      store.set((s) => ({ ...s, loading: false, err: String(e) }));
-    }
-  },
-  pushActivity(sessionId, tool, at) {
-    if (!sessionId) return;
-    const verb = verbForTool(tool);
-    store.set((s) => {
-      const next = new Map(s.activity);
-      next.set(sessionId, { verb, at: at ?? Date.now() });
-      return { ...s, activity: next };
-    });
-  },
-};
+function createActionsStore(backend) {
+  const store = createStore({ ...initial, activity: new Map() });
+  const api = createActionsApi(backend);
+
+  return {
+    get: store.get,
+    subscribe: store.subscribe,
+    async load() {
+      store.set((s) => ({ ...s, loading: true, err: null }));
+      try {
+        const j = await api.list();
+        store.set((s) => ({
+          ...s,
+          actions: j.actions ?? [],
+          catalog: j.catalog ?? [],
+          skills: j.skills ?? [],
+          edits: j.edits ?? [],
+          autoApplied: j.autoApplied ?? [],
+          localEdits: j.localEdits ?? [],
+          denials: j.denials ?? {},
+          loaded: true,
+          loading: false,
+          err: null,
+        }));
+      } catch (e) {
+        store.set((s) => ({ ...s, loading: false, err: String(e) }));
+      }
+    },
+    pushActivity(sessionId, tool, at) {
+      if (!sessionId) return;
+      const verb = verbForTool(tool);
+      store.set((s) => {
+        const next = new Map(s.activity);
+        next.set(sessionId, { verb, at: at ?? Date.now() });
+        return { ...s, activity: next };
+      });
+    },
+  };
+}
+
+export const actions = perBackend(createActionsStore);
 
 export function editFor(state, actionName) {
   return (state.edits ?? []).find((e) => e.actionName === actionName);

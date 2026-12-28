@@ -2,11 +2,11 @@ import { apiFetch, apiUrl } from './backend.js';
 
 const BASE = '/api/runs';
 
-async function request(path, init = {}) {
+async function request(path, init = {}, backend) {
   const res = await apiFetch(path, {
     ...init,
     headers: { 'content-type': 'application/json', ...(init.headers ?? {}) },
-  });
+  }, backend);
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`runs api ${res.status}: ${text.slice(0, 200)}`);
@@ -30,8 +30,14 @@ function queryString(filters = {}) {
   return s ? `?${s}` : '';
 }
 
-export const runsApi = {
-  list(filters)          { return request(`${BASE}${queryString(filters)}`); },
-  csvUrl(filters)         { return apiUrl(`${BASE}.csv${queryString(filters)}`); },
-  usageBreakdown(window)  { return request(`/api/usage/breakdown${window ? `?window=${encodeURIComponent(window)}` : ''}`); },
-};
+// Without a backend, every call targets whichever backend is active when it's made.
+export function createRunsApi(backend) {
+  const req = (path, init) => request(path, init, backend);
+  return {
+    list(filters)          { return req(`${BASE}${queryString(filters)}`); },
+    csvUrl(filters)         { return apiUrl(`${BASE}.csv${queryString(filters)}`, backend); },
+    usageBreakdown(window)  { return req(`/api/usage/breakdown${window ? `?window=${encodeURIComponent(window)}` : ''}`); },
+  };
+}
+
+export const runsApi = createRunsApi();
