@@ -3,6 +3,7 @@ import { uploadsRootFor } from './attachments.js';
 import { join } from 'node:path';
 import { removeNdjsonLogs } from '../runtime/event-ndjson.js';
 import { hasClaudeUserRecord } from '../runtime/claude/transcript-parse.js';
+import { firstCwdInJsonl } from '../runtime/claude/transcript-scan.js';
 import type { ProjectRegistry } from '../storage/project-registry.js';
 import type { WorktreeManager, WorktreeRecord } from '../git/worktree-manager.js';
 import {
@@ -402,6 +403,20 @@ export class SessionStore {
       if (match) return { projectDir: p.projectDir, cwd: p.cwd, session: match };
     }
     return null;
+  }
+
+  // The cwd this session itself ran in; findSession's is its history dir's, which a sibling cwd can own.
+  sessionCwd(id: string): string | undefined {
+    if (!/^[\w-]+$/.test(id)) return undefined;
+    const history = this.readHistory(id);
+    if (history) return history.cwd;
+    const found = this.findSession(id);
+    if (!found) return undefined;
+    try {
+      return firstCwdInJsonl(join(found.projectDir, `${id}.jsonl`), Infinity) ?? undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   readItems(id: string, beforeSegmentId?: string, forHandoff?: boolean): CanonicalItem[] {

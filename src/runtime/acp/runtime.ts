@@ -386,8 +386,10 @@ export class AcpSession implements RuntimeSession {
     this.settled.add(call.toolCallId);
     this.calls.delete(call.toolCallId);
     this.asked.delete(call.toolCallId);
-    this.denied.delete(call.toolCallId);
-    this.record(toolItem(call, this.o.agent));
+    // Cursor reports a call its hook refused as completed, so the transcript has to say it never ran
+    const denied = this.denied.delete(call.toolCallId);
+    const item = toolItem(call, this.o.agent);
+    this.record(denied ? { ...item, status: 'declined' } : item);
     const seen = this.gated.get(call.toolCallId);
     if (!seen) return;
     this.gated.delete(call.toolCallId);

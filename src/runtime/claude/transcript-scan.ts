@@ -1,4 +1,5 @@
 import { closeSync, openSync, readSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { isSystemInjection } from './transcript-parse.js';
 
 export interface TitleSources {
@@ -175,32 +176,42 @@ export function tailTimestamps(path: string, size: number): { last: number | nul
   }
 }
 
-export function firstCwdInJsonl(path: string): string | null {
+function cwdOfLine(line: string): string | null {
+  if (!line) return null;
+  try {
+    const o = JSON.parse(line) as { cwd?: unknown };
+    return typeof o.cwd === 'string' && o.cwd.length > 0 ? o.cwd : null;
+  } catch {
+    return null; // one bad record shouldn't poison the read
+  }
+}
+
+export function firstCwdInJsonl(path: string, max = 256 * 1024): string | null {
   const fd = openSync(path, 'r');
   try {
     const CHUNK = 16 * 1024;
-    const MAX = 256 * 1024;
     const buf = Buffer.alloc(CHUNK);
+    const decoder = new StringDecoder('utf8');
     let leftover = '';
     let offset = 0;
 
-    while (offset < MAX) {
+    while (offset < max) {
       const bytes = readSync(fd, buf, 0, CHUNK, offset);
-      if (bytes === 0) break;
+      if (bytes === 0) return cwdOfLine(leftover + decoder.end());
       offset += bytes;
-      const text = leftover + buf.subarray(0, bytes).toString('utf8');
-      const lastNl = text.lastIndexOf('\n');
-      const consumable = lastNl === -1 ? text : text.slice(0, lastNl);
-      leftover = lastNl === -1 ? text : text.slice(lastNl + 1);
-
-      for (const line of consumable.split('\n')) {
-        if (!line) continue;
-        try {
-          const o = JSON.parse(line) as { cwd?: unknown };
-          if (typeof o.cwd === 'string' && o.cwd.length > 0) return o.cwd;
-        } catch { /* one bad record shouldn't poison the read */ }
+      const chunk = decoder.write(buf.subarray(0, bytes));
+      // Only the new chunk is scanned and only whole lines parsed, so a long record costs one pass
+      const lastNl = chunk.lastIndexOf('\n');
+      if (lastNl === -1) {
+        leftover += chunk;
+        continue;
       }
-      if (bytes < CHUNK) break;
+      const lines = (leftover + chunk.slice(0, lastNl)).split('\n');
+      leftover = chunk.slice(lastNl + 1);
+      for (const line of lines) {
+        const cwd = cwdOfLine(line);
+        if (cwd) return cwd;
+      }
     }
     return null;
   } finally {

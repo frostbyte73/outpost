@@ -7,19 +7,20 @@ import { HookServer } from '../../src/permissions/hook-server.js';
 import { CURSOR_HOOK_COMMAND } from '../../src/runtime/cursor/hooks.js';
 import { CursorRuntime } from '../../src/runtime/cursor/runtime.js';
 import { JsonlTranscripts } from '../../src/runtime/jsonl-transcripts.js';
-import type { GateRequest, RuntimeHost } from '../../src/runtime/types.js';
+import type { CanonicalItem, GateRequest, RuntimeHost } from '../../src/runtime/types.js';
 import { freePort } from '../e2e/harness/port.js';
 
 const AGENT = fileURLToPath(new URL('./helpers/fake-cursor-agent.mjs', import.meta.url));
 
-interface Run { gated: GateRequest[]; failures: string[]; stderr: string }
+interface Run { gated: GateRequest[]; failures: string[]; stderr: string; items: CanonicalItem[] }
 
 async function run(script: string, allow: (r: GateRequest) => boolean = () => true): Promise<Run> {
   const dir = mkdtempSync(join(tmpdir(), 'outpost-cursor-'));
   const bin = join(dir, 'agent');
   writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${AGENT}"\n`);
   chmodSync(bin, 0o755);
-  const out: Run = { gated: [], failures: [], stderr: '' };
+  const out: Run = { gated: [], failures: [], stderr: '', items: [] };
+  const transcripts = new JsonlTranscripts(join(dir, 'transcripts'));
   const host: RuntimeHost = {
     gateToolCall: async (r) => { out.gated.push(r); return allow(r) ? { allow: true } : { allow: false, reason: 'test deny' }; },
     onToolFailed: () => {}, onToolCompleted: () => {}, onUsage: () => {}, onTurnEnded: () => {},
@@ -28,7 +29,7 @@ async function run(script: string, allow: (r: GateRequest) => boolean = () => tr
   const port = await freePort();
   const runtime = new CursorRuntime({
     bin, host: () => host, mcpServers: () => new Map(), approvalTimeoutMs: 60_000, daemonAuthSecret: 'sek', hookPort: port,
-    runtimeDir: join(dir, 'runtime'), transcripts: new JsonlTranscripts(join(dir, 'transcripts')),
+    runtimeDir: join(dir, 'runtime'), transcripts,
     nativeIds: { read: () => null, write: () => {} }, actionBody: () => undefined,
   });
   const noop = async () => {};
@@ -53,6 +54,7 @@ async function run(script: string, allow: (r: GateRequest) => boolean = () => tr
   } finally {
     await server.close();
   }
+  out.items = transcripts.readItems(transcripts.projectDirFor(dir), `s-${script}`);
   return out;
 }
 
@@ -83,6 +85,8 @@ describe('Cursor hook ledger', () => {
   it("denies an edit at its Read hook, since a Write-hook deny doesn't stop Cursor's edit", async () => {
     const r = await run('edit', (g) => g.tool !== 'file_write');
     expect(r.stderr).toContain('hook:Read:deny');
+    // Cursor reports the refused edit as completed; the transcript must not, or it reads as a file the session wrote
+    expect(r.items.find((i) => i.id === 'toolu_ed')).toMatchObject({ status: 'declined' });
   });
 
   it('settles a hook-denied shell call without tripping, and the next identical call still gets its own allow', async () => {

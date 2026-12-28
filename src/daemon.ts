@@ -74,6 +74,7 @@ import { uploadsRootFor } from './session/attachments.js';
 import { registerGitRoutes } from './routes/git.js';
 import { registerJobsRoutes } from './routes/jobs.js';
 import { registerSessionsRoutes } from './routes/sessions.js';
+import { registerFileRoutes } from './routes/files.js';
 import { registerAuthorDraftRoutes } from './routes/author-drafts.js';
 import { registerMockupRoutes, renderStepMockup } from './routes/mockups.js';
 import { registerProjectsRoutes } from './routes/projects.js';
@@ -1154,6 +1155,7 @@ async function main() {
       vapidPublicKey: vapid.publicKey,
     },
   });
+  registerFileRoutes(server, { sessionStore, runtimeDir: RUNTIME_DIR, worktreeRecordFor: (id) => engine.worktreeRecordForSession(id) ?? worktreeManager.get(id) });
   registerGitRoutes(server, { sessionStore, worktreeManager, engine, prWatcher, preferencesStore, jobQueue });
   registerProjectsRoutes(server, { sessionStore, projectRegistry });
   registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes });
