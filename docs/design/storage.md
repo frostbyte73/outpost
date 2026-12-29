@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), and the runtime permission groups (D11) have moved. The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), and the runtime permission groups, allowlists and approval modes (D11) have moved. The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -107,7 +107,7 @@ Skills read the registry over `GET /api/projects` and denials from `GET /api/act
 
 ## D11. Permission config
 
-`PermissionConfigStore` (`src/storage/permission-config-store.ts`) over `0009_permission_config.sql` holds the runtime permission groups. The allowlists and approval modes join it next.
+`PermissionConfigStore` (`src/storage/permission-config-store.ts`) holds the runtime permission groups (`0009_permission_config.sql`), and the global and per-project allowlists and the per-session approval modes (`0010_allowlists.sql`).
 
 - `permission_groups`: one row per (`kind`, `name`), `kind` being `live` (what the registry resolves against) or `seeded` (the default the live set was last reconciled with; see permissions.md), and the group as JSON in `doc`. A set comes back in `rowid` order, so an upsert keeps a group's place and a new group appends, as in the JS map.
 - `setGroup` upserts one live row; it is `applyGroup`'s only group write (the revision row is a separate `write`, after it). `replaceGroups` rewrites both sets in one `write`, so the boot merge can no longer leave live and seeded out of step, as two file renames could.
@@ -115,6 +115,13 @@ Skills read the registry over `GET /api/projects` and denials from `GET /api/act
 - The import runs once per runtime dir, from the checkout of the first daemon that boots on it. The files are per checkout, so checkouts can't share a runtime dir: a dev daemon gets its own `OUTPOST_RUNTIME_DIR` (development.md). Merging several checkouts' groups into one db was tried and dropped. Each checkout carries its own default, and one db holds a single seeded snapshot, so no merge kept every checkout's additions and removals intact.
 
 Both files stay as the backup. Once imported, editing or deleting them does nothing; the group editor is the only way in. The tracked `config/permission-groups.default.json` stays a file, read every boot as the merge base.
+
+- `allowlist_rules`: one row per (`scope`, `kind`, `value`), `scope` being `global` or `project:<cwd with / → ->`, which is the legacy file name. `Allowlist` reads a project on first use, and each add or remove rewrites that scope's rows in one `write`. Session scope is never stored, and action scope lives in `ActionsStore`.
+- `allowlist_meta.global_seeded` marks that the global set exists. On a fresh runtime dir with no legacy file, `seedGlobalOnce` inserts the tracked `config/allowlist.default.json` once. It is a marker rather than "no global rows", so revoking every global rule doesn't bring the default back.
+- `allowlistImport` reads the checkout's `config/allowlist.json` (or `$OUTPOST_ALLOWLIST_PATH`) and every `~/.outpost/allowlists/*.json`, and sets the marker when the global file existed. It is `fatal` for the same reason as the groups: a file that isn't an allowlist, or holds a bash or MCP pattern that doesn't compile, stops boot naming the file instead of booting without rules the import would later merge back over revocations made in between. It runs once per runtime dir, like the groups.
+- `approval_modes`: one row per session. `approvalModesImport` reads `~/.outpost/approval-modes.json` per D4's default, dropping a mode that isn't one of the four.
+
+`config/allowlist.json`, `~/.outpost/allowlists/*.json` and `approval-modes.json` stay as the backup. Once imported, editing them does nothing; the Permissions page and `/api/allowlist/rules` are the only way in.
 
 ## Adding a store
 

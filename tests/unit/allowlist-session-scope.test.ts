@@ -1,8 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, existsSync, readFileSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Allowlist } from '../../src/permissions/allowlist.js';
+import { PermissionConfigStore, projectRuleScope } from '../../src/storage/permission-config-store.js';
 import { ActionsStore } from '../../src/storage/actions-store.js';
 import { encodeRuleId, decodeRuleId } from '../../src/routes/meta.js';
 
@@ -27,14 +25,14 @@ describe('Allowlist — session scope', () => {
     expect(a.allows('DangerousTool', {}, undefined, undefined, undefined, 'sess-1')).toBe(false);
   });
 
-  it('never persists session rules to disk', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'al-sess-'));
+  it('never persists session rules to the store', () => {
+    const store = new PermissionConfigStore();
     const a = new Allowlist(
       { alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [] },
-      { projectAllowlistDir: dir },
+      { store },
     );
     a.addRule('tool', 'DangerousTool', { session: 'sess-1' });
-    expect(readdirSync(dir)).toHaveLength(0);
+    expect(store.rules('global').alwaysAllow).toEqual([]);
   });
 
   it('dedupes within a session', () => {
@@ -57,20 +55,18 @@ describe('Allowlist — removeRule', () => {
     expect(a.removeRule('bash', '^echo ', 'global')).toBe(false);
   });
 
-  it('removes a project rule and re-persists the project file', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'al-rm-'));
+  it('removes a project rule and re-persists the project scope', () => {
+    const store = new PermissionConfigStore();
     const a = new Allowlist(
       { alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [] },
-      { projectAllowlistDir: dir },
+      { store },
     );
     const projCwd = '/tmp/projX';
     a.addRule('tool', 'DangerousTool', { project: projCwd });
-    const file = join(dir, `${projCwd.replace(/\//g, '-')}.json`);
-    expect(existsSync(file)).toBe(true);
+    expect(store.rules(projectRuleScope(projCwd)).alwaysAllow).toEqual(['DangerousTool']);
     expect(a.removeRule('tool', 'DangerousTool', { project: projCwd })).toBe(true);
     expect(a.allows('DangerousTool', {}, projCwd)).toBe(false);
-    const persisted = JSON.parse(readFileSync(file, 'utf8')) as { alwaysAllow: string[] };
-    expect(persisted.alwaysAllow).toHaveLength(0);
+    expect(store.rules(projectRuleScope(projCwd)).alwaysAllow).toEqual([]);
   });
 
   it('keeps pattern sources and compiled regexes aligned after removal', () => {

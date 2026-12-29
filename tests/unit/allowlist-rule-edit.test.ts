@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -8,6 +8,7 @@ import { registerMetaRoutes, encodeRuleId, type MetaRoutesDeps } from '../../src
 import type { Server } from '../../src/server.js';
 import { Allowlist, type AllowlistConfig } from '../../src/permissions/allowlist.js';
 import { ActionsStore } from '../../src/storage/actions-store.js';
+import { PermissionConfigStore } from '../../src/storage/permission-config-store.js';
 
 // PUT /api/allowlist/rules/:id and the action-scoped DELETE, driven against a real Allowlist +
 // ActionsStore on a tmp dir — same fake req/res harness as mcp-onboarding-route.test.ts.
@@ -33,10 +34,10 @@ function fakeRes(): { res: ServerResponse; out: Captured } {
 }
 
 let root: string;
-let allowlistPath: string;
 let actionsStorePath: string;
 let allowlist: Allowlist;
 let actionsStore: ActionsStore;
+let store: PermissionConfigStore;
 let putRule: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 let deleteRule: (req: IncomingMessage, res: ServerResponse) => void;
 
@@ -45,8 +46,9 @@ function seedGlobalConfig(cfg: Partial<AllowlistConfig>): void {
     alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [],
     ...cfg,
   };
-  writeFileSync(allowlistPath, JSON.stringify(full, null, 2) + '\n');
-  allowlist = new Allowlist(full, { actionsStore });
+  store = new PermissionConfigStore();
+  store.replaceRules('global', full);
+  allowlist = new Allowlist(full, { actionsStore, store });
 }
 
 function mountRoutes(): void {
@@ -57,8 +59,7 @@ function mountRoutes(): void {
     },
   } as unknown as Server;
   registerMetaRoutes(server, {
-    allowlist, allowlistPath, actionsStore, actionsStorePath,
-    projectAllowlistDir: join(root, 'project-allowlists'),
+    allowlist, actionsStore, actionsStorePath,
     projectRegistry: { list: () => [] },
     worktreeManager: { get: () => undefined, list: () => [] },
   } as unknown as MetaRoutesDeps);
@@ -68,7 +69,6 @@ function mountRoutes(): void {
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-allowlist-edit-'));
-  allowlistPath = join(root, 'allowlist.json');
   actionsStorePath = join(root, 'actions.json');
   actionsStore = new ActionsStore();
 });
@@ -88,8 +88,7 @@ describe('PUT /api/allowlist/rules/:id', () => {
 
     expect(out.status).toBe(400);
     expect(allowlist.toConfig('global').alwaysAllowBashPatterns).toEqual(['^ls(\\s|$)']);
-    const onDisk = JSON.parse(readFileSync(allowlistPath, 'utf8')) as AllowlistConfig;
-    expect(onDisk.alwaysAllowBashPatterns).toEqual(['^ls(\\s|$)']);
+    expect(store.rules('global').alwaysAllowBashPatterns).toEqual(['^ls(\\s|$)']);
   });
 
   it('replaces the rule and returns the new id', async () => {
@@ -104,8 +103,7 @@ describe('PUT /api/allowlist/rules/:id', () => {
     const body = JSON.parse(out.body) as { ok: boolean; rule: { id: string; value: string } };
     expect(body.rule.value).toBe('^ls -la ');
     expect(allowlist.toConfig('global').alwaysAllowBashPatterns).toEqual(['^ls -la ']);
-    const onDisk = JSON.parse(readFileSync(allowlistPath, 'utf8')) as AllowlistConfig;
-    expect(onDisk.alwaysAllowBashPatterns).toEqual(['^ls -la ']);
+    expect(store.rules('global').alwaysAllowBashPatterns).toEqual(['^ls -la ']);
 
     // Old id is dead.
     const { res: res2, out: out2 } = fakeRes();
@@ -141,8 +139,7 @@ describe('PUT /api/allowlist/rules/:id', () => {
 
     expect(out.status).toBe(400);
     expect(allowlist.toConfig('global').alwaysAllowBashPatterns).toEqual(['^ls(\\s|$)', '^cat(\\s|$)']);
-    const onDisk = JSON.parse(readFileSync(allowlistPath, 'utf8')) as AllowlistConfig;
-    expect(onDisk.alwaysAllowBashPatterns).toEqual(['^ls(\\s|$)', '^cat(\\s|$)']);
+    expect(store.rules('global').alwaysAllowBashPatterns).toEqual(['^ls(\\s|$)', '^cat(\\s|$)']);
   });
 });
 

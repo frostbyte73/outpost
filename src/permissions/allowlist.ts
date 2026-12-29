@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import type { ActionsStore } from '../storage/actions-store.js';
+import { projectRuleScope, type PermissionConfigStore } from '../storage/permission-config-store.js';
 import type { ActionRegistry } from '../actions/index.js';
 import type { ActionAllowlist } from '../actions/types.js';
 import {
@@ -141,10 +142,8 @@ export interface DenialContext {
 }
 
 export interface AllowlistOpts {
-  // Absolute path to the directory containing per-project allowlist JSON files.
-  // Names follow the sanitization "/" → "-" convention. Optional; when absent,
-  // project-scoped rules are inert.
-  projectAllowlistDir?: string;
+  // Global and project rules persist here; without it both live in memory only.
+  store?: PermissionConfigStore;
   // Bundled-defaults source for action-name allowlists. Read-only; the colocated
   // <action>/allowlist.json files are checked into the repo.
   actionRegistry?: ActionRegistry;
@@ -152,12 +151,6 @@ export interface AllowlistOpts {
   actionsStore?: ActionsStore;
   // Read live per call so revoking the step's pre-approval revokes the grant mid-step.
   preapprovedFor?: (sessionId: string) => AllowlistConfig | undefined;
-}
-
-// Match claude code's projects-dir sanitization so per-project allowlists key off
-// the same path shape the user already sees in `~/.claude/projects/`.
-function sanitizeCwd(cwd: string): string {
-  return cwd.replace(/\//g, '-');
 }
 
 function emptyCompiled(): CompiledRules {
@@ -335,49 +328,39 @@ function toConfigFromRules(rules: CompiledRules): AllowlistConfig {
   };
 }
 
+// Throws on a rule addRule would refuse, before anything is mutated or persisted.
+export function validateRule(kind: RuleKind, value: string): void {
+  assertNotWriteShaped(kind, value);
+  if (kind === 'bash' || kind === 'mcp') new RegExp(value);
+  else if (kind === 'path') parsePathRule(value);
+}
+
 export class Allowlist {
   private readonly global: CompiledRules;
-  // Lazy cache: project cwd → compiled rules. Populated on first allows()/addRule()
-  // call for that cwd. No fs.watch — survives restart by re-reading the file.
+  // Lazy cache: project cwd → compiled rules, read from the store on first use.
   private readonly projects = new Map<string, CompiledRules>();
   // Session-scoped rules: in-memory only, cleared via clearSession() when the
   // session ends. Never serialized by toConfig().
   private readonly sessionRules = new Map<string, CompiledRules>();
-  private readonly projectDir: string | undefined;
+  private readonly store: PermissionConfigStore | undefined;
   private readonly actionRegistry: ActionRegistry | undefined;
   private readonly actionsStore: ActionsStore | undefined;
   private readonly preapprovedFor: AllowlistOpts['preapprovedFor'];
 
   constructor(cfg: AllowlistConfig, opts: AllowlistOpts = {}) {
     this.global = compileFromConfig(cfg);
-    this.projectDir = opts.projectAllowlistDir;
+    this.store = opts.store;
     this.actionRegistry = opts.actionRegistry;
     this.actionsStore = opts.actionsStore;
     this.preapprovedFor = opts.preapprovedFor;
   }
 
   private loadProject(cwd: string): CompiledRules {
-    const cached = this.projects.get(cwd);
-    if (cached) return cached;
-    if (!this.projectDir) {
-      const empty = emptyCompiled();
-      this.projects.set(cwd, empty);
-      return empty;
+    let rules = this.projects.get(cwd);
+    if (!rules) {
+      rules = this.store ? compileFromConfig(this.store.rules(projectRuleScope(cwd))) : emptyCompiled();
+      this.projects.set(cwd, rules);
     }
-    const path = join(this.projectDir, `${sanitizeCwd(cwd)}.json`);
-    let rules: CompiledRules;
-    if (existsSync(path)) {
-      try {
-        const raw = readFileSync(path, 'utf8');
-        const cfg = JSON.parse(raw) as AllowlistConfig;
-        rules = compileFromConfig(cfg);
-      } catch {
-        rules = emptyCompiled();
-      }
-    } else {
-      rules = emptyCompiled();
-    }
-    this.projects.set(cwd, rules);
     return rules;
   }
 
@@ -704,8 +687,6 @@ export class Allowlist {
   }
 
   // Returns true if the rule was newly added; false if it duplicated an existing one.
-  // Persists project writes via projectDir if set. Global writes are still persisted
-  // by the caller (daemon writes config/allowlist.json or its configured override).
   addRule(kind: RuleKind, value: string, scope: RuleScope = 'global'): boolean {
     assertNotWriteShaped(kind, value);
     if (typeof scope === 'object' && 'action' in scope) {
@@ -738,11 +719,34 @@ export class Allowlist {
       target.pathPatterns.push(compiled);
     }
 
-    if (typeof scope === 'object' && 'project' in scope) this.persistProject(scope.project, target);
+    if (scope === 'global' || 'project' in scope) this.persist(scope, target);
     return true;
   }
 
-  // Removes a rule; project scope re-persists the file, session scope is memory-only.
+  // Swaps one rule in place and persists once, so a failed write can't leave half an edit saved.
+  // Returns false when oldValue isn't present.
+  replaceRule(kind: RuleKind, oldValue: string, newValue: string, scope: 'global' | { project: string }): boolean {
+    validateRule(kind, newValue);
+    const target = scope === 'global' ? this.global : this.loadProject(scope.project);
+    if (kind === 'tool') {
+      const i = target.alwaysAllowSources.indexOf(oldValue);
+      if (i < 0) return false;
+      target.alwaysAllowSources[i] = newValue;
+      target.alwaysAllow = new Set(target.alwaysAllowSources.map(fromRuleSpelling));
+    } else {
+      const [sources, compiled]: [string[], unknown[]] =
+        kind === 'bash' ? [target.bashPatternSources, target.bashPatterns]
+        : kind === 'mcp' ? [target.mcpPatternSources, target.mcpPatterns]
+        : [target.pathPatternSources, target.pathPatterns];
+      const i = sources.indexOf(oldValue);
+      if (i < 0) return false;
+      sources[i] = newValue;
+      compiled[i] = kind === 'path' ? parsePathRule(newValue) : new RegExp(newValue);
+    }
+    this.persist(scope, target);
+    return true;
+  }
+
   // Returns false when the rule wasn't present.
   removeRule(kind: RuleKind, value: string, scope: RuleScope = 'global'): boolean {
     if (typeof scope === 'object' && 'action' in scope) {
@@ -774,7 +778,7 @@ export class Allowlist {
         removed = true;
       }
     }
-    if (removed && typeof scope === 'object' && 'project' in scope) this.persistProject(scope.project, target);
+    if (removed && (scope === 'global' || 'project' in scope)) this.persist(scope, target);
     return removed;
   }
 
@@ -792,22 +796,11 @@ export class Allowlist {
     return rules;
   }
 
-  private persistProject(project: string, target: CompiledRules): void {
-    if (!this.projectDir) return;
-    // 0o700 dir + 0o600 file: these files gate which tool calls auto-execute, so
-    // only the daemon's user should be able to read or modify them. Other local
-    // users seeing the list (or worse, writing to it) would let them either probe
-    // for what's been blessed or grant themselves auto-execution.
-    mkdirSync(this.projectDir, { recursive: true, mode: 0o700 });
-    const path = join(this.projectDir, `${sanitizeCwd(project)}.json`);
-    const tmp = `${path}.tmp`;
-    writeFileSync(tmp, JSON.stringify(toConfigFromRules(target), null, 2) + '\n', { mode: 0o600 });
-    renameSync(tmp, path);
+  private persist(scope: 'global' | { project: string }, target: CompiledRules): void {
+    this.store?.replaceRules(scope === 'global' ? 'global' : projectRuleScope(scope.project), toConfigFromRules(target));
   }
 
-  // Serialize current state back to the on-disk JSON shape. Used by the daemon to persist
-  // hot-added rules so they survive a restart. Action scope persists via ActionsStore;
-  // this method only handles global + project.
+  // Action scope lives in ActionsStore; this covers global and project only.
   toConfig(scope: 'global' | { project: string } = 'global'): AllowlistConfig {
     return toConfigFromRules(scope === 'global' ? this.global : this.loadProject(scope.project));
   }

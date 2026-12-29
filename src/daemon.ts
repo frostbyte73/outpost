@@ -2,11 +2,13 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, statSync, createReadStream, writeFileSync, renameSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, createReadStream, readdirSync, readFileSync } from 'node:fs';
 import { Allowlist, type AllowlistConfig } from './permissions/allowlist.js';
 import { loadRuntimePermissionGroups } from './permissions/permission-groups-loader.js';
 import { ProjectRegistry, projectsImport } from './storage/project-registry.js';
-import { PermissionConfigStore, permissionGroupsImport } from './storage/permission-config-store.js';
+import {
+  PermissionConfigStore, allowlistImport, approvalModesImport, permissionGroupsImport,
+} from './storage/permission-config-store.js';
 import { ApprovalQueue } from './permissions/approvals.js';
 import { SessionStore } from './session/session-store.js';
 import { SessionMetaStore, sessionMetaImport } from './session/session-meta-store.js';
@@ -159,20 +161,8 @@ const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 const SUPERVISED = isSupervised();
 const REPO_ACTIONS_DIR = join(bundledRepoDir(SRC_DIR), 'actions');
 const PWA_DIR = join(SRC_DIR, 'pwa');
-// Runtime allowlist is gitignored; first start copies from allowlist.default.json,
-// hot-adds atomic-write back so rules survive a restart.
+// Legacy global allowlist, read once per runtime dir by allowlistImport.
 const ALLOWLIST_PATH = config.allowlistPath ?? join(SRC_DIR, '..', 'config', 'allowlist.json');
-
-function loadRuntimeAllowlist(path: string): AllowlistConfig {
-  if (existsSync(path)) {
-    return JSON.parse(readFileSync(path, 'utf8')) as AllowlistConfig;
-  }
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify(allowlistDefault, null, 2) + '\n');
-  renameSync(tmp, path);
-  return allowlistDefault;
-}
 
 // Legacy runtime permission groups, read once per runtime dir by permissionGroupsImport.
 const PERMISSION_GROUPS_PATH = join(SRC_DIR, '..', 'config', 'permission-groups.json');
@@ -235,7 +225,9 @@ async function main() {
     actionsImport(RUNTIME_DIR), actionRevisionsImport(RUNTIME_DIR), actionEditsImport(RUNTIME_DIR),
     permissionGroupRevisionsImport(RUNTIME_DIR), runBlobsImport(RUNTIME_DIR), runsImport(RUNTIME_DIR),
     actionRunsImport(RUNTIME_DIR), journalImport(RUNTIME_DIR), denialsImport(RUNTIME_DIR), projectsImport(RUNTIME_DIR),
-    permissionGroupsImport(PERMISSION_GROUPS_PATH, PERMISSION_GROUPS_SEEDED_PATH)]);
+    permissionGroupsImport(PERMISSION_GROUPS_PATH, PERMISSION_GROUPS_SEEDED_PATH),
+    allowlistImport(ALLOWLIST_PATH, join(RUNTIME_DIR, 'allowlists')),
+    approvalModesImport(join(RUNTIME_DIR, 'approval-modes.json'))]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -355,7 +347,6 @@ async function main() {
   pruneNdjsonLogs(runtimeLogDir, RUNTIME_LOG_MAX_AGE_MS);
   setInterval(() => pruneNdjsonLogs(runtimeLogDir, RUNTIME_LOG_MAX_AGE_MS), 24 * 60 * 60 * 1000).unref();
 
-  const projectAllowlistDir = join(RUNTIME_DIR, 'allowlists');
   const outpostActionsDir = join(RUNTIME_DIR, 'actions');
   const readSkillMd = (action: string): string => {
     try { return readFileSync(join(actionDirFor(outpostActionsDir, action).dir, 'SKILL.md'), 'utf8'); }
@@ -392,12 +383,12 @@ async function main() {
   console.log(`[work] action registry: ${loadedActionCount} action${loadedActionCount === 1 ? '' : 's'}`);
 
   const evalSessions = new EvalSessions();
-  const allowlist = new Allowlist(loadRuntimeAllowlist(ALLOWLIST_PATH), {
-    projectAllowlistDir, actionsStore, actionRegistry,
+  const allowlist = new Allowlist(permissionConfig.seedGlobalOnce(allowlistDefault as AllowlistConfig), {
+    store: permissionConfig, actionsStore, actionRegistry,
     preapprovedFor: (sessionId) => engine.preapprovedRulesFor(sessionId),
   });
   const queue = new ApprovalQueue({ timeoutMs: APPROVAL_TIMEOUT_MS });
-  const modes = new ApprovalModeStore(join(RUNTIME_DIR, 'approval-modes.json'));
+  const modes = new ApprovalModeStore(permissionConfig);
   const recurrence = new RecurrenceTracker();
 
   // VAPID generated on first start and never rotated — rotating invalidates every device.
@@ -1170,7 +1161,7 @@ async function main() {
   registerMockupRoutes(server, { jobQueue, screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) });
   registerPushRoutes(server, { pushStore, pushSender, userPrsWatcher });
   registerMetaRoutes(server, {
-    actionRegistry, permissionGroups, allowlist, allowlistPath: ALLOWLIST_PATH, projectAllowlistDir,
+    actionRegistry, permissionGroups, allowlist,
     actionsStore, actionsStorePath: join(RUNTIME_DIR, 'actions.json'), projectRegistry, worktreeManager,
     journalStore, denialsStore, daemonMcpServers,
     permissionConfig, groupRevisions,

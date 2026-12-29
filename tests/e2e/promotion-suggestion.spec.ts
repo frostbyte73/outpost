@@ -1,5 +1,6 @@
-import { mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve as resolvePath, dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { test, expect, openSessionAtCwd } from './harness/browser.js';
 
@@ -126,9 +127,14 @@ test('clicking Always allow in the footer promotes the rule and approves the cal
     { timeout: 5_000 }
   ).toBe(0);
 
-  // The project allowlist file was written with the suggested pattern.
-  const expectedFile = join(daemon.runtimeDir, 'allowlists', `${TEST_CWD.replace(/\//g, '-')}.json`);
-  expect(existsSync(expectedFile)).toBe(true);
-  const cfg = JSON.parse(readFileSync(expectedFile, 'utf8'));
-  expect(cfg.alwaysAllowMcpPatterns).toContain('^mcp__livekit-docs__docs_search$');
+  // The suggested pattern was persisted to the project's scope.
+  const db = new DatabaseSync(join(daemon.runtimeDir, 'outpost.db'), { readOnly: true });
+  let rows: unknown[];
+  try {
+    rows = db.prepare('SELECT kind, value FROM allowlist_rules WHERE scope = ?')
+      .all(`project:${TEST_CWD.replace(/\//g, '-')}`);
+  } finally {
+    db.close();
+  }
+  expect(rows).toContainEqual({ kind: 'mcp', value: '^mcp__livekit-docs__docs_search$' });
 });

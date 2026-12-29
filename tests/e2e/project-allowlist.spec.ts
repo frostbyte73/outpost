@@ -1,5 +1,6 @@
-import { mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { join, resolve as resolvePath, dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { test, expect, openSessionAtCwd } from './harness/browser.js';
 
@@ -23,18 +24,22 @@ test.beforeAll(() => {
   mkdirSync(TEST_CWD, { recursive: true });
 });
 
-test('POST /api/allowlist/rules with project scope writes file under runtimeDir', async ({ daemon, outpostPage }) => {
+test('POST /api/allowlist/rules with project scope persists to the runtime dir db', async ({ daemon, outpostPage }) => {
   const post = await outpostPage.request.post(`${daemon.baseUrl}/api/allowlist/rules`, {
     data: { kind: 'mcp', value: '^mcp__livekit-docs__docs_search$', scope: { project: TEST_CWD } },
   });
   expect(post.status()).toBe(200);
   expect((await post.json()).added).toBe(true);
 
-  // File landed under <runtimeDir>/allowlists/<sanitized>.json with 0o600 perms (from Task 6 security fix).
-  const expectedFile = join(daemon.runtimeDir, 'allowlists', `${TEST_CWD.replace(/\//g, '-')}.json`);
-  expect(existsSync(expectedFile)).toBe(true);
-  const contents = JSON.parse(readFileSync(expectedFile, 'utf8'));
-  expect(contents.alwaysAllowMcpPatterns).toContain('^mcp__livekit-docs__docs_search$');
+  const db = new DatabaseSync(join(daemon.runtimeDir, 'outpost.db'), { readOnly: true });
+  let rows: unknown[];
+  try {
+    rows = db.prepare('SELECT kind, value FROM allowlist_rules WHERE scope = ?')
+      .all(`project:${TEST_CWD.replace(/\//g, '-')}`);
+  } finally {
+    db.close();
+  }
+  expect(rows).toEqual([{ kind: 'mcp', value: '^mcp__livekit-docs__docs_search$' }]);
 
   // Re-add same rule: idempotent.
   const post2 = await outpostPage.request.post(`${daemon.baseUrl}/api/allowlist/rules`, {

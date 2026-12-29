@@ -1,12 +1,11 @@
-import { existsSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Server } from '../server.js';
 import type { ActionRegistry } from '../actions/index.js';
 import { GATED_GROUPS, groupNamesForAction } from '../actions/registry.js';
 import type { PermissionGroup, PermissionGroupMap } from '../actions/types.js';
-import { Allowlist, type AllowlistConfig, type RuleKind, type RuleScope } from '../permissions/allowlist.js';
+import { Allowlist, validateRule, type AllowlistConfig, type RuleKind, type RuleScope } from '../permissions/allowlist.js';
 import { lintPermissionRule } from '../permissions/write-shape.js';
 import { canonicalToolName } from '../runtime/tools.js';
 import type { GroupAuthor, PermissionGroupRevisionsStore } from '../storage/permission-group-revisions-store.js';
@@ -27,8 +26,6 @@ export interface MetaRoutesDeps {
   actionRegistry: ActionRegistry;
   permissionGroups: PermissionGroupMap;
   allowlist: Allowlist;
-  allowlistPath: string;
-  projectAllowlistDir: string;
   actionsStore: ActionsStore;
   actionsStorePath: string;
   projectRegistry: ProjectRegistry;
@@ -38,13 +35,6 @@ export interface MetaRoutesDeps {
   daemonMcpServers: Record<string, McpServerConfig>;
   permissionConfig: PermissionConfigStore;
   groupRevisions: PermissionGroupRevisionsStore;
-}
-
-// Matches claude code's projects-dir sanitization (also duplicated in
-// worktree-manager.ts) — used here only to locate a project's allowlist file
-// given a cwd we already trust (from ProjectRegistry / WorktreeManager).
-function sanitizeCwd(cwd: string): string {
-  return cwd.replace(/\//g, '-');
 }
 
 type PersistedRuleScope = 'global' | { project: string } | { action: string };
@@ -194,7 +184,7 @@ export function createGroupApplier(deps: GroupApplierDeps): GroupApplier {
 
 export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
   const {
-    actionRegistry, permissionGroups, allowlist, allowlistPath, projectAllowlistDir,
+    actionRegistry, permissionGroups, allowlist,
     actionsStore, actionsStorePath, projectRegistry, worktreeManager, journalStore, denialsStore,
     daemonMcpServers, permissionConfig, groupRevisions,
   } = deps;
@@ -283,7 +273,7 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
   });
 
   // Body: { kind: 'tool'|'bash'|'mcp', value: string, scope?: 'global' | { project: string } | { action: string } | { session: string } | 'session' }.
-  // Validates + dedupes + atomic-writes global allowlist.json or per-project file.
+  // Global and project scope persist to outpost.db inside Allowlist.addRule.
   // Action scope persists via ActionsStore (outpost.db's action_configs). Session scope is
   // in-memory only — dies with the session, never touches disk. The bare-string
   // 'session' form pairs with a top-level sessionId field.
@@ -311,22 +301,17 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
     } else {
       res.statusCode = 400; res.end('scope must be "global" | {project: <absolute-cwd>} | {action: <name>} | {session: <id>} | "session" (+ sessionId)'); return;
     }
-    let added: boolean;
     try {
-      added = allowlist.addRule(kind, value, normalizedScope);
+      validateRule(kind, value);
     } catch (e) {
       res.statusCode = 400; res.end(`invalid pattern: ${(e as Error).message}`); return;
     }
+    const added = allowlist.addRule(kind, value, normalizedScope);
     if (added && normalizedScope === 'global') {
-      const tmp = `${allowlistPath}.tmp`;
-      writeFileSync(tmp, JSON.stringify(allowlist.toConfig('global'), null, 2) + '\n');
-      renameSync(tmp, allowlistPath);
       console.log(`[api] allowlist[global]: added ${kind} rule ${JSON.stringify(value)} (total ${allowlist.ruleCount()})`);
     } else if (added && typeof normalizedScope === 'object' && 'project' in normalizedScope) {
-      // Project file persistence lives inside Allowlist.addRule.
       console.log(`[api] allowlist[project=${normalizedScope.project}]: added ${kind} rule ${JSON.stringify(value)}`);
     } else if (added && typeof normalizedScope === 'object' && 'action' in normalizedScope) {
-      // Action persistence lives inside ActionsStore.addRule (chained via Allowlist).
       console.log(`[api] allowlist[action=${normalizedScope.action}]: added ${kind} rule ${JSON.stringify(value)}`);
     } else if (added && typeof normalizedScope === 'object' && 'session' in normalizedScope) {
       console.log(`[api] allowlist[session=${normalizedScope.session.slice(0, 8)}]: added ${kind} rule ${JSON.stringify(value)} (in-memory)`);
@@ -350,7 +335,7 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
       for (const v of cfg.alwaysAllowPathPatterns ?? []) push('path', v);
     };
 
-    pushConfig(allowlist.toConfig('global'), 'global', allowlistPath);
+    pushConfig(allowlist.toConfig('global'), 'global', 'outpost.db');
 
     // Project-scoped rules only exist under cwds the daemon already knows about —
     // there's no directory listing of "every project that ever got a rule", so this
@@ -361,7 +346,7 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
     for (const cwd of candidateCwds) {
       const cfg = allowlist.toConfig({ project: cwd });
       if (isEmptyConfig(cfg)) continue;
-      pushConfig(cfg, { project: cwd }, join(projectAllowlistDir, `${sanitizeCwd(cwd)}.json`));
+      pushConfig(cfg, { project: cwd }, 'outpost.db');
     }
 
     for (const [name, cfg] of Object.entries(actionsStore.list())) {
@@ -390,14 +375,6 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
     if (!decoded) { res.statusCode = 400; res.end('malformed rule id'); return; }
     const removed = allowlist.removeRule(decoded.kind, decoded.value, decoded.scope as RuleScope);
     if (!removed) { res.statusCode = 404; res.end('rule not found'); return; }
-    if (decoded.scope === 'global') {
-      // Project- and action-scoped persistence live inside Allowlist.removeRule /
-      // ActionsStore.removeRule; the global file is owned by the daemon, so re-serialize it
-      // here (same atomic-rename shape as the POST /api/allowlist/rules handler).
-      const tmp = `${allowlistPath}.tmp`;
-      writeFileSync(tmp, JSON.stringify(allowlist.toConfig('global'), null, 2) + '\n');
-      renameSync(tmp, allowlistPath);
-    }
     console.log(`[api] allowlist[${scopeLabelFor(decoded.scope)}]: removed ${decoded.kind} rule ${JSON.stringify(decoded.value)}`);
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
@@ -418,29 +395,22 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
     return (cfg[fieldForKind(kind)] ?? []) as string[];
   }
 
-  // Edit-in-place for a persisted grant: remove-then-add on the same scope and kind, via the
-  // same Allowlist facade the DELETE route uses (so action scope is no special case here
-  // either). A refused edit must leave the original rule untouched, never delete it out from
-  // under the user — callers must lint (and check for a same-kind collision) BEFORE calling
-  // this. The id encodes the value, so a successful edit returns a NEW id; the old one 404s.
+  // Edit-in-place for a persisted grant on the same scope and kind. A refused edit must leave the
+  // original rule untouched, never delete it out from under the user — callers must lint (and
+  // check for a same-kind collision) BEFORE calling this. The id encodes the value, so a
+  // successful edit returns a NEW id; the old one 404s.
   function applyRuleEdit(
     scope: PersistedRuleScope, kind: RuleKind, oldValue: string, newValue: string,
   ): { ok: true } | { ok: false; status: number; error: string } {
-    const ruleScope = scope as RuleScope;
-    if (!allowlist.removeRule(kind, oldValue, ruleScope)) {
-      return { ok: false, status: 404, error: 'rule not found' };
-    }
     try {
-      allowlist.addRule(kind, newValue, ruleScope);
+      validateRule(kind, newValue);
     } catch (e) {
-      allowlist.addRule(kind, oldValue, ruleScope);
       return { ok: false, status: 400, error: `invalid pattern: ${(e as Error).message}` };
     }
-    if (scope === 'global') {
-      const tmp = `${allowlistPath}.tmp`;
-      writeFileSync(tmp, JSON.stringify(allowlist.toConfig('global'), null, 2) + '\n');
-      renameSync(tmp, allowlistPath);
-    }
+    const found = typeof scope === 'object' && 'action' in scope
+      ? allowlist.removeRule(kind, oldValue, scope) && allowlist.addRule(kind, newValue, scope)
+      : allowlist.replaceRule(kind, oldValue, newValue, scope);
+    if (!found) return { ok: false, status: 404, error: 'rule not found' };
     console.log(`[api] allowlist[${scopeLabelFor(scope)}]: edited ${kind} rule ${JSON.stringify(oldValue)} -> ${JSON.stringify(newValue)}`);
     return { ok: true };
   }

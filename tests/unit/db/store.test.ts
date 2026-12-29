@@ -7,6 +7,7 @@ import { bootStore, type BootedStore } from '../../../src/db/lease.js';
 import { LeaseLost, runImports } from '../../../src/db/store.js';
 import { actionEditsImport } from '../../../src/storage/action-edits-store.js';
 import { PreferencesStore, preferencesImport } from '../../../src/storage/preferences-store.js';
+import { PermissionConfigStore, allowlistImport } from '../../../src/storage/permission-config-store.js';
 
 const open: BootedStore[] = [];
 afterEach(async () => { for (const s of open.splice(0)) await s.backend.close(); });
@@ -113,6 +114,47 @@ describe('runImports', () => {
   });
 });
 
+describe('allowlist import and seed', () => {
+  const EMPTY = { alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [] };
+  const DEFAULTS = { ...EMPTY, alwaysAllow: ['Grep'], alwaysAllowBashPatterns: ['^ls(\\s|$)'] };
+
+  it('seeds the default once, and a revoke-everything sticks', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-allowlist-seed-'));
+    const { db } = await boot(dir);
+    const store = new PermissionConfigStore(db);
+    runImports(db, [allowlistImport(join(dir, 'allowlist.json'), join(dir, 'allowlists'))]);
+
+    expect(store.seedGlobalOnce(DEFAULTS)).toMatchObject(DEFAULTS);
+    store.replaceRules('global', EMPTY);
+    expect(store.seedGlobalOnce(DEFAULTS)).toMatchObject(EMPTY);
+  });
+
+  it('never adds the default on top of an imported legacy allowlist', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-allowlist-legacy-'));
+    const { db } = await boot(dir);
+    const globalPath = join(dir, 'allowlist.json');
+    writeFileSync(globalPath, JSON.stringify({ ...EMPTY, alwaysAllow: ['Read'] }));
+    runImports(db, [allowlistImport(globalPath, join(dir, 'allowlists'))]);
+
+    expect(new PermissionConfigStore(db).seedGlobalOnce(DEFAULTS)).toMatchObject({ ...EMPTY, alwaysAllow: ['Read'] });
+  });
+
+  it('stops boot on one malformed project file and inserts nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'store-allowlist-bad-'));
+    const { db } = await boot(dir);
+    const globalPath = join(dir, 'allowlist.json');
+    const projectDir = join(dir, 'allowlists');
+    writeFileSync(globalPath, JSON.stringify({ ...EMPTY, alwaysAllow: ['Read'] }));
+    mkdirSync(projectDir);
+    writeFileSync(join(projectDir, '-tmp-p.json'), JSON.stringify({ alwaysAllow: [1] }));
+
+    expect(() => runImports(db, [allowlistImport(globalPath, projectDir)]))
+      .toThrow(/import allowlists failed.*-tmp-p\.json/);
+    expect(db.get('SELECT count(*) AS n FROM allowlist_rules')).toEqual({ n: 0 });
+    expect(db.get("SELECT 1 FROM imports WHERE store = 'allowlists'")).toBeUndefined();
+  });
+});
+
 describe('migration backup', () => {
   it('copies the db before a pending migration, and not on a fresh db', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'store-backup-'));
@@ -123,7 +165,8 @@ describe('migration backup', () => {
       tx.run('DELETE FROM schema_migrations WHERE version >= 2');
       for (const t of ['imports', 'preferences', 'session_seen', 'session_seen_meta', 'jobs', 'job_events', 'jobs_meta', 'session_meta', 'interactive_sessions', 'schedules', 'schedule_runs', 'schedule_edits',
         'action_configs', 'action_revisions', 'action_revision_bodies', 'action_edits', 'permission_group_revisions', 'blobs',
-        'runs', 'action_runs', 'journal', 'denials', 'projects', 'permission_groups']) tx.run(`DROP TABLE ${t}`);
+        'runs', 'action_runs', 'journal', 'denials', 'projects', 'permission_groups',
+        'allowlist_rules', 'allowlist_meta', 'approval_modes']) tx.run(`DROP TABLE ${t}`);
     });
     await first.backend.close();
     open.splice(0);
@@ -133,7 +176,7 @@ describe('migration backup', () => {
     expect(bak.prepare('SELECT max(version) AS v FROM schema_migrations').get()).toEqual({ v: 1 });
     expect(bak.prepare("SELECT 1 FROM sqlite_master WHERE name = 'preferences'").get()).toBeUndefined();
     bak.close();
-    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 9 });
+    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 10 });
   });
 });
 
