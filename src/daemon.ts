@@ -9,7 +9,7 @@ import { ProjectRegistry, projectsImport } from './storage/project-registry.js';
 import {
   PermissionConfigStore, allowlistImport, approvalModesImport, permissionGroupsImport,
 } from './storage/permission-config-store.js';
-import { ApprovalQueue } from './permissions/approvals.js';
+import { ApprovalQueue, restoredDecisionTurn } from './permissions/approvals.js';
 import { SessionStore } from './session/session-store.js';
 import { SessionMetaStore, sessionMetaImport } from './session/session-meta-store.js';
 import { SessionManager } from './session/session-manager.js';
@@ -389,7 +389,7 @@ async function main() {
     store: permissionConfig, actionsStore, actionRegistry,
     preapprovedFor: (sessionId) => engine.preapprovedRulesFor(sessionId),
   });
-  const queue = new ApprovalQueue({ timeoutMs: APPROVAL_TIMEOUT_MS });
+  const queue = new ApprovalQueue({ timeoutMs: APPROVAL_TIMEOUT_MS, db: store.db });
   const modes = new ApprovalModeStore(permissionConfig);
   const recurrence = new RecurrenceTracker();
 
@@ -1426,6 +1426,15 @@ async function main() {
     });
   };
 
+  // A restored card's call died with the old daemon, so its answer can only reach the session as a turn.
+  queue.onRestoredDecision = (approval, decision) => {
+    const text = restoredDecisionTurn(approval, decision);
+    if (!text) return;
+    void manager.wake(approval.sessionId)
+      .then(() => manager.sendTurn(approval.sessionId, { text }))
+      .catch((e: Error) => console.log(`[approvals] resume after restored decision failed for ${approval.sessionId.slice(0, 8)}: ${e.message}`));
+  };
+
   server.onWebSocket((ws, req) => {
     const url = req.url ?? '';
 
@@ -1456,6 +1465,7 @@ async function main() {
             agentId: a.agentId,
             agentType: a.agentType,
             enqueuedAt: a.enqueuedAt,
+            restored: a.restored,
             summary: summarizeToolInput(a.toolName, a.toolInput),
             sessionTitle: titleById.get(a.sessionId),
             suggestion,

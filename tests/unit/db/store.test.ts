@@ -167,7 +167,7 @@ describe('migration backup', () => {
         'action_configs', 'action_revisions', 'action_revision_bodies', 'action_edits', 'permission_group_revisions', 'blobs',
         'runs', 'action_runs', 'journal', 'denials', 'projects', 'permission_groups',
         'allowlist_rules', 'allowlist_meta', 'approval_modes', 'usage_entries', 'usage_last_seen', 'push_subscriptions',
-        'vapid_keys', 'integration_snapshots', 'evals', 'eval_baselines']) tx.run(`DROP TABLE ${t}`);
+        'vapid_keys', 'integration_snapshots', 'evals', 'eval_baselines', 'pending_approvals', 'approval_grants']) tx.run(`DROP TABLE ${t}`);
     });
     await first.backend.close();
     open.splice(0);
@@ -177,7 +177,7 @@ describe('migration backup', () => {
     expect(bak.prepare('SELECT max(version) AS v FROM schema_migrations').get()).toEqual({ v: 1 });
     expect(bak.prepare("SELECT 1 FROM sqlite_master WHERE name = 'preferences'").get()).toBeUndefined();
     bak.close();
-    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 11 });
+    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 12 });
   });
 });
 

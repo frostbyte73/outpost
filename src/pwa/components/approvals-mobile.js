@@ -16,6 +16,7 @@ import { formatToolUse, renderToolExpandedBody } from './tool-use-tile.js';
 import { sendOnNotifyWs, notifyWsReadyState } from '../state/notify-ws.js';
 import { sendOnSessionWs } from './session-view/session-ws.js';
 import { askApprovalCardHtml } from './ask-flow.js';
+import { restoredNoteHtml } from './ask-card.js';
 import { confirmInSheet } from './sheet-utils.js';
 import { openAgentsForSession, openSession } from '../app-bridge.js';
 import { apiFetch } from '../net/backend.js';
@@ -85,6 +86,7 @@ export function approvalCardHtml(a) {
         agentChip +
         `<span class="approval-banner-meta" data-countdown>${escapeHtml(formatApprovalCountdown(enqueuedAt))}</span>` +
       `</div>` +
+      restoredNoteHtml(a) +
       `<span class="tool-label">${escapeHtml(f.label)}${chev}</span>` +
       `<div class="tool-content">` +
         summary +

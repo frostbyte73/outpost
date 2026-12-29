@@ -1,5 +1,5 @@
 import { escapeHtml } from '../../util.js';
-import { askApprovalCardHtml } from '../ask-card.js';
+import { askApprovalCardHtml, restoredNoteHtml } from '../ask-card.js';
 import { toolUseHtml, shellLineHtml, readLineHtml } from '../tool-use-tile.js';
 import { decideApproval } from '../../app-bridge.js';
 import { isDesktop } from '../../layout/index.js';
@@ -104,6 +104,7 @@ export function inlineApprovalCardHtml(a, opts = {}) {
     `<div class="approval-card sv-approval-card${agentType ? ' sv-approval-card-subagent' : ''}"` +
       ` data-approval-id="${escapeHtml(a.approvalId)}"${mobile ? ` data-enqueued-at="${enqueuedAt}"` : ''}>` +
       `<div class="approval-banner"><span class="approval-banner-label">Approval needed</span>${agentChip}${countdownChip}</div>` +
+      restoredNoteHtml(a) +
       tile +
       `<div class="approval-actions"${rejectDraft.open ? ' data-open="false"' : ''}>` +
         `<button class="reject" data-id="${escapeHtml(a.approvalId)}" type="button">Reject</button>` +

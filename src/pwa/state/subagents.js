@@ -508,6 +508,7 @@ export function addSubagentEntry(a) {
     toolInput: a.toolInput,
     decision: a.decision ?? null,
     enqueuedAt: a.enqueuedAt || Date.now(),
+    restored: !!a.restored,
   }, sid);
   if (isHighDetailTool(a.tool)) {
     if (a.decision === null && a.approvalId) {

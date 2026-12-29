@@ -15,6 +15,12 @@
 import { approvals } from '../state/approvals.js';
 import { escapeHtml } from '../util.js';
 
+export function restoredNoteHtml(a) {
+  if (!a.restored) return '';
+  const after = a.tool === 'ask_user' ? 'your answer reaches the session as a new message.' : 'Approve lets the session retry this call.';
+  return `<div class="approval-restored-note">Interrupted by a daemon restart — ${after}</div>`;
+}
+
 export function askApprovalCardHtml(a, { formatCountdown } = {}) {
   const questions = Array.isArray(a.toolInput?.questions) ? a.toolInput.questions : [];
   const draft = approvals.getAskDraft(a.approvalId);
@@ -28,6 +34,7 @@ export function askApprovalCardHtml(a, { formatCountdown } = {}) {
         `<span class="approval-banner-label">Question</span>` +
         (countdown ? `<span class="approval-banner-meta" data-countdown>${escapeHtml(countdown)}</span>` : '') +
       `</div>` +
+      restoredNoteHtml(a) +
       `<div class="ask-card-body">` +
         blocks +
         `<div class="ask-reply-block">` +

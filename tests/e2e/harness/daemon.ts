@@ -74,6 +74,8 @@ export interface StartDaemonOpts {
   extraEnv?: Record<string, string>;
   // Sanitizes PATH so `tailscale` lookups ENOENT; daemon falls through to HTTP-only.
   localhostOnly?: boolean;
+  // Boot on an existing runtime dir (a restart) instead of a fresh temp one.
+  runtimeDir?: string;
 }
 
 export interface DaemonHandle {
@@ -85,6 +87,8 @@ export interface DaemonHandle {
   host: string;
   port: number;
   stop(): Promise<void>;
+  // SIGKILL: a crash, with no shutdown path run.
+  kill(): Promise<void>;
 }
 
 // Mirrors how claude code sanitizes a cwd into a project-dir name:
@@ -121,7 +125,7 @@ async function waitForListening(proc: ChildProcess, stderrBuf: { value: string }
 }
 
 export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> {
-  const runtimeDir = mkdtempSync(join(tmpdir(), 'outpost-test-'));
+  const runtimeDir = opts.runtimeDir ?? mkdtempSync(join(tmpdir(), 'outpost-test-'));
   const projectsRoot = join(runtimeDir, 'claude-projects');
   mkdirSync(projectsRoot, { recursive: true });
 
@@ -231,7 +235,8 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
         OUTPOST_HTTPS_PORT: String(httpsPort),
       };
 
-  const proc = spawn('npx', ['tsx', 'src/daemon.ts'], { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  // The daemon itself, not npx: a SIGKILL has to land on it, and npx can't relay one.
+  const proc = spawn(process.execPath, ['--import', 'tsx', 'src/daemon.ts'], { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   const stderrBuf = { value: '' };
   proc.stderr?.setEncoding('utf8');
   proc.stderr?.on('data', (c: string) => {
@@ -251,6 +256,13 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
     throw e;
   }
 
+  const signal = async (sig: NodeJS.Signals) => {
+    if (proc.exitCode !== null || proc.signalCode !== null) return;
+    const exited = new Promise<void>((resolve) => proc.once('exit', () => resolve()));
+    proc.kill(sig);
+    await exited;
+  };
+
   return {
     baseUrl: opts.localhostOnly
       ? `http://127.0.0.1:${httpPort}`
@@ -261,9 +273,7 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
     certPath,
     host,
     port: opts.localhostOnly ? httpPort : httpsPort,
-    async stop() {
-      proc.kill('SIGTERM');
-      await new Promise<void>((resolve) => proc.once('exit', () => resolve()));
-    },
+    stop: () => signal('SIGTERM'),
+    kill: () => signal('SIGKILL'),
   };
 }

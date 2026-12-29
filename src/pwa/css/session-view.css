@@ -2925,6 +2925,7 @@ html[data-layout="mobile"] #header .mh-menu-item-danger { color: var(--danger); 
       color: var(--danger);
       font-weight: 600;
     }
+    .approval-restored-note { color: var(--text-mute); margin-bottom: 8px; }
     .approval-card .approval-actions {
       display: grid;
       grid-template-columns: 1fr 1fr;

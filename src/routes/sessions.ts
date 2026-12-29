@@ -119,7 +119,7 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
       });
       if (previous !== target) {
         for (const approval of queue.listPending()) {
-          if (approval.sessionId === id) queue.decide(approval.id, { allow: false, reason: 'Runtime switched' });
+          if (approval.sessionId === id) queue.decide(approval.id, { allow: false, reason: 'Runtime switched' }, 'system');
         }
       }
       await switched;
@@ -179,6 +179,12 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
       sendHandover(sessionId, true);
     } else {
       interactive.set(sessionId, false);
+      // A restored card's retry would now hit the action gate, which never spends a grant.
+      for (const approval of queue.listPending()) {
+        if (approval.sessionId === sessionId && approval.restored) {
+          queue.decide(approval.id, { allow: false, reason: 'Handed back to the step' }, 'system');
+        }
+      }
       sendHandover(sessionId, false);
       tickJob(target.jobId);
     }
@@ -245,6 +251,7 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
         summary: summarizeToolInput(a.toolName, a.toolInput),
         sessionTitle: titleById.get(a.sessionId),
         enqueuedAt: a.enqueuedAt,
+        restored: a.restored,
         suggestion,
       };
     });

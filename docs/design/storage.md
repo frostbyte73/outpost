@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), the runtime permission groups, allowlists and approval modes (D11), and the integration stores (D12) have moved. The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), the runtime permission groups, allowlists and approval modes (D11), the integration stores (D12), and pending approvals (D13) have moved. The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -135,6 +135,14 @@ Six stores keep their methods over `0011_integrations.sql`; each constructor tak
 - `BaselineCache`: `eval_baselines`, pruned past 30 days at construction. The old `eval-baselines/` files are not imported: they are a replay cache, and a miss costs one replay.
 
 The usage, user-prs and mcp-connectors imports read an unreadable or unparseable file as empty (`skipUnreadable`), as their loaders did; a retried usage import would otherwise insert the old entries on top of a boot's worth of new ones. `OUTPOST_VAPID_PATH` and `OUTPOST_PUSH_SUBS_PATH` now only name the legacy file to import. Every legacy file stays as the backup.
+
+## D13. Pending approvals
+
+`ApprovalQueue` writes each card to `pending_approvals` (`0012_pending_approvals.sql`) on enqueue and deletes it on resolve, so a restart doesn't lose one. There was never a file, so there is nothing to import.
+
+- At boot every row comes back as a `restored` card with its original id and `enqueuedAt`, and its timeout runs from `enqueuedAt`, not from the boot.
+- The hook call behind a restored card died with the old daemon, and the gate denied it. Approve can only let the *next* identical call run: it writes an `approval_grants` row (session, canonical tool, the input minus what a retry rewrites, 24h expiry), which the gate's interactive branch spends on the session's retry, and the daemon sends the session a turn asking it to retry. An ask or plan answer is sent as that turn instead. Deny only clears the card, and a system decision (a runtime switch) sends nothing.
+- A live card for the same call retires the restored one, so the call can't be approved twice.
 
 ## Adding a store
 

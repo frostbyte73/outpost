@@ -211,7 +211,10 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
   // Ask / accept-edits (interactive sessions): consult allowlist; on miss, enqueue for
   // interactive approval.
   if (allowlist.allows(tool, input, projectCwd, action, worktreePath, sessionId)) return ALLOW;
+  // The retry of a call the user approved on a card restored after a daemon restart.
+  if (queue.consumeGrant(sessionId, tool, input)) return ALLOW;
 
+  const before = new Set(queue.listPending().map((a) => a.id));
   const decisionPromise = queue.enqueue({
     sessionId,
     tool,
@@ -221,7 +224,8 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
     agentId: req.subagent?.agentId,
     agentType: req.subagent?.agentType,
   });
-  const pending = queue.listPending().at(-1);
+  // Only the card this call enqueued: a failed enqueue adds none, and the newest card is then another call's.
+  const pending = queue.listPending().find((a) => !before.has(a.id));
   if (pending) onNotify(pending);
   const decision = await decisionPromise;
   return decision.allow ? ALLOW : { allow: false, ...(decision.reason ? { reason: decision.reason } : {}) };

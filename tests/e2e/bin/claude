@@ -91,6 +91,8 @@ process.stdin.on('data', (chunk) => {
   }
   if (stdinQueue.length && stdinResolver) { const r = stdinResolver; stdinResolver = null; r(); }
 });
+// Like real claude: a parent that died (a SIGKILLed daemon) must not leave this blocked on a hook answer.
+process.stdin.on('end', () => process.exit(0));
 
 async function readStdinLine() {
   while (stdinQueue.length === 0) {

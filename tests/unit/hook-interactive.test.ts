@@ -31,7 +31,7 @@ describe('hook — an action session the user is driving', () => {
     const enqueued: unknown[] = [];
     const r = await run({
       allowlist: { allows: (...a: unknown[]) => { scopes.push(a[3]); return false; } } as never,
-      queue: { enqueue: async (a: unknown) => { enqueued.push(a); return { allow: true }; }, listPending: () => [] } as never,
+      queue: { enqueue: async (a: unknown) => { enqueued.push(a); return { allow: true }; }, listPending: () => [], consumeGrant: () => false } as never,
       onActionDenial: (d: unknown) => denials.push(d),
     });
     expect(r.hookSpecificOutput.permissionDecision).toBe('allow');
