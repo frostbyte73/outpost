@@ -1,14 +1,15 @@
 import type { DefaultTreeAdapterTypes as T } from 'parse5';
-import { attr, attrRange, escapeAttr, HTML_NS, HTML_SPACE, isHtmlSpace, isUrlSpace, SVG_NS, trimWith, within, type Edit } from './html-source.js';
+import { attr, attrRange, escapeAttr, HTML_NS, HTML_SPACE, isHtmlSpace, isUrlSpace, MATHML_NS, SVG_NS, trimWith, within, type Edit } from './html-source.js';
 
 // `removed(offset)`: whether an element starting there was cut out, alone or inside another
-export type LinkCheck = { edits: Edit[]; delta: number; removed: (offset: number) => boolean } | { unsafe: 'srcdoc' | 'parse' | 'select' };
+export type LinkCheck = { edits: Edit[]; delta: number; removed: (offset: number) => boolean } | { unsafe: 'srcdoc' | 'parse' | 'select' | 'mathml' };
 
 const HINTS = new Set(['dns-prefetch', 'preconnect', 'prefetch', 'preload', 'modulepreload', 'prerender']);
 const REMOVED_EQUIV = new Set(['refresh', 'x-dns-prefetch-control']);
 const ANIMATIONS = new Set(['set', 'animate', 'animatetransform', 'animatemotion']);
 const LINK_ATTRS = new Set(['href', 'xlink:href', 'target']);
-const TARGET = ' target=_blank';
+// Quoted and followed by a space, so the source after it can't extend the value
+const TARGET = ' target="_blank" ';
 // A cut element leaves this behind, so the text on either side can't join into a tag
 const CUT = '<!---->';
 // parse5 drops nearly every tag inside <select>, but a customizable select renders them
@@ -29,6 +30,10 @@ export function linkEdits(html: string, bom: number, all: T.Element[]): LinkChec
     const isSvg = el.namespaceURI === SVG_NS;
     const tag = el.tagName;
     if (isHtml && tag === 'iframe' && attr(el, 'srcdoc') !== undefined) return { unsafe: 'srcdoc' };
+    // WebKit follows a MathML href and ignores its target
+    if (el.namespaceURI === MATHML_NS && [attr(el, 'href'), attr(el, 'xlink:href')].some((h) => h !== undefined && !trimWith(h, isUrlSpace).startsWith('#'))) {
+      return { unsafe: 'mathml' };
+    }
     let href: string | undefined;
     if (isHtml && (tag === 'a' || tag === 'area')) href = attr(el, 'target') === undefined ? undefined : attr(el, 'href');
     // <base target> doesn't reach an SVG <a>, so every one that leaves the page needs its own

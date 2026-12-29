@@ -24,7 +24,7 @@ const TYPES: Record<string, string> = {
 const MAX_TAGS = 20_000;
 
 // Why assets weren't inlined; with no html back, the page's links couldn't be checked either
-export type SkipReason = 'tags' | 'parse' | 'srcdoc' | 'select' | 'base' | 'policy' | 'charset' | 'escapes' | 'size' | 'encoding';
+export type SkipReason = 'tags' | 'parse' | 'srcdoc' | 'select' | 'mathml' | 'base' | 'policy' | 'charset' | 'escapes' | 'size' | 'encoding';
 
 const LISTED: Record<string, string[]> = {
   script: ['src'], iframe: ['src'], frame: ['src'], embed: ['src'], source: ['src', 'srcset'], video: ['src', 'poster'], audio: ['src'], track: ['src'],
@@ -120,16 +120,27 @@ export function inlineAssets(
   if (tooManyTags(html)) return { blocked: [], skipped: 'tags' };
   // Edits are spliced in by source offset; a BOM would make the parser drop the doctype, so it is parsed without one and kept
   const bom = html.startsWith('﻿') ? 1 : 0;
+  // Without scripting, as the viewer renders it, so <noscript> content is markup
+  const parseAll = (doc: string) => elements(parse(doc.slice(bom), { scriptingEnabled: false, sourceCodeLocationInfo: true }));
   let all: T.Element[];
   try {
-    // Without scripting, as the viewer renders it, so <noscript> content is markup
-    all = elements(parse(html.slice(bom), { scriptingEnabled: false, sourceCodeLocationInfo: true }));
+    all = parseAll(html);
   } catch {
     return { blocked: [], skipped: 'parse' };
   }
   const links = linkEdits(html, bom, all);
   if ('unsafe' in links) return { blocked: [], skipped: links.unsafe };
+  // A splice can make markup the parse above never saw, so the output is checked again and must need no link edits of its own
+  const settled = (out: string) => {
+    try {
+      const check = linkEdits(out, bom, parseAll(out));
+      return !('unsafe' in check) && check.edits.length === 0;
+    } catch {
+      return false;
+    }
+  };
   const linked = splice(html, links.edits);
+  if (links.edits.length && !settled(linked)) return { blocked: [], skipped: 'parse' };
   const linksOnly = (skipped: SkipReason) => ({ html: linked, blocked: [], skipped });
   if (!assets) return linksOnly('encoding');
   // Charged first, so assets get only the room the link edits leave
@@ -288,6 +299,7 @@ export function inlineAssets(
   if (Buffer.byteLength(spliced) > budget) return linksOnly('size');
   // The prescan reads the output, where an inlined sheet's text can now hold a label of its own; one the link edits pulled into reach is in the fallback too
   if (notUtf8(prescanLabels(spliced, bom)) && !notUtf8(prescanLabels(linked, bom))) return linksOnly('charset');
+  if (!settled(spliced)) return linksOnly('parse');
   return { html: spliced, blocked: [...blocked] };
 }
 

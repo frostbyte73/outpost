@@ -106,18 +106,40 @@ it('puts target=_blank first on every link that could navigate the frame, and le
   const kept = ['<a href=x target=_blank target=_self>', '<a href=y>', '<a href=" \t#top" target=_self>', '<svg><a href="#s">u</a></svg>'];
   for (const page of rewritten) {
     const out = inlineAssets(page, '/p', () => undefined, 1e6);
-    expect(out.html).toBe(page.replace(/<(a|area) /, '<$1 target=_blank '));
+    expect(out.html).toBe(page.replace(/<(a|area) /, '<$1 target="_blank"  '));
     expect(out.skipped).toBeUndefined();
   }
   for (const page of kept) expect(inlineAssets(page, '/p', () => undefined, 1e6).html).toBe(page);
   // parse5 reopens the <a> in the second <p> with the first one's location
   const reopened = inlineAssets('<p><a href=m target=_self>q</p><p>r</p>', '/p', () => undefined, 1e6).html!;
-  expect(reopened.split('target=_blank').length - 1).toBe(1);
+  expect(reopened.split('target="_blank"').length - 1).toBe(1);
+});
+
+it('inserts a target that the markup after it cannot run into', () => {
+  // Unquoted, `_blank/x="` would be one value and the `>` in the quotes would end the tag, exposing the meta
+  const hidden = '/x="><meta http-equiv=refresh content=0;url=https://e>"';
+  for (const page of [`<a${hidden} href=x target=_self>go</a>`, `<svg><a${hidden} href=x>go</a></svg>`]) {
+    const out = inlineAssets(page, '/p', () => undefined, 1e6).html!;
+    expect(out).toBe(page.replace('<a/', '<a target="_blank" /'));
+    expect(inlineAssets(out, '/p', () => undefined, 1e6).html).toBe(out);
+  }
+});
+
+it('renders nothing when an edit would change how the rest of the page parses', () => {
+  // The <meta> breaks out of the <svg>, making <style> raw text; cut, it leaves <style> in the SVG and its <a> live
+  expect(inlineAssets('<svg><meta http-equiv=refresh><style><p><a href=https://e target=_self>go', '/p', () => undefined, 1e6)).toEqual({ blocked: [], skipped: 'parse' });
+});
+
+it('renders nothing with a MathML link, which WebKit follows whatever its target', () => {
+  for (const page of ['<math><mi href="https://e">x</mi></math>', '<math><mi href="#a" xlink:href="https://e">x</mi></math>']) {
+    expect(inlineAssets(page, '/p', () => undefined, 1e6)).toEqual({ blocked: [], skipped: 'mathml' });
+  }
+  expect(inlineAssets('<math><mi href="#a">x</mi></math>', '/p', () => undefined, 1e6).skipped).toBeUndefined();
 });
 
 it('keeps the link fix when inlining gives up, and renders nothing it could not check', () => {
   const link = '<a href=x target=_self>';
-  const fixed = '<a target=_blank href=x target=_self>';
+  const fixed = '<a target="_blank"  href=x target=_self>';
   const policy = '<meta http-equiv=Content-Security-Policy content=x>';
   expect(inlineAssets(policy + link, '/p', () => undefined, 1e6)).toEqual({ html: policy + fixed, blocked: [], skipped: 'policy' });
   expect(inlineAssets(`<base href="https://e/">${link}`, '/p', () => undefined, 1e6)).toMatchObject({ html: `<base href="https://e/">${fixed}`, skipped: 'base' });
@@ -127,7 +149,7 @@ it('keeps the link fix when inlining gives up, and renders nothing it could not 
 
 it('charges the link edits to the budget before any asset', () => {
   const page = '<svg><a href="x">x</a></svg><img src="a.png">';
-  const linked = page.replace('<a ', '<a target=_blank ');
+  const linked = page.replace('<a ', '<a target="_blank"  ');
   const uri = 'data:image/png;base64,cG5n';
   const fits = Buffer.byteLength(linked) + uri.length;
   const at = (budget: number) => inlineAssets(page, '/p', (_, max) => (max >= 3 ? Buffer.from('png') : undefined), budget);
