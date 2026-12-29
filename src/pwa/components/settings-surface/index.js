@@ -34,6 +34,7 @@ import { renderPrReviews } from './pr-reviews.js';
 import { renderPreapprovalDefaults } from './preapprovals.js';
 import { renderImprover } from './improver.js';
 import { renderUpdates } from './updates.js';
+import { renderBackends } from './backends.js';
 import { updateStore, updateAvailable } from '../../state/update.js';
 import { apiFetch } from '../../net/backend.js';
 
@@ -420,6 +421,7 @@ const SECTION_RENDERERS = {
   // Push notifications sent before the rename still deep-link here.
   'claude-account': renderRuntimes,
   notifications: renderNotifications,
+  backends: renderBackends,
   tailscale: renderTailscale,
   updates: renderUpdates,
   health: renderHealth,

@@ -3179,13 +3179,15 @@ html[data-layout="mobile"] #header .mh-menu-item-danger { color: var(--danger); 
     /* Status toast — slim pill for transient feedback. Danger tone is the default (used by
        send-while-disconnected etc.); success tone for confirmation messages (clipboard
        copy etc.). Same slide-in chrome as the approval toast, but a single line of text
-       and no expandable section. Auto-dismisses in 3.5s. */
+       and no expandable section. Auto-dismisses in 3.5s. Kept off the composer, which it
+       usually reports on, and off a detail pane's title. */
     .status-toast {
       position: fixed;
-      top: calc(env(safe-area-inset-top) + var(--header-h, 56px) + 4px);
+      bottom: calc(env(safe-area-inset-bottom) + 3 * var(--gap-12));
+      pointer-events: none;
       left: 50%;
       width: min(360px, calc(100vw - 32px));
-      transform: translateX(-50%) translateY(-160%);
+      transform: translateX(-50%) translateY(160%);
       background: var(--bg-elev);
       border: 1px solid var(--danger);
       border-radius: var(--r-container);
@@ -3197,22 +3199,31 @@ html[data-layout="mobile"] #header .mh-menu-item-danger { color: var(--danger); 
       color: var(--danger);
       text-align: center;
       animation:
-        toast-in 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards,
-        toast-out 0.28s cubic-bezier(0.55, 0, 0.45, 0.95) 3.2s forwards;
+        toast-rise 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards,
+        toast-sink 0.28s cubic-bezier(0.55, 0, 0.45, 0.95) 3.2s forwards;
     }
     .status-toast.status-toast-success {
       border-color: var(--ok);
       box-shadow: 0 0 0 4px var(--ok-soft), var(--shadow-pop);
       color: var(--ok);
     }
-    /* Under the mobile header sits each list's filter input, so the phone toast rises from the bottom, above the FAB (86px + 52px). */
-    html[data-layout="mobile"] .status-toast {
-      top: auto;
-      bottom: calc(env(safe-area-inset-bottom) + 3 * var(--gap-12));
-      transform: translateX(-50%) translateY(160%);
+    html[data-layout="desktop"] .status-toast {
+      bottom: auto;
+      top: var(--gap-2);
+      right: var(--gap-6);
+      left: auto;
+      transform: translateX(120%);
       animation:
-        toast-rise 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards,
-        toast-sink 0.28s cubic-bezier(0.55, 0, 0.45, 0.95) 3.2s forwards;
+        toast-slide-in 0.28s cubic-bezier(0.32, 0.72, 0, 1) forwards,
+        toast-slide-out 0.28s cubic-bezier(0.55, 0, 0.45, 0.95) 3.2s forwards;
+    }
+    @keyframes toast-slide-in {
+      from { transform: translateX(120%); opacity: 0; }
+      to   { transform: none; opacity: 1; }
+    }
+    @keyframes toast-slide-out {
+      from { transform: none; opacity: 1; }
+      to   { transform: translateX(120%); opacity: 0; }
     }
     @keyframes toast-rise {
       from { transform: translateX(-50%) translateY(160%); opacity: 0; }

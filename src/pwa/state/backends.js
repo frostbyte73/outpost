@@ -16,8 +16,13 @@ export function servingId() {
   return typeof location !== 'undefined' ? location.origin : 'http://localhost';
 }
 
+// An IP literal has no meaningful first label: 127.0.0.1 would become "127".
+const IP_HOST = /^(\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])$/i;
+
 function defaultName(origin) {
-  return new URL(origin).hostname.split('.')[0] || origin;
+  const { hostname } = new URL(origin);
+  if (IP_HOST.test(hostname)) return hostname;
+  return hostname.split('.')[0] || origin;
 }
 
 function cleanName(name, origin) {
@@ -48,11 +53,22 @@ function load() {
 
 const store = createStore(load());
 
+const serialize = (list) => JSON.stringify(list.map(({ origin, name }) => ({ origin, name })));
+
 store.subscribe(({ list }) => {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(list.map(({ origin, name }) => ({ origin, name }))));
+    localStorage.setItem(STORAGE_KEY, serialize(list));
   } catch { /* localStorage full or blocked */ }
 });
+
+// Every set rewrites the whole list, so a window holding a stale copy would erase another window's edit.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== null && e.key !== STORAGE_KEY) return;
+    const next = load();
+    if (serialize(next.list) !== serialize(store.get().list)) store.set(next);
+  });
+}
 
 export function getBackend(id) {
   return store.get().list.find((b) => b.id === id) ?? null;

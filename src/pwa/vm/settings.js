@@ -4,6 +4,7 @@
 // pushed screens in P3 (D2).
 
 import { KEYMAP_COMMANDS, DEFAULT_BINDINGS } from '../state/keymap-commands.js';
+import { relPast } from '../utils/formatting.js';
 
 export const SETTINGS_SECTIONS = [
   {
@@ -31,6 +32,7 @@ export const SETTINGS_SECTIONS = [
   {
     label: 'Daemon',
     items: [
+      { key: 'backends', label: 'Backends', icon: '⧉' },
       { key: 'tailscale', label: 'Tailscale', icon: '⬡' },
       { key: 'updates', label: 'Updates', icon: '⇡' },
       { key: 'health', label: 'Health & logs', icon: '◔' },
@@ -270,4 +272,44 @@ export function updateStatusLine(s) {
   if (s.blocked) return `Can't update: ${s.blocked}`;
   if (s.behind > 0) return `${plural(s.behind, 'commit')} behind — ${s.latestSubject}`;
   return 'Up to date';
+}
+
+// ── Backends ────────────────────────────────────────────────────────────
+
+const ORIGIN_EXAMPLE = 'https://work-laptop.tail1234.ts.net';
+
+export function parseBackendOrigin(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return { error: `Enter an origin, e.g. ${ORIGIN_EXAMPLE}` };
+  let url;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(s) ? s : `https://${s}`);
+  } catch {
+    return { error: `Not a valid origin, e.g. ${ORIGIN_EXAMPLE}` };
+  }
+  if (url.protocol !== 'https:') return { error: 'Use an https:// origin. Outpost daemons serve the tailnet over https.' };
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
+    return { error: `Use just the origin, e.g. ${ORIGIN_EXAMPLE}` };
+  }
+  return { origin: url.origin };
+}
+
+const CONN_LABEL = { connected: ['Connected', 'ok'], failed: ['Offline', 'danger'] };
+
+// connById maps each backend id to its conn snapshot ({ notify, lastSeenAt }).
+export function backendRows(list, connById, now = Date.now()) {
+  return list.map((b) => {
+    const c = connById[b.id] ?? {};
+    const [stateLabel, tone] = CONN_LABEL[c.notify] ?? ['Connecting', 'warn'];
+    // lastSeenAt lives only in memory, so its absence says nothing about before this page loaded.
+    const lastSeenLabel = c.notify !== 'connected' && c.lastSeenAt ? `Last seen ${relPast(c.lastSeenAt, now)}` : null;
+    return { id: b.id, name: b.name, origin: b.origin, serving: b.serving, removable: !b.serving, stateLabel, tone, lastSeenLabel };
+  });
+}
+
+export function peerOriginHint(servingOrigin) {
+  return {
+    envLine: `OUTPOST_PEER_ORIGINS=${servingOrigin}`,
+    restart: 'launchctl kickstart -k gui/$UID/local.outpost.$USER',
+  };
 }

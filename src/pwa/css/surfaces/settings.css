@@ -334,6 +334,49 @@ html[data-layout="mobile"] .settings-preapprovals-legend dd { margin-bottom: 8px
 /* Base look comes from .o-btn.o-btn--default (index.js). */
 .settings-add-project { margin-top: var(--gap-3); }
 
+/* ── Backends ─────────────────────────────────────────────────────────── */
+.settings-backend-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "main state actions";
+  gap: var(--gap-2) var(--gap-3);
+}
+html[data-layout="mobile"] .settings-backend-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "main actions" "state state";
+}
+.settings-backend-main { grid-area: main; min-width: 0; }
+.settings-backend-actions { grid-area: actions; display: flex; align-items: center; gap: var(--gap-2); }
+html[data-layout="mobile"] .settings-backend-actions { align-self: start; }
+.settings-row.settings-backend-submit { justify-content: flex-end; }
+.settings-backend-name { color: var(--text); font-size: 14px; font-weight: 500; }
+.settings-backend-origin { font-family: var(--font-mono); color: var(--text-mute); overflow-wrap: anywhere; }
+.settings-backend-state { grid-area: state; display: flex; align-items: center; gap: var(--gap-2); flex-wrap: wrap; }
+.settings-backend-seen { color: var(--text-mute); font-variant-numeric: tabular-nums; }
+/* A name is prose, not machine truth — undo the numeric field's mono face. */
+.settings-row-input.settings-backend-rename,
+.settings-row-input.settings-backend-name-input { font-family: var(--font-body); }
+.settings-row-input.settings-backend-rename { width: 100%; text-align: left; }
+.settings-backend-add .settings-row + .settings-row { margin-top: var(--gap-2); }
+.settings-backend-add .settings-row-label { flex: 0 0 4em; }
+.settings-backend-hint pre {
+  margin: var(--gap-2) 0 0;
+  padding: var(--gap-2) var(--gap-3);
+  background: var(--bg-elev-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  /* These lines get retyped on another machine, so scroll rather than break inside a value. */
+  white-space: pre;
+  overflow-x: auto;
+}
+/* The hint is the instruction the whole flow exists to deliver; --text-dim, and --text-mute in some dark themes, fail AA. */
+.settings-backend-hint .settings-note { color: var(--text); }
+.settings-backend-hint .settings-row { margin-top: var(--gap-3); gap: var(--gap-2); }
+.settings-backend-error { color: var(--danger); }
+.settings-backend-added { color: var(--ok); }
+
 /* ── MCP connections ──────────────────────────────────────────────────── */
 /* Base look comes from .o-btn.o-btn--default (index.js). */
 .settings-refresh-btn { margin-bottom: var(--gap-3); }
