@@ -14,7 +14,7 @@
     "alwaysAllowPathPatterns": []
   },
   "read": {
-    "description": "Local file reads and git-read-only commands (Read/Glob/Grep/LS, ls/cat/rg/find, git status/log/diff/show/blame/branch/fetch/submodule status, sed restricted to a line-range print, from a file or from stdin). Also outpost-screenshot, a daemon-owned tool in <runtimeDir>/bin, pinned to an http(s)://localhost|127.0.0.1|[::1] URL and a /tmp/<name>.png output; the tool itself holds every request, redirect hop and WebSocket to the captured page's origin and allows only GET/HEAD (see docs/design/permissions.md). Also outpost-ux-probe, the same daemon-owned lockdown and the same local-URL pin with no output operand, printing axe WCAG 2.2 AA and keyboard-walk (2.1.2 trap, 2.4.7 focus-visible) findings as JSON.",
+    "description": "Local file reads and git-read-only commands (Read/Glob/Grep/LS, ls/cat/rg/find, git status/log/diff/show/blame/branch/fetch/submodule status, sed restricted to a print of line-number, $ or /regex/ ranges (no / or \\ inside the regex, so its end can't be escaped and no command can follow it), from a file or from stdin; readlink/test/tr and git rev-list). Also outpost-screenshot, a daemon-owned tool in <runtimeDir>/bin, pinned to an http(s)://localhost|127.0.0.1|[::1] URL and a /tmp/<name>.png output; the tool itself holds every request, redirect hop and WebSocket to the captured page's origin and allows only GET/HEAD (see docs/design/permissions.md). Also outpost-ux-probe, the same daemon-owned lockdown and the same local-URL pin with no output operand, printing axe WCAG 2.2 AA and keyboard-walk (2.1.2 trap, 2.4.7 focus-visible) findings as JSON.",
     "alwaysAllow": [
       "Read",
       "Glob",
@@ -23,13 +23,14 @@
       "NotebookRead"
     ],
     "alwaysAllowBashPatterns": [
-      "^(ls|head|tail|file|wc|stat|du|pwd|whoami|date|printenv|which|type|echo|printf|tree|sort|uniq|cut|comm|diff|cmp|column|basename|dirname|realpath|nl|xxd|od)(\\s|$)",
-      "^git (-C [^-\\s]\\S* )?(status|log|diff|show|blame|branch|remote -v|remote get-url|config --get|fetch|rev-parse|merge-base|ls-files|ls-tree|cat-file|describe|shortlog|show-ref|grep|tag -l|stash list|worktree list|submodule status|submodule summary)(\\s|$)",
+      "^(ls|head|tail|file|wc|stat|du|pwd|whoami|date|printenv|which|type|echo|printf|tree|sort|uniq|cut|comm|diff|cmp|column|basename|dirname|realpath|nl|xxd|od|readlink|tr|col|test|\\[)(\\s|$)",
+      "^git (-C [^-\\s]\\S* )?(status|log|diff|show|blame|branch|remote -v|remote get-url|config --get|fetch|rev-parse|rev-list|merge-base|ls-files|ls-tree|cat-file|describe|shortlog|show-ref|grep|tag -l|stash list|worktree list|submodule status|submodule summary)(\\s|$)",
       "^(rg|grep)(\\s|$)",
       "^find(\\s|$)",
-      "^sed -n[ \\t]+(?:'[0-9]+(?:,[0-9]+)?p(?:;[0-9]+(?:,[0-9]+)?p)*'|\"[0-9]+(?:,[0-9]+)?p(?:;[0-9]+(?:,[0-9]+)?p)*\"|[0-9]+(?:,[0-9]+)?p)(?:[ \\t]+[^-\\s]\\S*)?[ \\t]*$",
+      "^sed -n[ \\t]+(?:'(?:[0-9]+|\\$|/[^'/\\\\\\n]*/)(?:,(?:[0-9]+|\\$|/[^'/\\\\\\n]*/))?p(?:;(?:[0-9]+|\\$|/[^'/\\\\\\n]*/)(?:,(?:[0-9]+|\\$|/[^'/\\\\\\n]*/))?p)*'|\"[0-9]+(?:,[0-9]+)?p(?:;[0-9]+(?:,[0-9]+)?p)*\"|[0-9]+(?:,[0-9]+)?p)(?:[ \\t]+[^-\\s]\\S*)?[ \\t]*$",
       "^outpost-screenshot(?:[ \\t]+(?:--width[ \\t]+[0-9]{2,5}|--height[ \\t]+[0-9]{2,5}|--color-scheme[ \\t]+(?:light|dark)|--full-page))*[ \\t]+(?:'https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^'\\s]*)?'|\"https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^\"\\s$`\\\\]*)?\"|https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/=+,:@-]*)?)(?:[ \\t]+/tmp/[A-Za-z0-9_-][A-Za-z0-9._-]*\\.png)?[ \\t]*$",
-      "^outpost-ux-probe(?:[ \\t]+(?:--width[ \\t]+[0-9]{2,5}|--height[ \\t]+[0-9]{2,5}|--color-scheme[ \\t]+(?:light|dark)))*[ \\t]+(?:'https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^'\\s]*)?'|\"https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^\"\\s$`\\\\]*)?\"|https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/=+,:@-]*)?)[ \\t]*$"
+      "^outpost-ux-probe(?:[ \\t]+(?:--width[ \\t]+[0-9]{2,5}|--height[ \\t]+[0-9]{2,5}|--color-scheme[ \\t]+(?:light|dark)))*[ \\t]+(?:'https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^'\\s]*)?'|\"https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[^\"\\s$`\\\\]*)?\"|https?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/=+,:@-]*)?)[ \\t]*$",
+      "^(?:node|npm) --version$"
     ],
     "alwaysAllowMcpPatterns": [],
     "alwaysAllowPathPatterns": []
@@ -61,12 +62,15 @@
     "alwaysAllowPathPatterns": []
   },
   "edit": {
-    "description": "Local writes, dependency manifests, and test runners: Edit/Write/MultiEdit scoped to /tmp/, npm/yarn/pnpm/go/pytest/cargo/turbo, the dependency-manifest commands a bump needs in each ecosystem it's evidenced for — Go (go get, go mod tidy/download, go mod edit with flags only), Rust (cargo add/remove/update), Python via uv (uv add/remove/lock/sync). Those last two allow no operand containing a path separator, which is what confines them to the manifest in their own cwd: every escape (--manifest-path, --project, --target-dir, -C/--directory) needs one. go generate/run, cargo run/install, uv run, and uv pip/tool install stay denied — they execute code or install machine-wide. Bare pip is absent by design: with no venv it writes machine-wide site-packages. mage limited to its two evidenced targets, npx limited to the one evidenced typecheck invocation, docker limited to a status check, local git as an anchored whitelist (git rebase <ref> with no --exec/-x, git checkout -- <path>, git merge <ref>/--abort, git add -A/<path>, git submodule update, git update-index --cacheinfo pinned to mode 160000 so it can only move a submodule gitlink and never stage arbitrary blob content — no -C <path> prefix, no stash/reset/restore/cherry-pick/revert/clean/switch/apply/mv/rm, no submodule foreach/add/deinit/set-url; none evidenced by any edit-inheriting SKILL.md, see permission-group-edit-ceiling.test.ts). node/tsx/vitest/jest/playwright/eslint/prettier/make dropped as bare grants — none had evidenced direct use, and a bare npx/make can't be anchored safely (the danger is in the target, not the command line); see permission-group-edit.test.ts.",
+    "description": "Local writes, dependency manifests, and test runners: Edit/Write/MultiEdit scoped to /tmp/, npm/yarn/pnpm/go/pytest/cargo/turbo, the dependency-manifest commands a bump needs in each ecosystem it's evidenced for — Go (go get, go mod tidy/download, go mod edit with flags only), Rust (cargo add/remove/update), Python via uv (uv add/remove/lock/sync). Those last two allow no operand containing a path separator, which is what confines them to the manifest in their own cwd: every escape (--manifest-path, --project, --target-dir, -C/--directory) needs one. go generate/run, cargo run/install, uv run, and uv pip/tool install stay denied — they execute code or install machine-wide. Bare pip is absent by design: with no venv it writes machine-wide site-packages. mage limited to its two evidenced targets, the typecheck as npx tsc --noEmit (or its node_modules/.bin/tsc and npm exec spellings), a project's own fitness checks (sh|bash scripts/fitness/<name>.sh — no more than npm run already grants), docker limited to a status check, local git as an anchored whitelist (git rebase <ref> with no --exec/-x, git checkout -- <path>, git merge <ref>/--abort, git add -A/<path>, git submodule update, git update-index --cacheinfo pinned to mode 160000 so it can only move a submodule gitlink and never stage arbitrary blob content — no -C <path> prefix, no stash/reset/restore/cherry-pick/revert/clean/switch/apply/mv/rm, no submodule foreach/add/deinit/set-url; none evidenced by any edit-inheriting SKILL.md, see permission-group-edit-ceiling.test.ts). node/tsx/vitest/jest/playwright/eslint/prettier/make dropped as bare grants — none had evidenced direct use, and a bare npx/make can't be anchored safely (the danger is in the target, not the command line); see permission-group-edit.test.ts.",
     "alwaysAllow": [],
     "alwaysAllowBashPatterns": [
       "^mage$",
       "^mage proto$",
       "^npx tsc --noEmit$",
+      "^node_modules/\\.bin/tsc --noEmit$",
+      "^npm exec -- tsc --noEmit$",
+      "^(?:ba)?sh scripts/fitness/[A-Za-z0-9_-][A-Za-z0-9._-]*\\.sh$",
       "^npm (test|run|install|ci)(\\s|$)",
       "^(yarn|pnpm) (install|run|test|add|remove|lint|format)(\\s|$)",
       "^go (test|build|vet)(\\s|$)",

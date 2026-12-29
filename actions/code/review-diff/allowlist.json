@@ -1,6 +1,13 @@
 {
-  "alwaysAllow": ["Agent"],
-  "alwaysAllowBashPatterns": [],
+  "alwaysAllow": [
+    "Agent",
+    "SendMessage"
+  ],
+  "alwaysAllowBashPatterns": [
+    "^cd(\\s|$)"
+  ],
   "alwaysAllowMcpPatterns": [],
-  "alwaysAllowPathPatterns": []
+  "alwaysAllowPathPatterns": [
+    "Write:^/tmp/"
+  ]
 }

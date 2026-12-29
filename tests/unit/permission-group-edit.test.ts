@@ -150,3 +150,29 @@ describe('the edit group still survives its own editor with interpreters anchore
     expect(r.ok === false ? r.error : 'ok').toBe('ok');
   });
 });
+
+// Implementers typecheck in whichever spelling the repo's docs use and run the fitness
+// checks arch.design writes under scripts/fitness/. Neither reaches further than `npm run`,
+// which this group already grants; both were denied mid-step.
+describe('the edit group and typecheck / fitness spellings', () => {
+  it('allows the other tsc spellings and a fitness script by name', () => {
+    for (const c of [
+      'node_modules/.bin/tsc --noEmit',
+      'npm exec -- tsc --noEmit',
+      'sh scripts/fitness/decision-sequence.sh',
+      'bash scripts/fitness/module-size.sh',
+    ]) expect(allows(c), c).toBe(true);
+  });
+
+  it('admits no other script, path or argument', () => {
+    for (const c of [
+      'node_modules/.bin/tsc -p /etc',
+      'npm exec -- tsc --noEmit --outDir /x',
+      'npm exec -- other',
+      'sh scripts/fitness/../../evil.sh',
+      'bash /tmp/x.sh',
+      'sh scripts/fitness/a.sh --flag',
+      'bash -c id',
+    ]) expect(allows(c), c).toBe(false);
+  });
+});

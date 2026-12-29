@@ -270,9 +270,9 @@ const CWD_CHANGERS = new Set(['cd', 'pushd', 'popd']);
 //
 // A `cd` anywhere in the same command moves the cwd somewhere the checker can't follow (each
 // clause shares one shell), so the base drops away and relative operands go back to denying.
-// No group grants `cd` today, which makes such a command dead at the pattern check anyway —
-// but the denial-suggestion machinery offers `^cd(\s|$)` as a one-click grant, so the day it
-// is taken must not silently re-point every relative path at another repo.
+// Read-only actions grant `cd` in their own allowlist.json, and the denial-suggestion
+// machinery offers `^cd(\s|$)` as a one-click grant, so taking it must not silently re-point
+// every relative path at another repo.
 function relativeBase(clauses: ShellClause[], sessionWorktreePath?: string): string | undefined {
   if (!sessionWorktreePath) return undefined;
   for (const c of clauses) {

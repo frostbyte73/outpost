@@ -121,3 +121,53 @@ describe('the read group and git submodule', () => {
     ]) expect(allows(c), c).toBe(false);
   });
 });
+
+// A section of a markdown file is found by its heading, not its line numbers, so actions
+// reached for `/^## Tests/,/^## /p` and were denied dozens of times a job. The regex slot
+// admits no `/`, so the address can't end early and leave room for a `w` or `e` command.
+describe('the read group and sed with $ and /regex/ addresses', () => {
+  it('allows heading-to-heading and to-end prints', () => {
+    for (const c of [
+      "sed -n '/^## Tests/,/^## /p' ~/.outpost/actions/SHARED-style.md",
+      "sed -n '/^### Proposed ADR/,$p'",
+      "sed -n '142,$p' docs/x.sql",
+      "sed -n '/^syntax/,$p;1,3p' f",
+    ]) expect(allows(c), c).toBe(true);
+  });
+
+  it('still admits no write, exec or substitution riding in the regex slot', () => {
+    for (const c of [
+      "sed -n '/a/w /etc/passwd'",
+      "sed -n '/a/,/b/w /tmp/x'",
+      "sed -n '/a/,/b/p;/c/e id'",
+      "sed -n '/a/w x/,/b/p'",
+      "sed -n '/a/,/b/s/x/y/ep'",
+      'sed -n "/a/,$p" f',
+      "sed -n '/a/,/b/p' a b",
+      // `\/` is a literal slash to sed, so the address would end one `/` later than the
+      // rule thinks and the tail would run as a command.
+      "sed -n '/a\\/,/w out/p' f",
+      "sed -n '/^\\|\\/,/e id #/p' f",
+      "sed -n '/a\\/p;/e id #/p' f",
+    ]) expect(allows(c), c).toBe(false);
+  });
+});
+
+describe('the read group and small read-only verbs', () => {
+  it('allows readlink, test, tr, git rev-list and version probes', () => {
+    for (const c of [
+      'readlink /Users/x/.claude/skills/code.implement',
+      'test -n "$OUTPOST_ENVELOPE"',
+      '[ -n "$OUTPOST_ENVELOPE" ]',
+      "sort -u | tr '\\n' ' '",
+      'git rev-list --count HEAD..origin/main',
+      'git -C /repo rev-list --left-right --count HEAD...origin/main',
+      'node --version',
+    ]) expect(allows(c), c).toBe(true);
+  });
+
+  it('does not admit man, whose -P runs any pager command', () => {
+    expect(allows("man -P 'sh -c id' ls")).toBe(false);
+    expect(allows('node -e 1')).toBe(false);
+  });
+});
