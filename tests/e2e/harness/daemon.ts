@@ -89,6 +89,8 @@ export interface DaemonHandle {
   stop(): Promise<void>;
   // SIGKILL: a crash, with no shutdown path run.
   kill(): Promise<void>;
+  // Same ports, runtimeDir and cert, so a client that knew the old daemon reconnects to this one.
+  restart(): Promise<void>;
 }
 
 // Mirrors how claude code sanitizes a cwd into a project-dir name:
@@ -235,26 +237,30 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
         OUTPOST_HTTPS_PORT: String(httpsPort),
       };
 
-  // The daemon itself, not npx: a SIGKILL has to land on it, and npx can't relay one.
-  const proc = spawn(process.execPath, ['--import', 'tsx', 'src/daemon.ts'], { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
-  const stderrBuf = { value: '' };
-  proc.stderr?.setEncoding('utf8');
-  proc.stderr?.on('data', (c: string) => {
-    stderrBuf.value += c;
-    if (process.env.OUTPOST_TEST_VERBOSE) process.stderr.write(`[daemon stderr] ${c}`);
-  });
-  if (process.env.OUTPOST_TEST_VERBOSE) {
-    proc.stdout?.on('data', (c: Buffer | string) => {
-      process.stderr.write(`[daemon stdout] ${c.toString()}`);
+  const launch = async (): Promise<ChildProcess> => {
+    // The daemon itself, not npx: a SIGKILL has to land on it, and npx can't relay one.
+    const child = spawn(process.execPath, ['--import', 'tsx', 'src/daemon.ts'], { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stderrBuf = { value: '' };
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (c: string) => {
+      stderrBuf.value += c;
+      if (process.env.OUTPOST_TEST_VERBOSE) process.stderr.write(`[daemon stderr] ${c}`);
     });
-  }
+    if (process.env.OUTPOST_TEST_VERBOSE) {
+      child.stdout?.on('data', (c: Buffer | string) => {
+        process.stderr.write(`[daemon stdout] ${c.toString()}`);
+      });
+    }
+    try {
+      await waitForListening(child, stderrBuf);
+    } catch (e) {
+      child.kill('SIGTERM');
+      throw e;
+    }
+    return child;
+  };
 
-  try {
-    await waitForListening(proc, stderrBuf);
-  } catch (e) {
-    proc.kill('SIGTERM');
-    throw e;
-  }
+  let proc = await launch();
 
   const signal = async (sig: NodeJS.Signals) => {
     if (proc.exitCode !== null || proc.signalCode !== null) return;
@@ -267,7 +273,7 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
     baseUrl: opts.localhostOnly
       ? `http://127.0.0.1:${httpPort}`
       : `https://${host}:${httpsPort}`,
-    process: proc,
+    get process() { return proc; },
     runtimeDir,
     projectsRoot,
     certPath,
@@ -275,5 +281,9 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
     port: opts.localhostOnly ? httpPort : httpsPort,
     stop: () => signal('SIGTERM'),
     kill: () => signal('SIGKILL'),
+    async restart() {
+      await signal('SIGTERM');
+      proc = await launch();
+    },
   };
 }

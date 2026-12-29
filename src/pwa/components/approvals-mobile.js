@@ -19,7 +19,9 @@ import { askApprovalCardHtml } from './ask-flow.js';
 import { restoredNoteHtml } from './ask-card.js';
 import { confirmInSheet } from './sheet-utils.js';
 import { openAgentsForSession, openSession } from '../app-bridge.js';
-import { apiFetch } from '../net/backend.js';
+import { apiFetch, offlineMessage } from '../net/backend.js';
+import { backendReadOnly } from '../state/conn.js';
+import { getBackend } from '../state/backends.js';
 
 let _deps = {
   showStatusToast: () => {},
@@ -173,6 +175,7 @@ export async function confirmSuggestion(approval, scope, button) {
   const suggestion = approval?.suggestion;
   if (!suggestion) return;
   const backendId = workspace.get().activeId;
+  if (refuseReadOnly(backendId)) return;
   if (button) button.disabled = true;
   try {
     const r = await apiFetch('/api/allowlist/rules', {
@@ -185,7 +188,10 @@ export async function confirmSuggestion(approval, scope, button) {
       }),
     });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    sendApprovalDecide({ approvalId: approval.approvalId, decision: 'allow' }, backendId);
+    // A false from sendApprovalDecide can also mean queued; only a refusal (the backend dropped mid-POST) re-arms the card.
+    if (!sendApprovalDecide({ approvalId: approval.approvalId, decision: 'allow' }, backendId) && refuseReadOnly(backendId)) {
+      if (button) button.disabled = false;
+    }
   } catch (e) {
     console.error('promotion failed', e);
     if (button) button.disabled = false;
@@ -204,6 +210,7 @@ export async function alwaysAllowAndApprove(approvalId, toolName, toolInput) {
     return;
   }
   const backendId = workspace.get().activeId;
+  if (refuseReadOnly(backendId)) return;
   const ok = await confirmInSheet({
     title: 'Always allow this?',
     body: `Future tool calls matching “${suggested.label}” will be auto-approved without prompting. Saved to the allowlist on disk.`,
@@ -302,8 +309,10 @@ export function showApprovalToast(a) {
 // Send an approval decision over the most reliable channel available.
 // Notifications WS is preferred — it survives iOS backgrounding and is the
 // channel that delivered the approval_pending. If both WSs are down, queue
-// the decide for flush when the notifications WS next opens.
+// the decide for flush when the notifications WS next opens — unless the backend
+// is read-only, where a decision queued while it sleeps would land long after.
 export function sendApprovalDecide(payload, backendId = workspace.get().activeId) {
+  if (backendReadOnly(backendId)) return false;
   const wire = JSON.stringify({ type: 'approval_decide', ...payload });
   if (sendOnNotifyWs(wire, backendId)) return true;
   const sid = sessions.get().currentSessionId;
@@ -345,11 +354,20 @@ export function submitRejectWithNote(id) {
   const live = ta instanceof HTMLTextAreaElement ? ta.value : null;
   const draft = live != null ? live : (approvals.get().rejectionDrafts.get(id) || '');
   const reason = draft.trim() || undefined;
+  if (refuseReadOnly()) return;
   approvals.clearRejectionDraft(id);
   decideApproval(id, 'deny', reason);
 }
 
+// Checked before anything is cleared or marked decided, so a refusal leaves the card exactly as the user left it.
+function refuseReadOnly(backendId = workspace.get().activeId) {
+  if (!backendReadOnly(backendId)) return false;
+  _deps.showStatusToast(offlineMessage(getBackend(backendId)));
+  return true;
+}
+
 export function decideApproval(id, decision, reason, backendId = workspace.get().activeId) {
+  if (refuseReadOnly(backendId)) return;
   const A = approvals.forBackend(backendId) ?? approvals;
   // For denials, capture the transcript stamp before removePending wipes the
   // approval — the tool_use tile needs { decision: 'deny', rejectReason } to

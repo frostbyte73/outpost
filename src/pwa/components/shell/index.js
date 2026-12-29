@@ -32,7 +32,8 @@ export function mountShell(root) {
   if (mounted) return;
   mounted = true;
 
-  stashedNodes = [...root.childNodes];
+  // The staleness bar belongs to both layouts, so it stays mounted above the shell.
+  stashedNodes = [...root.childNodes].filter((n) => n.id !== 'staleness');
   for (const n of stashedNodes) root.removeChild(n);
 
   const body = document.createElement('div');
@@ -65,9 +66,14 @@ export function unmountShell(root) {
   try { unmountFrame?.(); } catch { /* ignore */ }
   unmountRail = null; unmountSidebar = null; unmountFrame = null;
 
-  root.textContent = '';
+  const bar = root.querySelector(':scope > #staleness');
+  for (const n of [...root.childNodes]) if (n !== bar) root.removeChild(n);
   if (stashedNodes) {
-    for (const n of stashedNodes) root.appendChild(n);
+    // Back where they were: #header above the bar, #root below it.
+    for (const n of stashedNodes) {
+      if (bar && n.id === 'header') root.insertBefore(n, bar);
+      else root.appendChild(n);
+    }
     stashedNodes = null;
   }
 }

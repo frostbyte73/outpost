@@ -10,13 +10,14 @@ import {
   getSessionWs,
 } from './components/session-view/session-ws.js';
 import { conn } from './state/conn.js';
+import { isReadOnly } from './vm/workspaces.js';
+import { mountStalenessBar } from './components/staleness-bar/index.js';
 import { workspace } from './state/workspace.js';
 import { getBackend } from './state/backends.js';
-import { apiFetch } from './net/backend.js';
+import { apiFetch, offlineMessage } from './net/backend.js';
 import {
   openNotifyWs,
   installNotifyHandlers,
-  forceReconnectNotifyWs,
   sendOnNotifyWs,
   notifyWsReadyState,
 } from './state/notify-ws.js';
@@ -652,6 +653,7 @@ function updateConnIndicator() {
   const prev = state.connState;
   state.connState = next;
   document.documentElement.setAttribute('data-conn', next);
+  document.documentElement.toggleAttribute('data-readonly', isReadOnly(c));
 
   if ((prev === 'failed') !== (next === 'failed')) {
     if (inSession) renderSession();
@@ -659,10 +661,25 @@ function updateConnIndicator() {
   }
 }
 conn.subscribe(updateConnIndicator);
+mountStalenessBar(document.getElementById('staleness'));
 
+// pointer-events:none stops a pointer, not keys or a scripted .click(), so those are refused here for the same controls.
+function refuseInertControl(e) {
+  if (!document.documentElement.hasAttribute('data-readonly')) return;
+  const control = e.target instanceof Element ? e.target.closest('button, [role="button"]') : null;
+  if (!control || getComputedStyle(control).pointerEvents !== 'none') return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.type !== 'keyup') showStatusToast(offlineMessage(getBackend(workspace.get().activeId)));
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') refuseInertControl(e); }, { capture: true });
+document.addEventListener('keyup', (e) => { if (e.key === ' ') refuseInertControl(e); }, { capture: true });
+document.addEventListener('click', refuseInertControl, { capture: true });
+
+// Notify sockets that are still open are left alone: tearing one down marks a healthy backend read-only until it reopens.
 function forceReconnect() {
   forceReconnectSessionWs();
-  forceReconnectNotifyWs();
+  openNotifyWs();
 }
 
 // idempotent — notification WS and session WS seed Ask tiles in either order.

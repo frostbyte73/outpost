@@ -1,11 +1,25 @@
 // Workspace rail: one item per registered backend, with its connection and what waits on you there. Zero DOM.
 
 import { cockpitInbox } from './cockpit.js';
+import { relPast } from '../utils/formatting.js';
 
 export function connectionOf(notify) {
   if (notify === 'connected') return 'connected';
   if (notify === 'failed') return 'offline';
   return 'reconnecting';
+}
+
+// A backend still making its first connect isn't read-only: nothing was seen yet, and boot-time writes must go through.
+export function isReadOnly(snap) {
+  if (!snap || snap.notify === 'connected') return false;
+  return snap.lastSeenAt != null || snap.notify === 'failed';
+}
+
+// Named, because the bar spans the whole window and the rail beside it lists the backends that are fine.
+export function stalenessLabel(snap, name, now = Date.now()) {
+  if (!isReadOnly(snap)) return null;
+  const head = `${name} ${snap.notify === 'failed' ? 'offline' : 'reconnecting'}`;
+  return snap.lastSeenAt != null ? `${head} · last seen ${relPast(snap.lastSeenAt, now)}` : head;
 }
 
 // What waits on you in one backend: its cockpit inbox's decide and broken items.

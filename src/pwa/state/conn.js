@@ -1,5 +1,6 @@
 import { createStore } from './create-store.js';
 import { perBackend } from './workspace.js';
+import { isReadOnly } from '../vm/workspaces.js';
 
 // Connection state for the two WebSocket channels, per backend:
 //   session — one or more `/ws/sessions/<id>` sockets, managed by session-ws.js
@@ -32,3 +33,7 @@ function createConnStore() {
 }
 
 export const conn = perBackend(createConnStore);
+
+export function backendReadOnly(id) {
+  return isReadOnly(conn.forBackend(id)?.get());
+}

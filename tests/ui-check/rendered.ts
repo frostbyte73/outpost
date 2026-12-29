@@ -90,7 +90,8 @@ export function overflowScan(): Raw[] {
   for (const el of document.body.querySelectorAll<HTMLElement>(controls)) {
     // checkVisibility also sees a closed <details> body and an ancestor at opacity 0.
     if (!visible(el) || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) continue;
-    if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true') continue;
+    // pointer-events:none is how a read-only workspace parks its write controls; elementFromPoint then sees past them.
+    if ((el as HTMLButtonElement).disabled || el.getAttribute('aria-disabled') === 'true' || getComputedStyle(el).pointerEvents === 'none') continue;
     if (el.closest('[inert], [aria-hidden="true"]')) continue;
     const r = el.getBoundingClientRect();
     // Partly off-screen only: a closed off-canvas drawer sits wholly outside.

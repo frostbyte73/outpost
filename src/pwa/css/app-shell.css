@@ -39,3 +39,45 @@
       animation: pulse var(--pulse) ease-in-out infinite;
       transition: background var(--dur-1) var(--ease);
     }
+
+/* ───── Staleness bar ─────────────────────────────────────────── */
+/* The active backend dropped off; its workspace shows the cached snapshot, read-only. */
+.o-stale {
+  flex: none;
+  padding: var(--gap-2) var(--gap-4);
+  border-left: 3px solid var(--warn);
+  border-bottom: 1px solid var(--line);
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.o-stale[hidden] { display: none; }
+/* #app outranks shell-desktop.css's one-row .app grid whichever stylesheet loads last. */
+html[data-layout="desktop"] #app.app { grid-template-rows: auto 1fr; }
+html[data-layout="desktop"] #app > .o-stale { grid-row: 1; }
+html[data-layout="desktop"] #app > .o-shell-body { grid-row: 2; }
+
+/* ───── Read-only workspace ───────────────────────────────────── */
+/* Write controls only (app.js also refuses keys and scripted clicks on them); reads, navigation and Stop stay live. */
+html[data-readonly] :is(
+  .o-btn--primary, .o-btn--danger,
+  [data-orc-action]:not([data-orc-action="toggle-gate-feedback"]),
+  .approval-actions button, .approval-reject-form :is(button, textarea), .ask-send,
+  .sv-composer, .sv-composer-row button, .thread-composer, .replan-composer,
+  .sv-mode-select, .mode-popover-item,
+  .p-launch-btn, .sched-approve-github,
+  .m-fab, [data-ckb-new], .ckb-add-col, [data-queue-action]
+):not([class*="settings-backend"] *, .sv-stop, [data-job-action="toggle-edit-plan"], [data-diff-action="review"], [data-action="run-now"]) {
+  pointer-events: none;
+  opacity: .45;
+}
+/* A dimmed accent still reads as live on dark, so the FAB goes neutral; the id outranks the list above. */
+html[data-readonly][data-layout="mobile"] #m-fab {
+  opacity: 1;
+  background: var(--bg-elev-2);
+  color: var(--text-mute);
+  box-shadow: none;
+}

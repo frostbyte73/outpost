@@ -83,7 +83,10 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
   padding: var(--gap-6); text-align: center; font-size: 12px; color: var(--text-mute);
 }
 .ckb-col-empty[hidden] { display: none; }
-.ckb-add-col { flex: none; align-self: center; margin-left: calc(-1 * var(--gap-3)); }
+/* Pinned in the last column's corner so the board ends where that column does. */
+.ckb-board { position: relative; }
+.ckb-add-col { position: absolute; top: var(--gap-1); right: var(--gap-2); }
+.ckb-column:nth-last-child(2) > .ckb-col-empty + .ckb-section > .ckb-sec-hdr { padding-right: calc(var(--gap-6) + var(--gap-3)); }
 .ckb-sec-hdr .o-grip { margin-right: -4px; align-self: center; }
 .ckb-sec-hdr h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ckb-pin-title { background: none; border: none; padding: 0; font: inherit; color: inherit; letter-spacing: inherit; text-transform: inherit; cursor: text; }
@@ -110,6 +113,8 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 .ckb-section { display: flex; flex-direction: column; gap: var(--gap-2); }
 .ckb-section[hidden] { display: none; }
 .ckb-section .o-group-hdr { margin-bottom: 0; align-items: center; }
+/* Kept out of the header's height, so a section with "+ New …" shares its baseline with one without. */
+.ckb-section .o-group-hdr [data-ckb-new] { margin-block: calc(-1 * var(--gap-1)); }
 .ckb-section .o-group-hdr .o-group-count { color: var(--text-mute); font-variant-numeric: tabular-nums; }
 .ckb-divider { margin-top: var(--gap-3); }
 .ckb-divider[hidden] { display: none; }
@@ -126,7 +131,7 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 .ckb-view .o-row-group:has(.ckb-act > button) { --ckb-acts-w: 184px; }
 .ckb-line {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) 120px 64px var(--ckb-acts-w) 24px;
+  grid-template-columns: 16px minmax(0, 1fr) minmax(0, max-content) 64px var(--ckb-acts-w) 24px;
   align-items: center; gap: var(--gap-3);
   min-height: calc(var(--row-h) + var(--gap-2));
   padding: var(--gap-1) var(--gap-2) var(--gap-1) var(--gap-3);
@@ -159,7 +164,7 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 @supports (grid-template-columns: subgrid) {
   .ckb-view .o-row-group {
     display: grid;
-    grid-template-columns: calc(2px + var(--gap-3) + 16px) minmax(0, 1fr) 120px 64px max-content calc(24px + var(--gap-2));
+    grid-template-columns: calc(2px + var(--gap-3) + 16px) minmax(0, 1fr) minmax(0, max-content) 64px max-content calc(24px + var(--gap-2));
     column-gap: var(--gap-3); align-content: start;
   }
   /* .o-row's 14px gap would otherwise open a band between the line and its feeds/body. */
@@ -184,11 +189,11 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 .o-row-group:has(.ckb-ref:not(:empty)) .ckb-ref { width: 64px; overflow: hidden; text-overflow: ellipsis; }
 .ckb-ref:empty { display: none; }
 .o-row-group:has(.ckb-ref:not(:empty)) .ckb-ref:empty { display: block; }
-.ckb-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ckb-meta { flex: none; max-width: 32%; font-family: var(--font-mono); font-size: 12px; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ckb-title { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ckb-meta { flex: 0 4 auto; min-width: 8ch; max-width: 18ch; font-family: var(--font-mono); font-size: 12px; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ckb-meta:empty { display: none; }
 
-/* Fixed tracks, right-aligned, so statuses and ages share a right edge down the group. */
+/* Shared tracks, right-aligned, so statuses and ages share a right edge down the group. */
 .ckb-status { min-width: 0; font-size: 12px; color: var(--text-mute); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .ckb-status[data-tone="live"] { color: var(--text); }
 .ckb-status[data-tone="you"] { color: var(--warn); }
@@ -197,9 +202,8 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 
 .ckb-acts { display: flex; justify-content: flex-end; align-items: center; gap: var(--gap-1); }
 .ckb-act:empty { display: none; }
-.ckb-archive { visibility: hidden; }
-.ckb-archive[hidden] { display: none; }
-.ckb-item:hover .ckb-archive, .ckb-archive:focus-visible, .ckb-item.is-selected .ckb-archive { visibility: visible; }
+.ckb-archive { display: none; }
+.ckb-item:hover .ckb-archive:not([hidden]), .ckb-item:focus-within .ckb-archive:not([hidden]), .ckb-item.is-selected .ckb-archive:not([hidden]) { display: inline-flex; }
 .ckb-menu-wrap { position: relative; }
 .ckb-menu-wrap[hidden] { display: none; }
 .ckb-menu-btn {
@@ -284,7 +288,7 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 .ckb-child-title { margin: var(--gap-2) 0 var(--gap-1); color: var(--text-mute); }
 .ckb-tl-sub { grid-column: 2 / -1; margin-top: calc(-1 * var(--gap-1)); font-size: 12px; color: var(--text-mute); }
 .ckb-tl-fold { grid-column: 1 / -1; }
-.ckb-tl-fold > summary { display: flex; align-items: center; gap: var(--gap-2); width: fit-content; list-style: none; cursor: pointer; font-size: 12px; color: var(--text-mute); border-radius: 4px; }
+.ckb-tl-fold > summary { display: flex; align-items: center; gap: var(--gap-2); width: fit-content; list-style: none; cursor: pointer; font-size: 12px; color: var(--text-mute); border-radius: var(--r-control); }
 .ckb-tl-fold > summary::-webkit-details-marker { display: none; }
 .ckb-tl-fold > summary:hover { color: var(--text); }
 .ckb-tl-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

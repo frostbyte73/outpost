@@ -13,8 +13,8 @@
 // is published to state/conn.js so the UI's indicator and disconnect banner
 // stay in sync without polling.
 
-import { sessions, reconcileTurnState } from '../../state/sessions.js';
-import { conn } from '../../state/conn.js';
+import { sessions, reconcileTurnState, sessionBackendId } from '../../state/sessions.js';
+import { conn, backendReadOnly } from '../../state/conn.js';
 import { catchUpFromDisk, openSession, refreshSessions } from '../../app-bridge.js';
 import { wsUrl } from '../../net/backend.js';
 import { activeBackend, workspace } from '../../state/workspace.js';
@@ -283,12 +283,18 @@ export function closeSessionWs(id) {
   }, CLOSE_GRACE_MS);
 }
 
+// A message sent to a read-only backend would run whenever it wakes, long after the user moved on.
+export function sessionReadOnly(id) {
+  return backendReadOnly(sessionBackendId(id) ?? workspace.get().activeId);
+}
+
 // Send a user_message on the session's WS. Returns true if the send fired,
 // false if the socket isn't open (caller can toast + keep composer text so the
 // user can retry). Does NOT append to the transcript — that's the caller's job
 // (session-view appends first for immediate feedback, then sends).
 // `clientId` comes back on a daemon_error if the daemon refuses the message (restoreRefused).
 export function sendUserMessage(id, text, attachments = [], clientId) {
+  if (sessionReadOnly(id)) return false;
   const info = conns.get(id);
   if (!info?.ws || info.ws.readyState !== WebSocket.OPEN) return false;
   info.ws.send(JSON.stringify(userMessageFrame(text, attachments, clientId)));
@@ -308,6 +314,7 @@ function userMessageFrame(text, attachments, clientId) {
 // `shell_result` frame carrying the same execId, which fills in the tile the
 // caller already appended. Returns false if the socket isn't open.
 export function sendShellExec(id, execId, command) {
+  if (sessionReadOnly(id)) return false;
   const info = conns.get(id);
   if (!info?.ws || info.ws.readyState !== WebSocket.OPEN) return false;
   info.ws.send(JSON.stringify({ type: 'shell_exec', execId, command }));
@@ -393,6 +400,7 @@ export function sendInterrupt(id) {
 // fallback path and by the __outpostSendWs test hook. Accepts a pre-serialized
 // string or a plain object (in which case JSON.stringify runs here).
 export function sendOnSessionWs(id, msg) {
+  if (sessionReadOnly(id)) return false;
   const info = conns.get(id);
   if (!info?.ws || info.ws.readyState !== WebSocket.OPEN) return false;
   info.ws.send(typeof msg === 'string' ? msg : JSON.stringify(msg));

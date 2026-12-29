@@ -1,10 +1,24 @@
 import { activeBackend } from '../state/workspace.js';
+import { backendReadOnly } from '../state/conn.js';
 
 export function apiUrl(path, backend = activeBackend()) {
   return `${backend.origin}${path}`;
 }
 
-export function apiFetch(path, init, backend) {
+const SAFE_METHODS = new Set(['GET', 'HEAD']);
+
+export function offlineMessage(backend) {
+  return `${backend?.name ?? 'This backend'} is offline — read-only until it reconnects`;
+}
+
+// Refused here rather than left to fail, so a write to a sleeping daemon can't land half-applied on wake.
+export function apiFetch(path, init, backend = activeBackend()) {
+  const method = (init?.method ?? 'GET').toUpperCase();
+  if (!SAFE_METHODS.has(method) && backend?.id && backendReadOnly(backend.id)) {
+    return Promise.resolve(new Response(JSON.stringify({ error: offlineMessage(backend) }), {
+      status: 503, headers: { 'content-type': 'application/json' },
+    }));
+  }
   return fetch(apiUrl(path, backend), init);
 }
 

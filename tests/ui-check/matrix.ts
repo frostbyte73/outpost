@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { chromium, type Browser, type Page, type Route } from '@playwright/test';
+import { chromium, type Browser, type Page, type Route, type WebSocketRoute } from '@playwright/test';
 import { resolveOutputPath, writePngAtomic } from '../../src/permissions/screenshot/capture.mjs';
 import { startDaemon, type DaemonHandle } from '../e2e/harness/daemon.js';
 import { click, DESKTOP_SURFACES, FIRST_ROW, HarnessError, MOBILE_TABS, overflowScan } from './rendered.js';
@@ -11,12 +11,13 @@ import { seedOpts } from './seed.js';
 const STATES = ['empty', 'loading', 'error', 'long-text'] as const;
 const VIEWPORTS = [{ width: 375, height: 812 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }];
 const SCHEMES = ['light', 'dark'] as const;
-const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--peer] [--json]';
+const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--peer | --peer-offline] [--json]';
 
 type State = (typeof STATES)[number];
 // `open`: a selector clicked after navigation, for an overlay only reachable from inside a surface.
 // `peer`: register a second seeded daemon as another backend, so the workspace rail and switcher render.
-type Args = { surface: string; detail: boolean; open: string; json: boolean; peer: boolean };
+// `peerOffline`: boot into the peer's workspace, then drop its sockets so it goes read-only.
+type Args = { surface: string; detail: boolean; open: string; json: boolean; peer: boolean; peerOffline: boolean };
 type Scheme = (typeof SCHEMES)[number];
 type Raw = { rule: string; locator: string; detail: string };
 
@@ -46,6 +47,7 @@ function parseArgs(argv: string[]): Args {
   let open = '';
   let json = false;
   let peer = false;
+  let peerOffline = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--surface') surface = argv[++i] ?? '';
@@ -53,11 +55,12 @@ function parseArgs(argv: string[]): Args {
     else if (a === '--open') open = argv[++i] ?? '';
     else if (a === '--json') json = true;
     else if (a === '--peer') peer = true;
+    else if (a === '--peer-offline') { peer = true; peerOffline = true; }
     else throw new UsageError(`unknown argument ${a}`);
   }
   if (!DESKTOP_SURFACES.includes(surface)) throw new UsageError(surface ? `unknown surface ${surface}` : '--surface is required');
   if (argv.includes('--open') && (!open || open.startsWith('--'))) throw new UsageError('--open needs a selector');
-  return { surface, detail, open, json, peer };
+  return { surface, detail, open, json, peer, peerOffline };
 }
 
 // Runs in the page. Line boxes, not the bounding box: a wrapped inline's bounding box covers its neighbours.
@@ -154,6 +157,20 @@ async function captureCell(
   }
   const held: Route[] = [];
   const settlesOffline = state === 'loading' || state === 'error';
+  // Proxied until the page has hydrated, then closed and refused: the peer is seen once, then lost, as a lid closing.
+  const dropPeer = Boolean(args.peerOffline && peerUrl && !settlesOffline);
+  const peerSockets: WebSocketRoute[] = [];
+  let peerDown = false;
+  if (dropPeer && peerUrl) {
+    const peerOrigin = new URL(peerUrl).origin;
+    await context.addInitScript(`try { localStorage.setItem('outpost:active-backend:v1', ${JSON.stringify(peerOrigin)}); } catch {}`);
+    const wsOrigin = peerOrigin.replace(/^http/, 'ws');
+    await context.routeWebSocket((url) => url.origin === wsOrigin, (ws) => {
+      if (peerDown) { ws.close(); return; }
+      ws.connectToServer();
+      peerSockets.push(ws);
+    });
+  }
   if (state === 'loading') {
     await context.route('**/api/**', (route) => { held.push(route); });
     await context.routeWebSocket(/.*/, () => {});
@@ -188,6 +205,16 @@ async function captureCell(
     // A sandboxed frame (the file viewer's HTML page) may never report idle; an opened overlay already said it landed.
     else if (args.open) await page.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
     else await page.waitForLoadState('networkidle');
+    if (dropPeer) {
+      peerDown = true;
+      for (const ws of peerSockets) await ws.close().catch(() => {});
+      // Three refused reconnects take the notify socket to `failed`, which the bar reads as Offline.
+      try {
+        await page.waitForFunction(() => document.getElementById('staleness')?.textContent?.includes(' offline'), undefined, { timeout: 15_000 });
+      } catch {
+        cell.error = 'peer never read as offline';
+      }
+    }
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     const mode = await page.evaluate(() => document.documentElement.dataset.mode);
     if (mode !== scheme) throw new HarnessError(`rendered data-mode=${mode}, expected ${scheme}`);

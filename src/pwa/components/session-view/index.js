@@ -15,7 +15,7 @@
 // (`sessions.for(id)`, `sessions.subscribeSlice`, `sessions.mountView`,
 // `sessions.unmountView`) and pure HTML helpers.
 
-import { sessions } from '../../state/sessions.js';
+import { sessions, sessionBackendId } from '../../state/sessions.js';
 import { approvals } from '../../state/approvals.js';
 import { subagents } from '../../state/subagents.js';
 import { conn } from '../../state/conn.js';
@@ -35,7 +35,7 @@ import { escapeHtml } from './html.js';
 import { reconcileKeyedRows, resetKeyedRows, setHtmlIfChanged } from '../../utils/keyed-rows.js';
 import { minimalMsgHtml } from './message-html.js';
 import { createScrollIntent, getIntent, scrollTranscriptTo } from './scroll-intent.js';
-import { openSessionWs, closeSessionWs, sendUserMessage, reconnectAndSend, sendShellExec, reconnectAndRunShell, sendApprovalModeSet, sendInterrupt, sessionWsReadyState, sendWake } from './session-ws.js';
+import { openSessionWs, closeSessionWs, sendUserMessage, reconnectAndSend, sendShellExec, reconnectAndRunShell, sendApprovalModeSet, sendInterrupt, sessionWsReadyState, sendWake, sessionReadOnly } from './session-ws.js';
 import { createSeenReporter } from './seen.js';
 import { sessionActivity } from '../../state/session-activity.js';
 import { renderThinkingStrip, renderTodoPill, renderConnBanner } from './regions.js';
@@ -46,7 +46,9 @@ import { inlineApprovalCardHtml, bindApprovalCardHandlers } from './approval-car
 import { computeGitInfo, resolveSessionTitle, sessionRunMeta, archiveSession, deleteSession } from './session-actions.js';
 import { startTitleEdit } from './title-edit.js';
 import { loadRuntimeOptions, sessionsApi } from '../../net/sessions.js';
-import { apiFetch } from '../../net/backend.js';
+import { apiFetch, offlineMessage } from '../../net/backend.js';
+import { getBackend } from '../../state/backends.js';
+import { activeBackend } from '../../state/workspace.js';
 import { agentsStripHtml, refreshAgentsSheet } from '../agents-sheet/index.js';
 import { refreshTodosSheet } from '../todos-sheet.js';
 import { deriveSkillLabel } from '../../vm/sessions.js';
@@ -606,6 +608,11 @@ function wireComposer(dom, sessionId, paletteState) {
     // A photo still being downscaled would be dropped; Send isn't armed for it yet anyway.
     if (attachments.busy()) return;
     if (!text && !hasReadyAttachments(sessionId)) return;
+    // Left in the composer, so it can be sent once the backend is back.
+    if (sessionReadOnly(sessionId)) {
+      showStatusToast(offlineMessage(getBackend(sessionBackendId(sessionId) ?? activeBackend()?.id)));
+      return;
+    }
     // Only special while the preference is on — otherwise a message that happens to open
     // with "!" is a message, not a swallowed command. The daemon refuses either way.
     if (text.startsWith('!') && !daemonPrefs.get().loaded) {
