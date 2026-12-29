@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), the runtime permission groups, allowlists and approval modes (D11), the integration stores (D12), and pending approvals (D13) have moved. The rest follow store by store, behind their existing interfaces.
+Every durable record has moved out of JSON files under `~/.outpost/` and into `outpost.db`, apart from the three in D14. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), the runtime permission groups, allowlists and approval modes (D11), the integration stores (D12), and pending approvals (D13) have moved, each behind its existing interface.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -143,6 +143,29 @@ The usage, user-prs and mcp-connectors imports read an unreadable or unparseable
 - At boot every row comes back as a `restored` card with its original id and `enqueuedAt`, and its timeout runs from `enqueuedAt`, not from the boot.
 - The hook call behind a restored card died with the old daemon, and the gate denied it. Approve can only let the *next* identical call run: it writes an `approval_grants` row (session, canonical tool, the input minus what a retry rewrites, 24h expiry), which the gate's interactive branch spends on the session's retry, and the daemon sends the session a turn asking it to retry. An ask or plan answer is sent as that turn instead. Deny only clears the card, and a system decision (a runtime switch) sends nothing.
 - A live card for the same call retires the restored one, so the call can't be approved twice.
+
+## D14. What stays a file
+
+`scripts/fitness/no-state-files.sh` lists the only modules that may import a write from `node:fs`, each group with its reason, and fails CI on any other module and on a listed one that no longer writes. What they write isn't a record:
+
+- Worktrees, under `worktrees/`.
+- Envelopes, the spawn-time copies a session reads: `jobs/<id>/…`, schedule envelopes, and the schedule and action builders' `envelope.json`.
+- Logs: `transcripts/`, `runtime-logs/`.
+- Uploads, under `uploads/<sessionId>/`.
+- Installed actions and tools: `actions/` (including the `SKILL.md` that `applyWrite` writes), the transient `.action-staging/` they are built in, and `bin/`.
+- Screenshots and the fonts their renderer embeds: `screenshots/`, `fonts/`.
+- Configs written for external CLIs: `cursor/<sessionId>/`, plus `~/.claude/skills` links and `.title` sidecars beside Claude's own transcripts.
+- `outpost.db.bak-<version>`.
+- Eval scratch, under `eval-scratch/`, and temp files under the OS temp dir.
+
+`cp-holder-id`, the daemon's lease identity, is a record, but it stays a file because it is read before the lease that guards the db is taken.
+
+Three other records are still files:
+
+- `worktrees/index.json`, which `WorktreeManager.persist` writes, and `action-bundles.json`, which `writeBundleState` writes: the bundled hash each installed action was copied from, plus `editedLocally`, the actions whose local edits kept a newer bundle out (served as `localEdits`). Each describes directories beside it, so neither could commit atomically with what it describes, wherever it lived. Either takes a migration and a `LegacyImport`. `WorktreeManager` is constructed once, in `daemon.ts`, so it can take an optional db handle defaulting to `openScratchDb()`, as `JobQueue` does, and tests stay unchanged. The bundle state is free functions keyed on the runtime dir, reached through `ensureActionsInstalled` from four call sites, so each of those needs a db passed in.
+- `acp-agents.json`, the configured ACP agents. `POST`/`DELETE /api/runtimes/acp` rewrite it through `addAcpAgent`/`removeAcpAgent`, and the daemon reads it at boot. It is also meant to be fixable by hand, which a table would make harder. Its readers and writers are free functions taking a path, so moving it means passing a db to them and their callers, besides a migration and a `LegacyImport`.
+
+All three are listed in [deferred.md](deferred.md).
 
 ## Adding a store
 

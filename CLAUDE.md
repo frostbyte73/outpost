@@ -89,7 +89,7 @@ One line each; the full reasoning is in [`docs/design/gotchas.md`](docs/design/g
 - The SDK PreToolUse gate fails closed: keep `gateMatcher`'s `onFailure: 'block'`, its timeout past the approval timeout, and `gatedPreToolUse`'s throw/deadline→deny.
 - Codex runs a call on any hook exit but 0 or 2-with-stderr, so `PRETOOL_HOOK_SCRIPT` (`src/runtime/codex/pretool-hook.ts`) must exit 2 on every path but an explicit allow, and stay inline in the hook command.
 - `CURSOR_HOOK_SCRIPT` (`src/runtime/cursor/hooks.ts`) must exit 1 on every path but a daemon answer and contain no `//` or `/*`: Cursor parses hooks.json as JSONC, and a stripped "comment" loads no hooks at all.
-- Persisted stores in `~/.outpost/` (override: `OUTPOST_RUNTIME_DIR`) write via atomic rename; keep that pattern in new ones.
+- Every durable record goes through `src/db/store.ts` (`outpost.db` in `~/.outpost/`, override: `OUTPOST_RUNTIME_DIR`); only the modules listed in `scripts/fitness/no-state-files.sh` may import a write from `node:fs`, and a schema change is a new numbered, forward-only migration in `src/db/migrations/sqlite/`, never an edit to an applied one.
 - launchd strips the shell env, so secrets reach subprocesses through `~/.outpost/.env` (`env-file.ts`), where an `op://` value is resolved through 1Password. Precedence: plist > .env > defaults.
 - The daemon's GitHub calls all go through `runGh` (`gh-cli.ts`), answered from the API when `gh` isn't installed and `GITHUB_TOKEN` is set; never spawn `gh` directly, and a new argv shape needs a shim case and a test.
 - Sessions learn the daemon's port only from `$OUTPOST_API_URL`; an action that calls back must allowlist both that spelling and `127.0.0.1:<port>`.
