@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { openScratchDb } from '../../src/db/store.js';
 import { SubscriptionStore, type PushSubscriptionRecord } from '../../src/push-subscriptions.js';
 
 const { sendNotification, setVapidDetails } = vi.hoisted(() => ({
@@ -24,7 +22,7 @@ function rec(endpoint: string): PushSubscriptionRecord {
 }
 
 function newStore(): SubscriptionStore {
-  return new SubscriptionStore(join(mkdtempSync(join(tmpdir(), 'pushsend-')), 'subs.json'));
+  return new SubscriptionStore(openScratchDb());
 }
 
 describe('PushSender', () => {

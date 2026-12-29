@@ -1,7 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { openScratchDb } from '../../src/db/store.js';
 import { runEval, newEvalRecord, EvalQueue, type RunEvalDeps } from '../../src/eval/run-eval.js';
 import { EvalStore } from '../../src/eval/eval-store.js';
 import type { ReplayResult } from '../../src/eval/replay-runner.js';
@@ -28,7 +26,7 @@ const prefersNew: JudgeOnce = async ({ a, b }) => ({ winner: a.includes('NEW') ?
 const prefersOld: JudgeOnce = async ({ a, b }) => ({ winner: a.includes('NEW') ? 'B' : b.includes('NEW') ? 'A' : 'tie', reason: 'r', costUsd: 0.1 });
 
 function setup(over: Partial<RunEvalDeps> = {}, runs: ActionRunRecord[] = []) {
-  const store = new EvalStore(mkdtempSync(join(tmpdir(), 'evals-')));
+  const store = new EvalStore(openScratchDb());
   const recorded: RecordInput[] = [];
   const replayed: string[] = [];
   const blobs: Record<string, string> = {
@@ -136,11 +134,11 @@ describe('shadow agreement', () => {
   });
 
   it('persists a verdict given before the eval starts, across a reload', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'evals-'));
-    const store = new EvalStore(dir);
+    const db = openScratchDb();
+    const store = new EvalStore(db);
     store.save(newEvalRecord({ action: 'a', editSessionId: 'es', proposal: proposal() }, 'ev9', 1));
     store.noteUserVerdict('es', 100, 'rejected');
-    const reloaded = new EvalStore(dir);
+    const reloaded = new EvalStore(db);
     expect(reloaded.get('ev9')).toMatchObject({ userVerdict: 'rejected' });
     expect(reloaded.pending().map((r) => r.id)).toEqual(['ev9']);
   });

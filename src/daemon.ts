@@ -24,7 +24,7 @@ import { JournalStore, journalImport } from './storage/journal-store.js';
 import { LinearWriter } from './integrations/linear-writer.js';
 import { PrWatcher } from './integrations/pr-watcher.js';
 import { PrFilePatches } from './integrations/pr-file-patches.js';
-import { UserPrsWatcher } from './integrations/user-prs-watcher.js';
+import { UserPrsWatcher, userPrsImport } from './integrations/user-prs-watcher.js';
 import { ReviewIntake } from './integrations/review-intake.js';
 import { WorkEngine } from './work/engine.js';
 import { sessionGrantRefusal } from './work/preapprovals.js';
@@ -63,8 +63,8 @@ import type { RuntimeHost, StatuslineUsage } from './runtime/types.js';
 import { type ApprovalMode, ApprovalModeStore } from './permissions/approval-mode.js';
 import { RecurrenceTracker } from './storage/recurrence-tracker.js';
 import { WorktreeManager } from './git/worktree-manager.js';
-import { loadOrCreateVapid } from './push-keys.js';
-import { SubscriptionStore } from './push-subscriptions.js';
+import { loadOrCreateVapid, vapidImport } from './push-keys.js';
+import { SubscriptionStore, pushSubscriptionsImport } from './push-subscriptions.js';
 import { PushSender } from './push-sender.js';
 import { StopHookTracker } from './storage/stop-hook-tracker.js';
 import { UsagePoller, type AccountUsageSnapshot } from './integrations/usage-poller.js';
@@ -89,7 +89,7 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerScreenshotRoutes } from './routes/screenshots.js';
 import { McpLoginFlows } from './integrations/mcp-login.js';
 import { ClaudeLoginFlows } from './integrations/claude-login.js';
-import { McpConnectorList } from './integrations/mcp-connectors.js';
+import { McpConnectorList, mcpConnectorsImport } from './integrations/mcp-connectors.js';
 import { McpExpiryWatcher } from './integrations/mcp-expiry-watcher.js';
 import { registerActionsRoutes, type ActionsRoutesHandlers } from './routes/actions.js';
 import { autoRevertIfRegressed, registerActionRevisionsRoutes } from './routes/action-revisions.js';
@@ -113,7 +113,7 @@ import { CODE_ROUND_ACTIONS } from './work/action-run-links.js';
 import { diffSince, reconcileSnapshotRefs, snapshotWorktree } from './eval/run-output.js';
 import { EvalSessions } from './eval/eval-sessions.js';
 import { handleEvalMcp } from './eval/eval-mcp.js';
-import { BaselineCache, EvalStore, type EvalRecord } from './eval/eval-store.js';
+import { BaselineCache, EvalStore, evalsImport, type EvalRecord } from './eval/eval-store.js';
 import type { EvalOutcome } from './eval/eval-verdict.js';
 import { EvalQueue, newEvalRecord, runEval } from './eval/run-eval.js';
 import { claudeJudge } from './eval/judge.js';
@@ -121,7 +121,7 @@ import { replayRun, sweepEvalScratch } from './eval/replay-runner.js';
 import { killOneShots } from './runtime/claude/once.js';
 import { spentRunIds } from './actions/revision-stats.js';
 import { execFile } from 'node:child_process';
-import { UsageLedger } from './integrations/usage-ledger.js';
+import { UsageLedger, usageLedgerImport } from './integrations/usage-ledger.js';
 import { createRunsCapture, type ScheduleRunContext } from './storage/runs-capture.js';
 import { registerRunsRoutes } from './routes/runs.js';
 import { SchedulesStore, schedulesImport } from './schedules/schedules-store.js';
@@ -227,7 +227,9 @@ async function main() {
     actionRunsImport(RUNTIME_DIR), journalImport(RUNTIME_DIR), denialsImport(RUNTIME_DIR), projectsImport(RUNTIME_DIR),
     permissionGroupsImport(PERMISSION_GROUPS_PATH, PERMISSION_GROUPS_SEEDED_PATH),
     allowlistImport(ALLOWLIST_PATH, join(RUNTIME_DIR, 'allowlists')),
-    approvalModesImport(join(RUNTIME_DIR, 'approval-modes.json'))]);
+    approvalModesImport(join(RUNTIME_DIR, 'approval-modes.json')),
+    vapidImport(config.vapidPath), pushSubscriptionsImport(config.pushSubscriptionsPath), usageLedgerImport(RUNTIME_DIR),
+    userPrsImport(RUNTIME_DIR), mcpConnectorsImport(RUNTIME_DIR), evalsImport(RUNTIME_DIR)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -392,8 +394,8 @@ async function main() {
   const recurrence = new RecurrenceTracker();
 
   // VAPID generated on first start and never rotated — rotating invalidates every device.
-  const vapid = loadOrCreateVapid(config.vapidPath);
-  const pushStore = new SubscriptionStore(config.pushSubscriptionsPath);
+  const vapid = loadOrCreateVapid(store.db, config.vapidPath);
+  const pushStore = new SubscriptionStore(store.db);
   // Test-only CA pinning: lets e2e stand up a fake push service with a self-signed cert
   // without globally disabling cert verification. Lives at the daemon boundary because
   // production must use Node's default trust store.
@@ -411,7 +413,7 @@ async function main() {
     ttlSeconds: config.pushTtlSeconds,
     ...(pushAgent ? { agent: pushAgent } : {}),
   });
-  console.log(`[daemon] push subscriptions: ${pushStore.list().length} loaded from ${config.pushSubscriptionsPath}`);
+  console.log(`[daemon] push subscriptions: ${pushStore.list().length} loaded`);
 
   const projectRegistry = new ProjectRegistry(store.db);
   const worktreeManager = new WorktreeManager({ root: join(RUNTIME_DIR, 'worktrees'), projectsRoot });
@@ -631,7 +633,7 @@ async function main() {
     onDraftVerdict: (jobId, stepId, detail) => actionRunLedger.noteVerdict(jobId, stepId, detail),
   });
   const runsStore = new RunsStore(store.db);
-  const usageLedger = new UsageLedger(join(RUNTIME_DIR, 'usage-ledger.json'));
+  const usageLedger = new UsageLedger(store.db);
   const actionRunsStore = new ActionRunsStore(store.db);
   const denialsStore = new DenialsStore(store.db);
   const groupRevisions = new PermissionGroupRevisionsStore(store.db);
@@ -771,7 +773,7 @@ async function main() {
   });
   const prFilePatches = new PrFilePatches();
   const userPrsWatcher = new UserPrsWatcher({
-    statePath: join(RUNTIME_DIR, 'user-prs.json'),
+    db: store.db,
     onChange: (snap) => {
       try { notifyAll({ type: 'user_prs_changed', snapshot: snap }); }
       catch { /* pre-startup */ }
@@ -1166,7 +1168,7 @@ async function main() {
     journalStore, denialsStore, daemonMcpServers,
     permissionConfig, groupRevisions,
   });
-  registerAuthRoutes(server, { loginFlows, claudeLogin, connectors: new McpConnectorList(join(RUNTIME_DIR, 'mcp-connectors.json')) });
+  registerAuthRoutes(server, { loginFlows, claudeLogin, connectors: new McpConnectorList(store.db) });
   registerScreenshotRoutes(server, { screenshotsDir: screenshotsDir(RUNTIME_DIR) });
   const resolveLoginBin = (r: 'codex' | 'cursor') => (r === 'codex' ? resolveCodexBin() : resolveCursorBin());
   registerRuntimesRoutes(server, {
@@ -1183,7 +1185,7 @@ async function main() {
   const applyGroup = createGroupApplier({
     actionRegistry, permissionGroups, permissionConfig, groupRevisions,
   });
-  const evalStore = new EvalStore(join(RUNTIME_DIR, 'evals'));
+  const evalStore = new EvalStore(store.db);
   const EVAL_SCRATCH_DIR = join(RUNTIME_DIR, 'eval-scratch');
   const evalQueue = new EvalQueue();
   const updater = new Updater({
@@ -1218,7 +1220,7 @@ async function main() {
     replay: (run: ActionRunRecord, skillMd: string, evalId: string, budget: number, signal?: AbortSignal) => replayRun(run, skillMd, evalId, budget, replayDeps, signal),
     judge,
     store: evalStore,
-    baselines: new BaselineCache(join(RUNTIME_DIR, 'eval-baselines')),
+    baselines: new BaselineCache(store.db),
     revisions: actionRevisionsStore,
   };
   const evalWaiters = new Map<string, Array<(r: { id: string; outcome: EvalOutcome; reasons: string[] }) => void>>();

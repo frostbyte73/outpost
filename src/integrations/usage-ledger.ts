@@ -1,12 +1,12 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
+import type { LegacyImport, OutpostDb } from '../db/store.js';
 import type { AccountUsageSnapshot } from './usage-poller.js';
 
 // Per-model cost ledger for the usage-widget popover (burn rate, per-model split, runway).
 // Fed one entry per statusline turn via record(). The statusline's cost.total_cost_usd is
 // *cumulative for the session's lifetime*, not a per-turn delta — so we track the last-seen
-// cumulative value per session and record only the increment. That last-seen map is persisted
-// alongside the entries specifically so a daemon restart (routine during dev, see CLAUDE.md)
+// cumulative value per session and record only the increment. That last-seen map is stored
+// in the db with the entries specifically so a daemon restart (routine during dev, see CLAUDE.md)
 // doesn't replay each active session's entire lifetime cost as one fake spike on the next turn.
 
 export interface UsageLedgerEntry {
@@ -46,28 +46,19 @@ const MAX_ENTRY_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 const BURN_RATE_WINDOW_MS = 60 * 60 * 1000;
 const BURN_RATE_MIN_ELAPSED_MS = 60 * 1000; // floor so a handful of turns in the first minute don't read as a huge $/hr rate
 
-function atomicWrite(path: string, data: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data, { mode: 0o600 });
-  renameSync(tmp, path);
-}
-
 export class UsageLedger {
   private entries: UsageLedgerEntry[] = [];
   private lastSeen = new Map<string, LastSeen>();
 
   constructor(
-    private readonly path: string,
+    private readonly db: OutpostDb,
     private readonly now: () => number = () => Date.now(),
   ) {
-    if (!existsSync(path)) return;
-    let parsed: Persisted;
-    try { parsed = JSON.parse(readFileSync(path, 'utf8')) as Persisted; }
-    catch { return; }
-    this.entries = parsed.entries ?? [];
-    this.lastSeen = new Map(Object.entries(parsed.lastSeen ?? {}));
-    this.prune();
+    db.write((tx) => this.pruneRows(tx));
+    this.entries = db.all<UsageLedgerEntry>('SELECT model, cost_usd AS costUsd, at FROM usage_entries ORDER BY id');
+    for (const r of db.all<{ session_id: string; cost_usd: number; at: number }>('SELECT session_id, cost_usd, at FROM usage_last_seen')) {
+      this.lastSeen.set(r.session_id, { costUsd: r.cost_usd, at: r.at });
+    }
   }
 
   record(input: { sessionId: string; model: string; costUsd: number; at?: number }): void {
@@ -78,10 +69,15 @@ export class UsageLedger {
     // /clear, or a race with a session restart. Treat the new cumulative value as a fresh start
     // rather than dropping it or recording a negative cost.
     const delta = prev && input.costUsd >= prev.costUsd ? input.costUsd - prev.costUsd : input.costUsd;
+    this.db.write((tx) => {
+      tx.run(`INSERT INTO usage_last_seen (session_id, cost_usd, at) VALUES (?, ?, ?)
+        ON CONFLICT(session_id) DO UPDATE SET cost_usd = excluded.cost_usd, at = excluded.at`, [input.sessionId, input.costUsd, at]);
+      if (delta > 0) tx.run('INSERT INTO usage_entries (model, cost_usd, at) VALUES (?, ?, ?)', [input.model, delta, at]);
+      this.pruneRows(tx);
+    });
     this.lastSeen.set(input.sessionId, { costUsd: input.costUsd, at });
     if (delta > 0) this.entries.push({ model: input.model, costUsd: delta, at });
-    this.prune();
-    this.persist();
+    this.pruneCache();
   }
 
   breakdown(windowMs: number, accountUsage?: AccountUsageSnapshot): UsageBreakdown {
@@ -133,7 +129,12 @@ export class UsageLedger {
     return Math.max(0, runwayMs);
   }
 
-  private prune(): void {
+  private pruneRows(tx: OutpostDb): void {
+    tx.run('DELETE FROM usage_entries WHERE at < ?', [this.now() - MAX_ENTRY_AGE_MS]);
+    tx.run('DELETE FROM usage_last_seen WHERE at < ?', [this.now() - STALE_SESSION_MS]);
+  }
+
+  private pruneCache(): void {
     const cutoff = this.now() - MAX_ENTRY_AGE_MS;
     this.entries = this.entries.filter((e) => e.at >= cutoff);
     const staleCutoff = this.now() - STALE_SESSION_MS;
@@ -141,12 +142,31 @@ export class UsageLedger {
       if (seen.at < staleCutoff) this.lastSeen.delete(sessionId);
     }
   }
+}
 
-  private persist(): void {
-    const out: Persisted = {
-      entries: this.entries,
-      lastSeen: Object.fromEntries(this.lastSeen),
-    };
-    atomicWrite(this.path, JSON.stringify(out) + '\n');
-  }
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+// An unreadable or unparseable file imports as empty, as the file-backed ledger read it. A retry
+// after a boot that already recorded usage would plain-INSERT the old entries on top of it.
+export function usageLedgerImport(runtimeDir: string): LegacyImport<{ entries: UsageLedgerEntry[]; lastSeen: [string, LastSeen][] }> {
+  const path = join(runtimeDir, 'usage-ledger.json');
+  return {
+    store: 'usage-ledger',
+    files: [path],
+    skipUnreadable: true,
+    parse: (raw) => {
+      let parsed: Persisted | null;
+      try { parsed = JSON.parse(raw.get(path)!) as Persisted | null; } catch { return { entries: [], lastSeen: [] }; }
+      const entries = (Array.isArray(parsed?.entries) ? parsed.entries : [])
+        .filter((e) => typeof e?.model === 'string' && isNum(e.costUsd) && isNum(e.at));
+      const lastSeen = Object.entries(parsed?.lastSeen ?? {}).filter(([, s]) => isNum(s?.costUsd) && isNum(s.at));
+      return { entries, lastSeen };
+    },
+    insert: (tx, { entries, lastSeen }) => {
+      for (const e of entries) tx.run('INSERT INTO usage_entries (model, cost_usd, at) VALUES (?, ?, ?)', [e.model, e.costUsd, e.at]);
+      for (const [id, s] of lastSeen) {
+        tx.run('INSERT OR IGNORE INTO usage_last_seen (session_id, cost_usd, at) VALUES (?, ?, ?)', [id, s.costUsd, s.at]);
+      }
+    },
+  };
 }

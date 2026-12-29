@@ -69,7 +69,7 @@ Precedence: **plist `EnvironmentVariables` > `~/.outpost/.env` > built-in defaul
 | `OUTPOST_STOP_THRESHOLD_MS` | `30000` | How long a session must be idle before a stop-hook counts it as done (drives "needs you" notifications). |
 | `OUTPOST_PUSH_TTL_SECONDS` | `60` | TTL on outgoing Web Push messages. |
 
-Anything else (`OUTPOST_CERT_PATH`, `OUTPOST_KEY_PATH`, `OUTPOST_ALLOWLIST_PATH`, `OUTPOST_VAPID_PATH`, `OUTPOST_PUSH_SUBS_PATH`) exists for power users — see `src/config.ts` for the full list. `OUTPOST_ENV_STRICT` and `OUTPOST_OP_BIN` are covered under [Or keep the secrets in 1Password](#or-keep-the-secrets-in-1password).
+Anything else (`OUTPOST_CERT_PATH`, `OUTPOST_KEY_PATH`, `OUTPOST_ALLOWLIST_PATH`) exists for power users — see `src/config.ts` for the full list. `OUTPOST_VAPID_PATH` and `OUTPOST_PUSH_SUBS_PATH` only name the legacy VAPID-key and push-subscription files imported into `outpost.db` once; after that, the db is the only copy that changes. `OUTPOST_ENV_STRICT` and `OUTPOST_OP_BIN` are covered under [Or keep the secrets in 1Password](#or-keep-the-secrets-in-1password).
 
 ## Running the service
 

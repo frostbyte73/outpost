@@ -10,6 +10,7 @@ import type { HookResponse } from '../../src/runtime/claude/hooks.js';
 import type { RunClaudeOnce } from '../../src/runtime/claude/once.js';
 import { newEvalRecord, runEval } from '../../src/eval/run-eval.js';
 import { EvalStore } from '../../src/eval/eval-store.js';
+import { openScratchDb } from '../../src/db/store.js';
 import { BlobStore } from '../../src/storage/blob-store.js';
 import { readInputKey } from '../../src/permissions/read-recording.js';
 import type { ActionRunRecord } from '../../src/storage/action-runs-store.js';
@@ -71,7 +72,7 @@ describe('an eval end to end with a stub claude', () => {
       return { winner: newSlot, reason: 'matches the note', costUsd: 0.05 };
     };
     const recorded: unknown[] = [];
-    const store = new EvalStore(join(root, 'evals'));
+    const store = new EvalStore(openScratchDb());
 
     const rec = await runEval(store.save(newEvalRecord({
       action: 'code.reply-pr-comments',

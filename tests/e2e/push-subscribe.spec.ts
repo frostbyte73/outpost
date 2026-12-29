@@ -1,14 +1,11 @@
 import { test, expect } from './harness/browser.js';
-import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 
 const FAKE_ENDPOINT_A = 'https://fake-push-service.example.test/abc';
 const FAKE_ENDPOINT_B = 'https://fake-push-service.example.test/def';
 
-test('subscribe POST persists to push-subscriptions.json with 0600', async ({ daemon, outpostPage }) => {
-  const subsPath = join(daemon.runtimeDir, 'push-subscriptions.json');
-  expect(existsSync(subsPath)).toBeFalsy();
-
+test('subscribe POST persists the subscription to outpost.db', async ({ daemon, outpostPage }) => {
   const r = await outpostPage.request.post(`${daemon.baseUrl}/api/push/subscribe`, {
     data: {
       subscription: {
@@ -24,10 +21,12 @@ test('subscribe POST persists to push-subscriptions.json with 0600', async ({ da
   expect(r.ok()).toBeTruthy();
   const body = await r.json();
   expect(body.count).toBe(1);
-  expect(existsSync(subsPath)).toBeTruthy();
-  const j = JSON.parse(readFileSync(subsPath, 'utf8'));
-  expect(j.records).toHaveLength(1);
-  expect(j.records[0].endpoint).toBe(FAKE_ENDPOINT_A);
+  const db = new DatabaseSync(join(daemon.runtimeDir, 'outpost.db'), { readOnly: true });
+  try {
+    expect(db.prepare('SELECT endpoint FROM push_subscriptions').all()).toEqual([{ endpoint: FAKE_ENDPOINT_A }]);
+  } finally {
+    db.close();
+  }
 });
 
 test('subscribe is idempotent on same endpoint (count stays 1)', async ({ daemon, outpostPage }) => {

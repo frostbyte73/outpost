@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname } from 'node:path';
+import { join } from 'node:path';
+import { LeaseLost, type LegacyImport, type OutpostDb } from '../db/store.js';
 import { runGh } from './gh-cli.js';
 
 // No repo of its own: a search names its repos in the query, a PR view by its URL.
@@ -26,7 +26,7 @@ export interface UserPrsSnapshot {
 }
 
 export interface UserPrsWatcherOpts {
-  statePath: string;
+  db: OutpostDb;
   runGh?: (args: string[]) => Promise<string>;
   onChange?: (snap: UserPrsSnapshot) => void;
 }
@@ -47,12 +47,22 @@ function hashPrs(prs: UserPr[]): string {
   return h.digest('hex');
 }
 
+function toSnapshot(raw: Partial<UserPrsSnapshot>): UserPrsSnapshot {
+  return {
+    prs: Array.isArray(raw.prs) ? raw.prs : [],
+    lastSyncAt: typeof raw.lastSyncAt === 'number' ? raw.lastSyncAt : null,
+    lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
+  };
+}
+
+const SNAPSHOT = 'user-prs';
+
 export class UserPrsWatcher {
   readonly id = 'user-prs';
   readonly name = 'GitHub — my open PRs';
   readonly description = 'Tracks your own open pull requests across repos.';
   private readonly runGh: (args: string[]) => Promise<string>;
-  private readonly statePath: string;
+  private readonly db: OutpostDb;
   private readonly onChange: ((snap: UserPrsSnapshot) => void) | undefined;
   private snapshot: UserPrsSnapshot;
   private lastHash = '';
@@ -60,7 +70,7 @@ export class UserPrsWatcher {
 
   constructor(opts: UserPrsWatcherOpts) {
     this.runGh = opts.runGh ?? defaultRunGh;
-    this.statePath = opts.statePath;
+    this.db = opts.db;
     this.onChange = opts.onChange;
     this.snapshot = this.load();
     this.lastHash = hashPrs(this.snapshot.prs);
@@ -68,27 +78,21 @@ export class UserPrsWatcher {
 
   private load(): UserPrsSnapshot {
     try {
-      if (existsSync(this.statePath)) {
-        const raw = JSON.parse(readFileSync(this.statePath, 'utf8')) as Partial<UserPrsSnapshot>;
-        return {
-          prs: Array.isArray(raw.prs) ? raw.prs : [],
-          lastSyncAt: typeof raw.lastSyncAt === 'number' ? raw.lastSyncAt : null,
-          lastError: typeof raw.lastError === 'string' ? raw.lastError : null,
-        };
-      }
+      const row = this.db.get<{ doc: string }>('SELECT doc FROM integration_snapshots WHERE name = ?', [SNAPSHOT]);
+      if (row) return toSnapshot(JSON.parse(row.doc) as Partial<UserPrsSnapshot>);
     } catch (e) {
-      console.warn(`[user-prs] failed to load ${this.statePath}: ${(e as Error).message}`);
+      console.warn(`[user-prs] failed to load snapshot: ${(e as Error).message}`);
     }
     return { prs: [], lastSyncAt: null, lastError: null };
   }
 
   private persist(): void {
     try {
-      mkdirSync(dirname(this.statePath), { recursive: true });
-      const tmp = `${this.statePath}.tmp`;
-      writeFileSync(tmp, JSON.stringify(this.snapshot, null, 2) + '\n');
-      renameSync(tmp, this.statePath);
+      this.db.write((tx) => tx.run(
+        'INSERT INTO integration_snapshots (name, doc) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET doc = excluded.doc',
+        [SNAPSHOT, JSON.stringify(this.snapshot)]));
     } catch (e) {
+      if (e instanceof LeaseLost) throw e;
       console.warn(`[user-prs] failed to persist: ${(e as Error).message}`);
     }
   }
@@ -158,4 +162,20 @@ export class UserPrsWatcher {
       this.onChange?.(this.snapshot);
     }
   }
+}
+
+// An unreadable or unparseable file imports as nothing, as the watcher's own load read it.
+export function userPrsImport(runtimeDir: string): LegacyImport<UserPrsSnapshot | null> {
+  const path = join(runtimeDir, 'user-prs.json');
+  return {
+    store: 'user-prs',
+    files: [path],
+    skipUnreadable: true,
+    parse: (raw) => {
+      try { return toSnapshot(JSON.parse(raw.get(path)!) as Partial<UserPrsSnapshot>); } catch { return null; }
+    },
+    insert: (tx, snap) => {
+      if (snap) tx.run('INSERT OR IGNORE INTO integration_snapshots (name, doc) VALUES (?, ?)', [SNAPSHOT, JSON.stringify(snap)]);
+    },
+  };
 }

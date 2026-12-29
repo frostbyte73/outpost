@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { LeaseLost, type LegacyImport, type OutpostDb } from '../db/store.js';
 import { resolveClaudeBin } from '../runtime/claude/bin.js';
 import { stripAnsi } from './cli-login.js';
 
@@ -113,26 +114,32 @@ export function mergeConnectors(
     || a.name.localeCompare(b.name));
 }
 
-function atomicWrite(path: string, data: string): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, data);
-  renameSync(tmp, path);
+interface StoredList { fetchedAt: number | null; connectors: McpConnector[] }
+
+function toStoredList(text: string): StoredList {
+  const parsed = JSON.parse(text) as { fetchedAt?: unknown; connectors?: unknown };
+  return {
+    connectors: Array.isArray(parsed.connectors) ? parsed.connectors as McpConnector[] : [],
+    fetchedAt: typeof parsed.fetchedAt === 'number' ? parsed.fetchedAt : null,
+  };
 }
+
+const SNAPSHOT = 'mcp-connectors';
 
 export class McpConnectorList {
   private connectors: McpConnector[] = [];
   private fetchedAt: number | null = null;
   private inFlight: Promise<ConnectorSnapshot> | null = null;
 
-  constructor(private readonly path: string) {
-    if (!existsSync(path)) return;
+  constructor(private readonly db: OutpostDb) {
+    const row = db.get<{ doc: string }>('SELECT doc FROM integration_snapshots WHERE name = ?', [SNAPSHOT]);
+    if (!row) return;
     try {
-      const parsed = JSON.parse(readFileSync(path, 'utf8')) as { fetchedAt?: unknown; connectors?: unknown };
-      if (Array.isArray(parsed.connectors)) this.connectors = parsed.connectors as McpConnector[];
-      if (typeof parsed.fetchedAt === 'number') this.fetchedAt = parsed.fetchedAt;
+      const stored = toStoredList(row.doc);
+      this.connectors = stored.connectors;
+      this.fetchedAt = stored.fetchedAt;
     } catch (e) {
-      console.warn(`[mcp-connectors] ignoring unreadable ${path}: ${(e as Error).message}`);
+      console.warn(`[mcp-connectors] ignoring unreadable snapshot: ${(e as Error).message}`);
     }
   }
 
@@ -168,10 +175,29 @@ export class McpConnectorList {
     this.connectors = mergeConnectors(parseListOutput(raw), this.connectors, everConnected(), now);
     this.fetchedAt = now;
     try {
-      atomicWrite(this.path, JSON.stringify({ fetchedAt: now, connectors: this.connectors }, null, 2) + '\n');
+      this.db.write((tx) => tx.run(
+        'INSERT INTO integration_snapshots (name, doc) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET doc = excluded.doc',
+        [SNAPSHOT, JSON.stringify({ fetchedAt: now, connectors: this.connectors })]));
     } catch (e) {
-      console.warn(`[mcp-connectors] could not persist ${this.path}: ${(e as Error).message}`);
+      if (e instanceof LeaseLost) throw e;
+      console.warn(`[mcp-connectors] could not persist the list: ${(e as Error).message}`);
     }
     return this.snapshot();
   }
+}
+
+// An unreadable or unparseable file imports as nothing, as the list's own load read it.
+export function mcpConnectorsImport(runtimeDir: string): LegacyImport<StoredList | null> {
+  const path = join(runtimeDir, 'mcp-connectors.json');
+  return {
+    store: 'mcp-connectors',
+    files: [path],
+    skipUnreadable: true,
+    parse: (raw) => {
+      try { return toStoredList(raw.get(path)!); } catch { return null; }
+    },
+    insert: (tx, list) => {
+      if (list) tx.run('INSERT OR IGNORE INTO integration_snapshots (name, doc) VALUES (?, ?)', [SNAPSHOT, JSON.stringify(list)]);
+    },
+  };
 }

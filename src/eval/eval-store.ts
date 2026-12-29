@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { listLegacyDir, type LegacyImport, type OutpostDb } from '../db/store.js';
 import type { ActionProposal } from '../storage/action-edits-store.js';
 import type { Comparison, EvalOutcome } from './eval-verdict.js';
 import type { RunOutput } from './run-output.js';
@@ -47,18 +47,13 @@ function scored(r: EvalRecord): EvalRecord {
   return { ...r, agreed: (r.outcome === 'pass') === (r.userVerdict === 'approved') };
 }
 
-// One file per eval under <runtime>/evals, written by atomic rename like every other index here.
 export class EvalStore {
   private readonly byId = new Map<string, EvalRecord>();
 
-  constructor(private readonly dir: string) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    for (const name of readdirSync(dir)) {
-      if (!name.endsWith('.json')) continue;
-      try {
-        const r = JSON.parse(readFileSync(join(dir, name), 'utf8')) as EvalRecord;
-        if (r?.id) this.byId.set(r.id, r);
-      } catch { /* a torn file is one lost eval, not a failed boot */ }
+  constructor(private readonly db: OutpostDb) {
+    for (const r of db.all<{ doc: string }>('SELECT doc FROM evals')) {
+      const rec = JSON.parse(r.doc) as EvalRecord;
+      this.byId.set(rec.id, rec);
     }
   }
 
@@ -66,9 +61,7 @@ export class EvalStore {
   save(record: EvalRecord): EvalRecord {
     const userVerdict = record.userVerdict ?? this.byId.get(record.id)?.userVerdict;
     const next = scored(userVerdict ? { ...record, userVerdict } : record);
-    const path = join(this.dir, `${next.id}.json`);
-    writeFileSync(`${path}.tmp`, JSON.stringify(next), { mode: 0o600 });
-    renameSync(`${path}.tmp`, path);
+    this.db.write((tx) => insertEval(tx, next, 'ON CONFLICT(id) DO UPDATE SET doc = excluded.doc'));
     this.byId.set(next.id, next);
     return next;
   }
@@ -97,16 +90,44 @@ export class EvalStore {
   }
 }
 
+function insertEval(tx: OutpostDb, r: EvalRecord, onConflict: string): void {
+  tx.run(`INSERT INTO evals (id, action, edit_session_id, posted_at, started_at, doc) VALUES (?, ?, ?, ?, ?, ?) ${onConflict}`,
+    [r.id, r.action, r.editSessionId, r.postedAt, r.startedAt, JSON.stringify(r)]);
+}
+
+const hasKeyColumns = (r: EvalRecord | null): r is EvalRecord => typeof r?.id === 'string'
+  && typeof r.action === 'string' && typeof r.editSessionId === 'string'
+  && typeof r.postedAt === 'number' && typeof r.startedAt === 'number';
+
+// A torn file is one lost eval; otherwise fatal, since a later import would duplicate evals re-run meanwhile.
+export function evalsImport(runtimeDir: string): LegacyImport<EvalRecord[]> {
+  const dir = join(runtimeDir, 'evals');
+  return {
+    store: 'evals',
+    fatal: true,
+    skipUnreadable: true,
+    files: () => listLegacyDir(dir).filter((e) => e.isFile() && e.name.endsWith('.json')).map((e) => join(dir, e.name)),
+    parse: (raw) => {
+      const records: EvalRecord[] = [];
+      for (const [path, text] of raw) {
+        try {
+          const r = JSON.parse(text) as EvalRecord | null;
+          if (hasKeyColumns(r)) { records.push(r); continue; }
+        } catch { /* skipped below */ }
+        console.warn(`[store] import evals: skipping ${path}`);
+      }
+      return records;
+    },
+    insert: (tx, records) => { for (const r of records) insertEval(tx, r, 'ON CONFLICT(id) DO NOTHING'); },
+  };
+}
+
 const BASELINE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 // A run replayed under the current SKILL.md, kept so the next proposal over the same body doesn't pay for it again.
 export class BaselineCache {
-  constructor(private readonly dir: string, now: number = Date.now()) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      try { if (now - statSync(path).mtimeMs > BASELINE_TTL_MS) rmSync(path, { force: true }); } catch { /* raced */ }
-    }
+  constructor(private readonly db: OutpostDb, now: number = Date.now()) {
+    db.write((tx) => tx.run('DELETE FROM eval_baselines WHERE created_at < ?', [now - BASELINE_TTL_MS]));
   }
 
   static key(runId: string, skillMd: string, model: string | undefined): string {
@@ -114,15 +135,15 @@ export class BaselineCache {
   }
 
   get(key: string): RunOutput[] | undefined {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(join(this.dir, `${key}.json`), 'utf8'));
-      return Array.isArray(parsed) ? parsed as RunOutput[] : undefined;
-    } catch { return undefined; }
+    const row = this.db.get<{ output: string }>('SELECT output FROM eval_baselines WHERE key = ?', [key]);
+    if (!row) return undefined;
+    const parsed: unknown = JSON.parse(row.output);
+    return Array.isArray(parsed) ? parsed as RunOutput[] : undefined;
   }
 
   put(key: string, output: RunOutput[]): void {
-    const path = join(this.dir, `${key}.json`);
-    writeFileSync(`${path}.tmp`, JSON.stringify(output), { mode: 0o600 });
-    renameSync(`${path}.tmp`, path);
+    this.db.write((tx) => tx.run(
+      'INSERT INTO eval_baselines (key, output, created_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET output = excluded.output, created_at = excluded.created_at',
+      [key, JSON.stringify(output), Date.now()]));
   }
 }

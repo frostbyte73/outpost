@@ -1,17 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { openScratchDb } from '../../src/db/store.js';
 import { UsageLedger } from '../../src/integrations/usage-ledger.js';
-
-function tmpPath(): string {
-  return join(mkdtempSync(join(tmpdir(), 'usage-ledger-')), 'usage.json');
-}
 
 describe('UsageLedger', () => {
   it('records only the delta of a session\'s cumulative cost, not the running total', () => {
     let now = 0;
-    const l = new UsageLedger(tmpPath(), () => now);
+    const l = new UsageLedger(openScratchDb(), () => now);
     l.record({ sessionId: 's1', model: 'opus', costUsd: 1.0, at: now });
     now += 1000;
     l.record({ sessionId: 's1', model: 'opus', costUsd: 1.5, at: now }); // +0.5
@@ -23,7 +17,7 @@ describe('UsageLedger', () => {
 
   it('treats a decreasing cumulative cost as a fresh session (no negative delta)', () => {
     let now = 0;
-    const l = new UsageLedger(tmpPath(), () => now);
+    const l = new UsageLedger(openScratchDb(), () => now);
     l.record({ sessionId: 's1', model: 'opus', costUsd: 2.0, at: now });
     now += 1000;
     l.record({ sessionId: 's1', model: 'opus', costUsd: 0.4, at: now }); // reset, e.g. reused id
@@ -34,7 +28,7 @@ describe('UsageLedger', () => {
 
   it('breakdown groups by model and computes share', () => {
     let now = 0;
-    const l = new UsageLedger(tmpPath(), () => now);
+    const l = new UsageLedger(openScratchDb(), () => now);
     l.record({ sessionId: 's1', model: 'opus', costUsd: 3, at: now });
     l.record({ sessionId: 's2', model: 'sonnet', costUsd: 1, at: now });
     const b = l.breakdown(60_000);
@@ -48,7 +42,7 @@ describe('UsageLedger', () => {
 
   it('breakdown windowMs excludes entries older than the window', () => {
     let now = 0;
-    const l = new UsageLedger(tmpPath(), () => now);
+    const l = new UsageLedger(openScratchDb(), () => now);
     l.record({ sessionId: 's1', model: 'opus', costUsd: 1, at: now });
     now += 6 * 60 * 60 * 1000; // 6h later, outside a 5h window
     l.record({ sessionId: 's2', model: 'sonnet', costUsd: 2, at: now });
@@ -58,7 +52,7 @@ describe('UsageLedger', () => {
 
   it('burnRatePerHour reflects cost accrued in the trailing 1h', () => {
     let now = 0;
-    const l = new UsageLedger(tmpPath(), () => now);
+    const l = new UsageLedger(openScratchDb(), () => now);
     l.record({ sessionId: 's1', model: 'opus', costUsd: 1, at: now }); // first turn: full 1.0 delta, 1h ago
     now += 60 * 60 * 1000; // 1h later
     l.record({ sessionId: 's1', model: 'opus', costUsd: 2, at: now }); // +1.0 delta, now
@@ -68,13 +62,13 @@ describe('UsageLedger', () => {
   });
 
   it('burnRatePerHour is 0 with no recent entries', () => {
-    const l = new UsageLedger(tmpPath(), () => 0);
+    const l = new UsageLedger(openScratchDb(), () => 0);
     expect(l.breakdown(60_000).burnRatePerHour).toBe(0);
   });
 
   it('estimatedRunwayMs is null without account usage data', () => {
     let now = 0;
-    const l = new UsageLedger(tmpPath(), () => now);
+    const l = new UsageLedger(openScratchDb(), () => now);
     l.record({ sessionId: 's1', model: 'opus', costUsd: 1, at: now });
     expect(l.breakdown(60_000).estimatedRunwayMs).toBeNull();
     expect(l.breakdown(60_000, { five_hour: { used_percentage: 0, resets_at: 0 } }).estimatedRunwayMs).toBeNull();
@@ -82,7 +76,7 @@ describe('UsageLedger', () => {
 
   it('estimatedRunwayMs extrapolates from used_percentage and clamps to time-until-reset', () => {
     let now = 0;
-    const l = new UsageLedger(tmpPath(), () => now);
+    const l = new UsageLedger(openScratchDb(), () => now);
     // $1 spent so far corresponds to 50% used → implied cap is $2, $1 remaining.
     l.record({ sessionId: 's1', model: 'opus', costUsd: 1, at: now });
     now += 30 * 60 * 1000; // 30min later, still burning
@@ -95,12 +89,12 @@ describe('UsageLedger', () => {
   });
 
   it('persists entries and lastSeen across instances so a restart does not replay full cost as a spike', () => {
-    const path = tmpPath();
+    const db = openScratchDb();
     let now = 0;
-    const l1 = new UsageLedger(path, () => now);
+    const l1 = new UsageLedger(db, () => now);
     l1.record({ sessionId: 's1', model: 'opus', costUsd: 5, at: now });
-    // Simulate restart: new instance from the same path, cumulative cost keeps climbing.
-    const l2 = new UsageLedger(path, () => now);
+    // Simulate restart: new instance over the same db, cumulative cost keeps climbing.
+    const l2 = new UsageLedger(db, () => now);
     l2.record({ sessionId: 's1', model: 'opus', costUsd: 5.2, at: now });
     const total = l2.breakdown(60_000).perModel.reduce((acc, m) => acc + m.costUsd, 0);
     expect(total).toBeCloseTo(5.2, 6); // 5 (from l1) + 0.2 delta, not 5 + 5.2

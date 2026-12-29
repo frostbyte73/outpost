@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), and the runtime permission groups, allowlists and approval modes (D11) have moved. The rest follow store by store, behind their existing interfaces.
+Every durable record is moving out of JSON files under `~/.outpost/` and into `outpost.db`. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), the runtime permission groups, allowlists and approval modes (D11), and the integration stores (D12) have moved. The rest follow store by store, behind their existing interfaces.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -122,6 +122,19 @@ Both files stay as the backup. Once imported, editing or deleting them does noth
 - `approval_modes`: one row per session. `approvalModesImport` reads `~/.outpost/approval-modes.json` per D4's default, dropping a mode that isn't one of the four.
 
 `config/allowlist.json`, `~/.outpost/allowlists/*.json` and `approval-modes.json` stay as the backup. Once imported, editing them does nothing; the Permissions page and `/api/allowlist/rules` are the only way in.
+
+## D12. Integrations
+
+Six stores keep their methods over `0011_integrations.sql`; each constructor takes `OutpostDb` in place of a path.
+
+- `UsageLedger`: `usage_entries` and `usage_last_seen`. `record` upserts the session's last-seen cost, inserts the delta and prunes both tables (7 days, 24h quiet) in one `write`, so a restart still never replays a session's whole cost as one spike. `usageLedgerImport` reads `usage-ledger.json`.
+- `SubscriptionStore`: `push_subscriptions`, the record as JSON in `doc`, listed in `rowid` order. `pushSubscriptionsImport` reads `config.pushSubscriptionsPath`, and bad JSON fails it, so it retries next boot instead of dropping every device; `INSERT OR IGNORE` by endpoint merges with anything subscribed in between.
+- `loadOrCreateVapid`: the one `vapid_keys` row, generated on first boot and never rotated. `vapidImport` reads `config.vapidPath` and copies both keys and the subject (NULL when absent) exactly. It is `fatal`: a boot with the import pending would generate a fresh key, the import's `INSERT OR IGNORE` would then keep it over the real one, and every subscribed device would be orphaned. A file missing either key stops boot, as it did before. The row records its `origin`. An import that finds no file is followed, in the same boot, by a `generated` key; on every later boot a legacy file whose keys differ from a `generated` row replaces it (as `imported`), because a restored `vapid.json` holds the key existing devices subscribed with. A corrupt file then stops boot, as a corrupt one at import does. An `imported` row is never replaced.
+- `UserPrsWatcher` and `McpConnectorList`: one `integration_snapshots` row each (`user-prs`, `mcp-connectors`). Both are caches of a slow fetch, so a failed write still only warns. `McpConnectorList` reads `~/.claude.json`, which the claude CLI owns, and writes no file of its own.
+- `EvalStore`: `evals`, key columns plus the record as JSON. `evalsImport` lists `evals/*.json` with `skipUnreadable`, skipping a file that doesn't parse or lacks a column it binds. It is `fatal` otherwise (an unlistable `evals/`): a boot without the legacy evals re-runs and pays for them under new ids, and the import landing later would leave both.
+- `BaselineCache`: `eval_baselines`, pruned past 30 days at construction. The old `eval-baselines/` files are not imported: they are a replay cache, and a miss costs one replay.
+
+The usage, user-prs and mcp-connectors imports read an unreadable or unparseable file as empty (`skipUnreadable`), as their loaders did; a retried usage import would otherwise insert the old entries on top of a boot's worth of new ones. `OUTPOST_VAPID_PATH` and `OUTPOST_PUSH_SUBS_PATH` now only name the legacy file to import. Every legacy file stays as the backup.
 
 ## Adding a store
 
