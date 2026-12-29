@@ -44,7 +44,7 @@ const WITHOUT_ASSETS = {
 };
 const UNRENDERED = {
   tags: 'it has more than 20,000 tags', parse: "it couldn't be parsed", srcdoc: 'it embeds a page in an <iframe srcdoc>',
-  select: "it has a <select>, which some browsers fill with markup this check can't read",
+  select: "it has a <select> holding, or left open before, markup other than options, which some browsers render where this check can't read it",
   mathml: 'it has a MathML link, which some browsers follow out of the frame',
 };
 

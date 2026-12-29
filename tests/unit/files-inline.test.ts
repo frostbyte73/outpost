@@ -180,12 +180,21 @@ it('cuts out an SVG animation that would retarget a link, with everything inside
   }
 });
 
-it('renders nothing from a page with a <select>, whose markup parse5 drops and a customizable select shows', () => {
-  const pages = [
-    '<select><a href=https://e target=_self>go</a></select>', '<select><option>a</option></select>', '<SELECT>', '<p><select/>',
+it('renders a <select> holding only option, optgroup and hr, and nothing from one holding any other tag, which parse5 drops and a customizable select shows', () => {
+  const rendered = ['<select><optgroup label=g><option>a<hr><option>b</optgroup></select>', '<select><option>a', '<p>selected</p><selectx>'];
+  for (const page of rendered) expect(inlineAssets(page, '/p', () => undefined, 1e6).skipped).toBeUndefined();
+  const refused = [
+    '<select><option>a<div>b</div></select>',
+    '<select><option>a<div><a href=https://e/ target=_self>go</a>',
+    // parse5 ends this select at the dropped <a>, its last token before EOF
+    '<div><template shadowrootmode=open><select><option>a<a href=https://e/ target=_self>go',
   ];
-  for (const page of pages) expect(inlineAssets(page, '/p', () => undefined, 1e6)).toEqual({ blocked: [], skipped: 'select' });
-  expect(inlineAssets('<p>selected</p><selectx>', '/p', () => undefined, 1e6).skipped).toBeUndefined();
+  for (const page of refused) expect(inlineAssets(page, '/p', () => undefined, 1e6)).toEqual({ blocked: [], skipped: 'select' });
+});
+
+it('scans each select once rather than the whole page per select', () => {
+  const page = `<select><option>${'x'.repeat(100)}</select>`.repeat(9_000);
+  expect(inlineAssets(page, '/p', () => undefined, 1e7).skipped).toBeUndefined();
 });
 
 it('does not blame the assets for a charset label the link edits pulled into the prescan window', () => {

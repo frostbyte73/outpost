@@ -12,12 +12,33 @@ const LINK_ATTRS = new Set(['href', 'xlink:href', 'target']);
 const TARGET = ' target="_blank" ';
 // A cut element leaves this behind, so the text on either side can't join into a tag
 const CUT = '<!---->';
-// parse5 drops nearly every tag inside <select>, but a customizable select renders them
-const SELECT = /<select[\t\n\f\r />]/i;
+// parse5 drops every other tag inside <select>, but a customizable select renders them
+const SELECT_CONTENT = new Set(['option', 'optgroup', 'hr']);
+// Longer than any allowed name, so a prefix like <optgroupx> can't pass
+const NAME_MAX = 9;
+const isAlpha = (c: string | undefined) => c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'));
+const endsName = (c: string) => c === '/' || c === '>' || isHtmlSpace(c);
+
+// Every start tag from a select to its </select>, or to the end without one (parse5 can end it at a dropped tag), must be option, optgroup or hr
+function selectUnsafe(html: string, bom: number, all: T.Element[]): boolean {
+  for (const el of all) {
+    if (el.namespaceURI !== HTML_NS || el.tagName !== 'select') continue;
+    const loc = el.sourceCodeLocation;
+    if (!loc?.startTag) return true;
+    const end = loc.endTag ? loc.endOffset + bom : html.length;
+    for (let i = loc.startTag.endOffset + bom; i < end; i++) {
+      if (html[i] !== '<' || !isAlpha(html[i + 1])) continue;
+      let j = i + 1;
+      while (j < html.length && j - i <= NAME_MAX && !endsName(html[j]!)) j++;
+      if (!SELECT_CONTENT.has(html.slice(i + 1, j).toLowerCase())) return true;
+    }
+  }
+  return false;
+}
 
 // Edits that stop an authored link, a resource hint or a refresh from reaching past the frame
 export function linkEdits(html: string, bom: number, all: T.Element[]): LinkCheck {
-  if (SELECT.test(html)) return { unsafe: 'select' };
+  if (selectUnsafe(html, bom, all)) return { unsafe: 'select' };
   const edits: Edit[] = [];
   const cut: { start: number; end: number }[] = [];
   const removed = (offset: number) => within(cut, offset, offset + 1);
