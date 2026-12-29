@@ -20,13 +20,13 @@ The same page lists every blocked call across all actions with three verdicts: n
 
 ![Settings › Permissions: the five groups, with `edit`'s bash patterns expanded](screenshots/permissions.png)
 
-## The config files
+## Where the rules live
 
-Two files govern what runs without asking, and they answer different questions:
+Two stores govern what runs without asking, and they answer different questions:
 
-- **`config/permission-groups.json`** — what an *action* may do. Seeded from the tracked `config/permission-groups.default.json` on first start, then reconciled against it on every boot (your local additions survive, your local deletions stay deleted).
-- **`config/allowlist.json`** — what an *interactive session or skill* may do without queueing an approval card. Seeded from `config/allowlist.default.json`. Three lists: `alwaysAllow` (exact tool names), `alwaysAllowBashPatterns` (regex against a `Bash` call's `command`), `alwaysAllowMcpPatterns` (regex against `mcp__<server>__<tool>`), plus an optional `alwaysAllowPathPatterns` for path-scoped write tools.
+- **The permission groups** — what an *action* may do. They live in `~/.outpost/outpost.db`, seeded from the tracked `config/permission-groups.default.json` and reconciled against it on every boot (your local additions survive, your local deletions stay deleted). Edit them in Settings › Permissions. An older install's `config/permission-groups.json` is imported once and then kept only as a backup, so editing it does nothing.
+- **`config/allowlist.json`** — what an *interactive session or skill* may do without queueing an approval card. Seeded from `config/allowlist.default.json`. Three lists: `alwaysAllow` (exact tool names), `alwaysAllowBashPatterns` (regex against a `Bash` call's `command`), `alwaysAllowMcpPatterns` (regex against `mcp__<server>__<tool>`), plus an optional `alwaysAllowPathPatterns` for path-scoped write tools. It is gitignored per checkout.
 
-Both are gitignored per checkout, so rules you add in a dev worktree don't leak into your real install.
+Run a dev daemon with its own `OUTPOST_RUNTIME_DIR`: a runtime dir's groups come from the checkout of the first daemon that boots on it, and checkouts can't share one.
 
 The full rule-by-rule model is in [`design/permissions.md`](design/permissions.md).

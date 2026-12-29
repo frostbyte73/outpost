@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, statSync, createReadStream, writeFileSync, renam
 import { Allowlist, type AllowlistConfig } from './permissions/allowlist.js';
 import { loadRuntimePermissionGroups } from './permissions/permission-groups-loader.js';
 import { ProjectRegistry, projectsImport } from './storage/project-registry.js';
+import { PermissionConfigStore, permissionGroupsImport } from './storage/permission-config-store.js';
 import { ApprovalQueue } from './permissions/approvals.js';
 import { SessionStore } from './session/session-store.js';
 import { SessionMetaStore, sessionMetaImport } from './session/session-meta-store.js';
@@ -173,10 +174,7 @@ function loadRuntimeAllowlist(path: string): AllowlistConfig {
   return allowlistDefault;
 }
 
-// Runtime permission groups are gitignored too; first start copies from
-// permission-groups.default.json so a checkout can carry setup-specific
-// integrations (e.g. an extra MCP read pattern) without leaking them upstream.
-// See permission-groups-loader.ts for the provenance-based merge on subsequent starts.
+// Legacy runtime permission groups, read once per runtime dir by permissionGroupsImport.
 const PERMISSION_GROUPS_PATH = join(SRC_DIR, '..', 'config', 'permission-groups.json');
 const PERMISSION_GROUPS_SEEDED_PATH = join(SRC_DIR, '..', 'config', 'permission-groups.seeded.json');
 
@@ -236,7 +234,8 @@ async function main() {
     sessionMetaImport(RUNTIME_DIR), interactiveImport(RUNTIME_DIR), schedulesImport(RUNTIME_DIR),
     actionsImport(RUNTIME_DIR), actionRevisionsImport(RUNTIME_DIR), actionEditsImport(RUNTIME_DIR),
     permissionGroupRevisionsImport(RUNTIME_DIR), runBlobsImport(RUNTIME_DIR), runsImport(RUNTIME_DIR),
-    actionRunsImport(RUNTIME_DIR), journalImport(RUNTIME_DIR), denialsImport(RUNTIME_DIR), projectsImport(RUNTIME_DIR)]);
+    actionRunsImport(RUNTIME_DIR), journalImport(RUNTIME_DIR), denialsImport(RUNTIME_DIR), projectsImport(RUNTIME_DIR),
+    permissionGroupsImport(PERMISSION_GROUPS_PATH, PERMISSION_GROUPS_SEEDED_PATH)]);
   console.log(`[store] ${store.backend.kind} lease epoch ${store.lease.epoch}`);
 
   // Tailscale discovery failure is non-fatal; the loopback listener is the floor.
@@ -367,7 +366,8 @@ async function main() {
   let noteRoundOutput: (tool: string, args: Record<string, unknown>) => void = () => {};
   const actionsStore = new ActionsStore(store.db);
   const interactive = new InteractiveStore(store.db);
-  const permissionGroups = loadRuntimePermissionGroups(PERMISSION_GROUPS_PATH, PERMISSION_GROUPS_SEEDED_PATH, permissionGroupsDefault as PermissionGroupMap);
+  const permissionConfig = new PermissionConfigStore(store.db);
+  const permissionGroups = loadRuntimePermissionGroups(permissionConfig, permissionGroupsDefault as PermissionGroupMap);
   // Seed the bundled action defaults into ~/.outpost/actions before the registry
   // reads it — user-modified action dirs are left alone, so LiveKit-specific edits
   // survive upgrades and never touch the repo. The registry is rooted at this live
@@ -1173,7 +1173,7 @@ async function main() {
     actionRegistry, permissionGroups, allowlist, allowlistPath: ALLOWLIST_PATH, projectAllowlistDir,
     actionsStore, actionsStorePath: join(RUNTIME_DIR, 'actions.json'), projectRegistry, worktreeManager,
     journalStore, denialsStore, daemonMcpServers,
-    permissionGroupsPath: PERMISSION_GROUPS_PATH, groupRevisions,
+    permissionConfig, groupRevisions,
   });
   registerAuthRoutes(server, { loginFlows, claudeLogin, connectors: new McpConnectorList(join(RUNTIME_DIR, 'mcp-connectors.json')) });
   registerScreenshotRoutes(server, { screenshotsDir: screenshotsDir(RUNTIME_DIR) });
@@ -1186,11 +1186,11 @@ async function main() {
   registerPreferencesRoutes(server, { preferencesStore, notify: notifyAll });
 
   // A second instance of the same stateless factory registerMetaRoutes uses — both close over
-  // the same permissionGroups object and permission-groups.json path, so a `promote` verdict
+  // the same permissionGroups object and group store, so a `promote` verdict
   // applied here gets the identical validate/write/reload/revision guarantees as the group
   // editor itself, with no group-writing logic duplicated in routes/actions.ts.
   const applyGroup = createGroupApplier({
-    actionRegistry, permissionGroups, permissionGroupsPath: PERMISSION_GROUPS_PATH, groupRevisions,
+    actionRegistry, permissionGroups, permissionConfig, groupRevisions,
   });
   const evalStore = new EvalStore(join(RUNTIME_DIR, 'evals'));
   const EVAL_SCRATCH_DIR = join(RUNTIME_DIR, 'eval-scratch');

@@ -52,7 +52,7 @@ export interface ActionsRoutesDeps {
   actionRunsStore: ActionRunsStore;
   denialsStore: DenialsStore;
   // Read here only to compose a `promote` verdict's target group before handing it to
-  // applyGroup — this route never writes permission-groups.json directly (see
+  // applyGroup — this route never writes the permission group store directly (see
   // resolveDenialVerdict's header comment).
   permissionGroups: PermissionGroupMap;
   applyGroup: GroupApplier;
@@ -205,8 +205,8 @@ function addRuleToGroup(current: PermissionGroup | undefined, kind: RuleKind, va
 // The one place a denial gets resolved. `never`/`fix-action` just record intent; `promote`
 // goes through the SAME group-editor path (`applyGroup`, from routes/meta.ts's
 // createGroupApplier) that PUT /api/permission-groups/:name uses — validated, atomically
-// written, reloaded into the registry and revisioned. This route must never write
-// permission-groups.json itself, or it becomes a second, weaker door onto the allowlist.
+// written, reloaded into the registry and revisioned. This route must never write the
+// permission group store itself, or it becomes a second, weaker door onto the allowlist.
 //
 // `decidedBy` gates promotion into a GATED_GROUPS destination: the improver may propose one
 // (in its evidence, ahead of this route ever being called), but only a human's 'user' verdict

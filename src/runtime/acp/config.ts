@@ -1,6 +1,13 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { writeJsonAtomic } from '../../permissions/permission-groups-loader.js';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { ACP_AGENT_ID, RUNTIME_IDS } from '../types.js';
+
+function writeJsonAtomic(path: string, data: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const tmp = `${path}.tmp`;
+  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
+  renameSync(tmp, path);
+}
 
 export interface AcpAgentConfig {
   id: string;

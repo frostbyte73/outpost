@@ -47,7 +47,7 @@ interface CliShape {
   valueFlags: readonly string[];
   // Words that only group operations and never name one, so the operation is the word after.
   // Deliberately short: this is what keeps `gh pr view` (grantable) distinct from `gh pr create`
-  // (belongs in `push`), which is the boundary `config/permission-groups.json` is written at.
+  // (belongs in `push`), which is the boundary the permission groups are written at.
   namespaces: readonly string[];
 }
 

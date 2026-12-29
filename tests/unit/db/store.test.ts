@@ -123,7 +123,7 @@ describe('migration backup', () => {
       tx.run('DELETE FROM schema_migrations WHERE version >= 2');
       for (const t of ['imports', 'preferences', 'session_seen', 'session_seen_meta', 'jobs', 'job_events', 'jobs_meta', 'session_meta', 'interactive_sessions', 'schedules', 'schedule_runs', 'schedule_edits',
         'action_configs', 'action_revisions', 'action_revision_bodies', 'action_edits', 'permission_group_revisions', 'blobs',
-        'runs', 'action_runs', 'journal', 'denials', 'projects']) tx.run(`DROP TABLE ${t}`);
+        'runs', 'action_runs', 'journal', 'denials', 'projects', 'permission_groups']) tx.run(`DROP TABLE ${t}`);
     });
     await first.backend.close();
     open.splice(0);
@@ -133,7 +133,7 @@ describe('migration backup', () => {
     expect(bak.prepare('SELECT max(version) AS v FROM schema_migrations').get()).toEqual({ v: 1 });
     expect(bak.prepare("SELECT 1 FROM sqlite_master WHERE name = 'preferences'").get()).toBeUndefined();
     bak.close();
-    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 8 });
+    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 9 });
   });
 });
 

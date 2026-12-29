@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -10,6 +10,7 @@ import type { Server } from '../../src/server.js';
 import { ActionRegistry } from '../../src/actions/index.js';
 import type { PermissionGroupMap } from '../../src/actions/types.js';
 import { PermissionGroupRevisionsStore } from '../../src/storage/permission-group-revisions-store.js';
+import { PermissionConfigStore } from '../../src/storage/permission-config-store.js';
 import { freePort } from '../e2e/harness/port.js';
 
 // --- a minimal MCP server, same handshake as mcp-catalog.test.ts ---
@@ -75,7 +76,7 @@ let homeDir: string;
 let originalHome: string | undefined;
 let actionsDir: string;
 const daemonMcpServers: Record<string, { url: string }> = {};
-let groupsPath: string;
+let permissionConfig: PermissionConfigStore;
 let permissionGroups: PermissionGroupMap;
 let registry: ActionRegistry;
 let revisions: PermissionGroupRevisionsStore;
@@ -96,7 +97,7 @@ function mountRoutes(): void {
     },
   } as unknown as Server;
   registerMetaRoutes(server, {
-    actionRegistry: registry, permissionGroups, permissionGroupsPath: groupsPath,
+    actionRegistry: registry, permissionGroups, permissionConfig,
     groupRevisions: revisions, daemonMcpServers,
   } as MetaRoutesDeps);
   getCatalog = routes.get('GET /api/mcp/catalog')! as (req: IncomingMessage, res: ServerResponse) => Promise<void>;
@@ -107,7 +108,6 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-mcp-onboarding-'));
   actionsDir = join(root, 'actions');
   mkdirSync(actionsDir, { recursive: true });
-  groupsPath = join(root, 'permission-groups.json');
   setDaemonMcpServers({});
 
   // The route merges in `~/.claude.json`'s mcpServers too — sandbox os.homedir() so these
@@ -121,7 +121,8 @@ beforeEach(() => {
     pull: { description: 'p', alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
     push: { description: 'w', alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
   };
-  writeFileSync(groupsPath, JSON.stringify(permissionGroups, null, 2) + '\n');
+  permissionConfig = new PermissionConfigStore();
+  permissionConfig.replaceGroups(permissionGroups, permissionGroups);
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();
   revisions = new PermissionGroupRevisionsStore();
@@ -200,8 +201,7 @@ describe('POST /api/mcp/catalog/apply', () => {
 
     expect(out.status).toBe(200);
     expect(permissionGroups.pull!.alwaysAllowMcpPatterns).toContain(ACME_PULL_RULE.value);
-    const onDisk = JSON.parse(readFileSync(groupsPath, 'utf8')) as PermissionGroupMap;
-    expect(onDisk.pull!.alwaysAllowMcpPatterns).toContain(ACME_PULL_RULE.value);
+    expect(permissionConfig.groups('live').pull!.alwaysAllowMcpPatterns).toContain(ACME_PULL_RULE.value);
     expect(revisions.list('pull')).toHaveLength(1);
   });
 
@@ -273,10 +273,9 @@ describe('POST /api/mcp/catalog/apply', () => {
     expect(out.status).toBe(400);
     // The whole batch must be validated before anything is written — pull's rule is valid on
     // its own, but the batch is rejected as a unit, so pull must show no trace of it: neither
-    // in memory, nor on disk, nor as a revision.
+    // in memory, nor in the store, nor as a revision.
     expect(permissionGroups.pull!.alwaysAllowMcpPatterns).toEqual([]);
-    const onDisk = JSON.parse(readFileSync(groupsPath, 'utf8')) as PermissionGroupMap;
-    expect(onDisk.pull!.alwaysAllowMcpPatterns).toEqual([]);
+    expect(permissionConfig.groups('live').pull!.alwaysAllowMcpPatterns).toEqual([]);
     expect(revisions.list('pull')).toHaveLength(0);
     expect(revisions.list('push')).toHaveLength(0);
   });
@@ -295,9 +294,9 @@ describe('POST /api/mcp/catalog/apply', () => {
     expect(out.status).toBe(200);
     expect(permissionGroups.pull!.alwaysAllowMcpPatterns).toContain(ACME_PULL_RULE.value);
     expect(permissionGroups.push!.alwaysAllowMcpPatterns).toContain(ACME_PUSH_RULE.value);
-    const onDisk = JSON.parse(readFileSync(groupsPath, 'utf8')) as PermissionGroupMap;
-    expect(onDisk.pull!.alwaysAllowMcpPatterns).toContain(ACME_PULL_RULE.value);
-    expect(onDisk.push!.alwaysAllowMcpPatterns).toContain(ACME_PUSH_RULE.value);
+    const stored = permissionConfig.groups('live');
+    expect(stored.pull!.alwaysAllowMcpPatterns).toContain(ACME_PULL_RULE.value);
+    expect(stored.push!.alwaysAllowMcpPatterns).toContain(ACME_PUSH_RULE.value);
     expect(revisions.list('pull')).toHaveLength(1);
     expect(revisions.list('push')).toHaveLength(1);
   });

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,6 +9,7 @@ import type { Server } from '../../src/server.js';
 import { ActionRegistry } from '../../src/actions/index.js';
 import type { PermissionGroup, PermissionGroupMap } from '../../src/actions/types.js';
 import { PermissionGroupRevisionsStore } from '../../src/storage/permission-group-revisions-store.js';
+import { PermissionConfigStore } from '../../src/storage/permission-config-store.js';
 import { assertNotWriteShaped, classifyRuleShape, classifyInterpreterShape, classifyHttpWriteShape } from '../../src/permissions/write-shape.js';
 import type { RuleKind } from '../../src/permissions/allowlist.js';
 
@@ -144,7 +145,7 @@ function fakeRes(): { res: ServerResponse; out: Captured } {
 
 let root: string;
 let actionsDir: string;
-let groupsPath: string;
+let permissionConfig: PermissionConfigStore;
 let permissionGroups: PermissionGroupMap;
 let registry: ActionRegistry;
 let revisions: PermissionGroupRevisionsStore;
@@ -171,7 +172,7 @@ function mountRoutes(overrides: Partial<MetaRoutesDeps> = {}): void {
     },
   } as unknown as Server;
   registerMetaRoutes(server, {
-    actionRegistry: registry, permissionGroups, permissionGroupsPath: groupsPath,
+    actionRegistry: registry, permissionGroups, permissionConfig,
     groupRevisions: revisions, ...overrides,
   } as MetaRoutesDeps);
   handler = routes.get('PUT /api/permission-groups/:name')!;
@@ -180,12 +181,12 @@ function mountRoutes(overrides: Partial<MetaRoutesDeps> = {}): void {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-group-put-'));
   actionsDir = join(root, 'actions');
-  groupsPath = join(root, 'permission-groups.json');
   permissionGroups = {
     core: { description: 'c', alwaysAllow: ['ToolSearch'], alwaysAllowBashPatterns: ['^cat '], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
     read: { description: 'r', alwaysAllow: ['Read'], alwaysAllowBashPatterns: ['^rg(\\s|$)'], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
   };
-  writeFileSync(groupsPath, JSON.stringify(permissionGroups, null, 2) + '\n');
+  permissionConfig = new PermissionConfigStore();
+  permissionConfig.replaceGroups(permissionGroups, permissionGroups);
   writeAction('thing', ['read']);
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();
@@ -205,7 +206,7 @@ describe('PUT /api/permission-groups/:name', () => {
 
     expect(out.status).toBe(200);
     expect(registry.getAction('read.thing')!.allowlist.alwaysAllowBashPatterns).toContain('^find(\\s|$)');
-    expect(JSON.parse(readFileSync(groupsPath, 'utf8')).read.alwaysAllowBashPatterns).toContain('^find(\\s|$)');
+    expect(permissionConfig.groups('live').read!.alwaysAllowBashPatterns).toContain('^find(\\s|$)');
     const revs = revisions.list('read');
     expect(revs).toHaveLength(1);
     expect(revs[0]!.before!.alwaysAllowBashPatterns).toEqual(['^rg(\\s|$)']);
@@ -241,15 +242,13 @@ describe('PUT /api/permission-groups/:name', () => {
     expect(resolved).toContain('^rg(\\s|$)');
     expect(resolved).not.toContain('^find(\\s|$)');
     expect(revisions.list('read')).toHaveLength(0);
-    // The rejected edit must never reach disk either — a reload failure that still wrote the
-    // file would silently take effect at the next daemon restart with no audit row.
-    const onDisk = JSON.parse(readFileSync(groupsPath, 'utf8')) as PermissionGroupMap;
-    expect(onDisk.read!.alwaysAllowBashPatterns).toEqual(['^rg(\\s|$)']);
-    expect(onDisk.read!.alwaysAllowBashPatterns).not.toContain('^find(\\s|$)');
+    // The rejected edit must never reach the store either — a reload failure that still wrote
+    // the group would silently take effect at the next daemon restart with no audit row.
+    expect(permissionConfig.groups('live').read!.alwaysAllowBashPatterns).toEqual(['^rg(\\s|$)']);
   });
 
   it('rolls back and records nothing when the config write fails', async () => {
-    groupsPath = join(root, 'no-such-dir', 'permission-groups.json');
+    permissionConfig.setGroup = () => { throw new Error('disk full'); };
     mountRoutes();
 
     const { res, out } = fakeRes();
@@ -258,7 +257,7 @@ describe('PUT /api/permission-groups/:name', () => {
     }), res);
 
     expect(out.status).toBe(500);
-    expect(existsSync(groupsPath)).toBe(false);
+    expect(permissionConfig.groups('live').read!.alwaysAllowBashPatterns).toEqual(['^rg(\\s|$)']);
     expect(permissionGroups.read!.alwaysAllowBashPatterns).toEqual(['^rg(\\s|$)']);
     expect(registry.getAction('read.thing')!.allowlist.alwaysAllowBashPatterns).not.toContain('^find(\\s|$)');
     expect(revisions.list('read')).toHaveLength(0);

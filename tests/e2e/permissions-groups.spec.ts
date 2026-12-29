@@ -54,9 +54,8 @@ test('a write-shaped edit to a non-gated group is refused with the lint message 
 
 const PROBE_RULE = '^cowsay( .*)?$';
 
-// Unlike the runtime dir, config/permission-groups.json is the checkout's own file and an
-// accepted save really writes it — so this test cleans up after itself even when it fails,
-// or a leftover probe rule would follow the checkout around forever.
+// An accepted save really writes the group to the e2e daemon's store, so this test cleans up
+// after itself even when it fails, or a leftover probe rule would greet the next test in the run.
 async function dropProbeRule(daemon: { baseUrl: string }, page: Page): Promise<void> {
   const res = await page.request.get(`${daemon.baseUrl}/api/permission-groups`);
   const group = (await res.json()).groups.find((g: { name: string }) => g.name === 'read');

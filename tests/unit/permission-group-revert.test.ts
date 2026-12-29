@@ -9,6 +9,7 @@ import type { Server } from '../../src/server.js';
 import { ActionRegistry } from '../../src/actions/index.js';
 import type { PermissionGroup, PermissionGroupMap } from '../../src/actions/types.js';
 import { PermissionGroupRevisionsStore } from '../../src/storage/permission-group-revisions-store.js';
+import { PermissionConfigStore } from '../../src/storage/permission-config-store.js';
 
 const G = (patterns: string[]) => ({
   description: 'd',
@@ -50,7 +51,6 @@ function fakeRes(): { res: ServerResponse; out: Captured } {
 
 let root: string;
 let actionsDir: string;
-let groupsPath: string;
 let permissionGroups: PermissionGroupMap;
 let registry: ActionRegistry;
 let revisions: PermissionGroupRevisionsStore;
@@ -79,7 +79,7 @@ function mountRoutes(): void {
     },
   } as unknown as Server;
   registerMetaRoutes(server, {
-    actionRegistry: registry, permissionGroups, permissionGroupsPath: groupsPath,
+    actionRegistry: registry, permissionGroups, permissionConfig: new PermissionConfigStore(),
     groupRevisions: revisions,
   } as MetaRoutesDeps);
   putHandler = routes.get('PUT /api/permission-groups/:name')!;
@@ -90,13 +90,11 @@ function mountRoutes(): void {
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-group-revert-'));
   actionsDir = join(root, 'actions');
-  groupsPath = join(root, 'permission-groups.json');
   permissionGroups = {
     core: { description: 'c', alwaysAllow: ['ToolSearch'], alwaysAllowBashPatterns: ['^cat '], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
     read: { description: 'r', alwaysAllow: ['Read'], alwaysAllowBashPatterns: ['^rg(\\s|$)'], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
     push: { description: 'p', alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
   };
-  writeFileSync(groupsPath, JSON.stringify(permissionGroups, null, 2) + '\n');
   writeAction('thing', ['read']);
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();

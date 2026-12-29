@@ -15,11 +15,11 @@ The daemon binds `:8080` (loopback PWA + WS, plain HTTP), `:8443` (tailnet PWA +
 
 ## Running side-by-side with the installed daemon
 
-Two daemons can't share `~/.outpost/` — a second writer races the first. Stop the installed one first, then start an alternate-port instance from your checkout:
+Two daemons can't share `~/.outpost/` — a second writer races the first — and a checkout's daemon must not use another checkout's runtime dir at all: a runtime dir imports its legacy permission groups once, from the checkout of the first daemon that boots on it. Stop the installed one first, then start an alternate-port instance from your checkout with its own runtime dir:
 
 ```bash
 launchctl bootout gui/$UID/local.outpost.$USER
-OUTPOST_HTTPS_PORT=8543 OUTPOST_HOOK_PORT=8544 npx tsx src/daemon.ts
+OUTPOST_RUNTIME_DIR=~/.outpost-dev OUTPOST_HTTPS_PORT=8543 OUTPOST_HOOK_PORT=8544 npx tsx src/daemon.ts
 ```
 
 Restart the real daemon with:
@@ -30,7 +30,7 @@ launchctl bootstrap gui/$UID ~/Library/LaunchAgents/local.outpost.$USER.plist
 
 After merging work into the installed checkout, `launchctl kickstart -k gui/$UID/local.outpost.$USER` picks up the new code — `unload`/`load` trips on the `KeepAlive` race.
 
-Each checkout has its own gitignored `config/allowlist.json` and `config/permission-groups.json`, so rules added in a worktree don't leak into your real install.
+Each checkout has its own gitignored `config/allowlist.json`, so allowlist rules added in a worktree don't leak into your real install. The permission groups live in the runtime dir's `outpost.db`, which is why the worktree daemon above gets its own `OUTPOST_RUNTIME_DIR`.
 
 ## Architecture
 

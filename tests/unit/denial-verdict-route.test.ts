@@ -9,6 +9,7 @@ import { createGroupApplier, type GroupApplier } from '../../src/routes/meta.js'
 import { ActionRegistry } from '../../src/actions/index.js';
 import type { PermissionGroupMap } from '../../src/actions/types.js';
 import { PermissionGroupRevisionsStore } from '../../src/storage/permission-group-revisions-store.js';
+import { PermissionConfigStore } from '../../src/storage/permission-config-store.js';
 import { DenialsStore, type ActionDenial } from '../../src/storage/denials-store.js';
 import { openScratchDb, type OutpostDb } from '../../src/db/store.js';
 
@@ -38,7 +39,6 @@ let revisions: PermissionGroupRevisionsStore;
 let applyGroup: GroupApplier;
 let denialsStore: DenialsStore;
 let denialsDb: OutpostDb;
-let groupsPath: string;
 
 function recordDenial(overrides: Partial<Parameters<DenialsStore['record']>[0]> = {}): ActionDenial {
   return denialsStore.record({
@@ -68,7 +68,6 @@ function resolve(actionName: string, denialId: string, body: VerdictRequestBody)
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-denial-verdict-'));
   const actionsDir = join(root, 'actions');
-  groupsPath = join(root, 'permission-groups.json');
   denialsDb = openScratchDb();
   permissionGroups = {
     core: { description: 'c', alwaysAllow: ['ToolSearch'], alwaysAllowBashPatterns: ['^cat '], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
@@ -76,7 +75,6 @@ beforeEach(() => {
     pull: { description: 'p', alwaysAllow: [], alwaysAllowBashPatterns: ['^gh pr view '], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
     push: { description: 'w', alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
   };
-  writeFileSync(groupsPath, JSON.stringify(permissionGroups, null, 2) + '\n');
   // `read.thing` declares every group the promote tests target, because a promote into a group
   // the action does NOT inherit is now refused outright — those tests are about the gated-group
   // privilege check, and they'd otherwise be short-circuited by the inheritance check instead.
@@ -87,7 +85,7 @@ beforeEach(() => {
   registry.load();
   revisions = new PermissionGroupRevisionsStore();
   applyGroup = createGroupApplier({
-    actionRegistry: registry, permissionGroups, permissionGroupsPath: groupsPath, groupRevisions: revisions,
+    actionRegistry: registry, permissionGroups, permissionConfig: new PermissionConfigStore(), groupRevisions: revisions,
   });
   denialsStore = new DenialsStore(denialsDb);
   fixCalls = [];

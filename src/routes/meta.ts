@@ -10,6 +10,7 @@ import { Allowlist, type AllowlistConfig, type RuleKind, type RuleScope } from '
 import { lintPermissionRule } from '../permissions/write-shape.js';
 import { canonicalToolName } from '../runtime/tools.js';
 import type { GroupAuthor, PermissionGroupRevisionsStore } from '../storage/permission-group-revisions-store.js';
+import type { PermissionConfigStore } from '../storage/permission-config-store.js';
 import type { ActionsStore } from '../storage/actions-store.js';
 import type { ProjectRegistry } from '../storage/project-registry.js';
 import type { WorktreeManager } from '../git/worktree-manager.js';
@@ -35,7 +36,7 @@ export interface MetaRoutesDeps {
   journalStore: JournalStore;
   denialsStore: DenialsStore;
   daemonMcpServers: Record<string, McpServerConfig>;
-  permissionGroupsPath: string;
+  permissionConfig: PermissionConfigStore;
   groupRevisions: PermissionGroupRevisionsStore;
 }
 
@@ -132,7 +133,7 @@ export type ApplyGroupResult = { ok: true } | { ok: false; status: number; error
 export interface GroupApplierDeps {
   actionRegistry: ActionRegistry;
   permissionGroups: PermissionGroupMap;
-  permissionGroupsPath: string;
+  permissionConfig: PermissionConfigStore;
   groupRevisions: PermissionGroupRevisionsStore;
 }
 
@@ -146,7 +147,7 @@ export type GroupApplier = (
 // failure, then record. One function so every caller gets the same atomicity and audit trail
 // — see validateGroupUpdate's header comment on why history is never a trusted replay.
 export function createGroupApplier(deps: GroupApplierDeps): GroupApplier {
-  const { actionRegistry, permissionGroups, permissionGroupsPath, groupRevisions } = deps;
+  const { actionRegistry, permissionGroups, permissionConfig, groupRevisions } = deps;
   return function applyGroup(name, next, author, rationale, revertOf) {
     const verdict = validateGroupUpdate(name, next);
     if (!verdict.ok) return { ok: false, status: 400, error: verdict.error };
@@ -162,8 +163,8 @@ export function createGroupApplier(deps: GroupApplierDeps): GroupApplier {
       try { actionRegistry.load(); } catch { /* the rolled-back state is what the error below reports */ }
     };
 
-    // Reload FIRST, on the in-memory map only — a rejected edit must never reach disk, or it
-    // silently takes effect at the next daemon restart with no audit row.
+    // Reload FIRST, on the in-memory map only — a rejected edit must never reach the store, or
+    // it silently takes effect at the next daemon restart with no audit row.
     try {
       actionRegistry.setPermissionGroups(permissionGroups);
       actionRegistry.load();
@@ -173,14 +174,12 @@ export function createGroupApplier(deps: GroupApplierDeps): GroupApplier {
     }
 
     try {
-      const tmp = `${permissionGroupsPath}.tmp`;
-      writeFileSync(tmp, JSON.stringify(permissionGroups, null, 2) + '\n');
-      renameSync(tmp, permissionGroupsPath);
+      permissionConfig.setGroup(name, next);
     } catch (e) {
       rollback();
       return { ok: false, status: 500, error: `group update failed: ${(e as Error).message}` };
     }
-    // Recorded only once disk and registry both agree: a revision written ahead of a failed
+    // Recorded only once the store and registry both agree: a revision written ahead of a failed
     // apply would outlive the state it describes.
     groupRevisions.record({
       group: name, author, before, after: next,
@@ -197,10 +196,10 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
   const {
     actionRegistry, permissionGroups, allowlist, allowlistPath, projectAllowlistDir,
     actionsStore, actionsStorePath, projectRegistry, worktreeManager, journalStore, denialsStore,
-    daemonMcpServers, permissionGroupsPath, groupRevisions,
+    daemonMcpServers, permissionConfig, groupRevisions,
   } = deps;
 
-  const applyGroup = createGroupApplier({ actionRegistry, permissionGroups, permissionGroupsPath, groupRevisions });
+  const applyGroup = createGroupApplier({ actionRegistry, permissionGroups, permissionConfig, groupRevisions });
 
   server.route('GET', '/api/permission-groups', (_req, res) => {
     const counts = new Map<string, number>();
@@ -597,7 +596,7 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
     // post-merge state and lint ALL of them before writing ANY of them. Without this pass, a
     // rule for an already-healthy group would land (write + reload + revision) before a second
     // rule's group was found to be invalid — a 400 response the caller reasonably reads as
-    // "nothing happened", while the first group had in fact already changed on disk.
+    // "nothing happened", while the first group had in fact already changed in the store.
     const byGroup = new Map<'pull' | 'push', string[]>();
     for (const rule of rules) {
       const values = byGroup.get(rule.group) ?? [];
@@ -623,10 +622,10 @@ export function registerMetaRoutes(server: Server, deps: MetaRoutesDeps): void {
 
     // This pre-validation removes the one failure mode that's actually reachable from this
     // route (a bad rule). It does NOT make the loop below transactional: applyGroup can still
-    // fail at the disk-write or registry-reload stage on a later group after an earlier one has
+    // fail at the store-write or registry-reload stage on a later group after an earlier one has
     // already landed. That residual window is accepted deliberately — each applyGroup call
     // rolls back its OWN group on such a failure, and building a cross-group transaction for a
-    // disk/reload fault (as opposed to a bad rule, which is now caught above) is out of scope.
+    // store/reload fault (as opposed to a bad rule, which is now caught above) is out of scope.
     const applied: Array<{ group: string; value: string }> = [];
     for (const [groupName, next] of nextByGroup) {
       const applyResult = applyGroup(groupName, next, 'user', `mcp onboarding: ${server}`, undefined);

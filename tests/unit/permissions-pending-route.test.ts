@@ -9,6 +9,7 @@ import type { Server } from '../../src/server.js';
 import { ActionRegistry } from '../../src/actions/index.js';
 import type { PermissionGroupMap } from '../../src/actions/types.js';
 import { PermissionGroupRevisionsStore } from '../../src/storage/permission-group-revisions-store.js';
+import { PermissionConfigStore } from '../../src/storage/permission-config-store.js';
 import { DenialsStore, type ActionDenial } from '../../src/storage/denials-store.js';
 
 interface Captured { status: number; body: string }
@@ -34,7 +35,6 @@ let root: string;
 let homeDir: string;
 let originalHome: string | undefined;
 const daemonMcpServers: Record<string, { url: string }> = {};
-let groupsPath: string;
 let permissionGroups: PermissionGroupMap;
 let registry: ActionRegistry;
 let revisions: PermissionGroupRevisionsStore;
@@ -67,7 +67,7 @@ function mountRoutes(): void {
     },
   } as unknown as Server;
   registerMetaRoutes(server, {
-    actionRegistry: registry, permissionGroups, permissionGroupsPath: groupsPath,
+    actionRegistry: registry, permissionGroups, permissionConfig: new PermissionConfigStore(),
     groupRevisions: revisions, daemonMcpServers, denialsStore,
   } as MetaRoutesDeps);
   getPending = routes.get('GET /api/permissions/pending')!;
@@ -88,7 +88,6 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'outpost-permissions-pending-'));
   const actionsDir = join(root, 'actions');
   mkdirSync(actionsDir, { recursive: true });
-  groupsPath = join(root, 'permission-groups.json');
   // A server that accepts the connection and never replies — MCP_PROBE_TIMEOUT_MS (2.5s) if
   // this route ever touches it. Present in every test to prove the route ignores it outright.
   setDaemonMcpServers({ hung: { url: 'http://127.0.0.1:1/mcp' } });
@@ -102,7 +101,6 @@ beforeEach(() => {
     pull: { description: 'p', alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
     push: { description: 'w', alwaysAllow: [], alwaysAllowBashPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowPathPatterns: [] },
   };
-  writeFileSync(groupsPath, JSON.stringify(permissionGroups, null, 2) + '\n');
   registry = new ActionRegistry(actionsDir, { permissionGroups });
   registry.load();
   revisions = new PermissionGroupRevisionsStore();

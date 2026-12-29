@@ -1,7 +1,6 @@
-import { dirname } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import type { PermissionGroupMap } from '../actions/types.js';
 import { GATED_GROUPS } from '../actions/registry.js';
+import type { PermissionConfigStore } from '../storage/permission-config-store.js';
 import { lintPermissionRule } from './write-shape.js';
 import type { RuleKind } from './allowlist.js';
 
@@ -15,13 +14,6 @@ const FIELD_RULE_KIND: Record<typeof ARRAY_FIELDS[number], RuleKind> = {
   alwaysAllowMcpPatterns: 'mcp',
   alwaysAllowPathPatterns: 'path',
 };
-
-export function writeJsonAtomic(path: string, data: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
-  renameSync(tmp, path);
-}
 
 // Per group, per array field: entries present in `minuend` but not `subtrahend`. Plus the
 // description when it differs — it's a scalar, so it has no "extra entries", but it IS locally
@@ -53,7 +45,7 @@ export function diffPermissionGroups(minuend: PermissionGroupMap, subtrahend: Pe
 // that exists only in `additions` (a fully local group) is carried through as-is. Deduped, base
 // order preserved: a local addition can converge with a rule the default just caught up on
 // (e.g. dc hand-added `gh workflow run` live before the default synced it) — that must land
-// once, not twice, in the file the checker (and the next diff) reads.
+// once, not twice, in the live set the checker (and the next diff) reads.
 //
 // Deliberate consequence of filtering by exact string: if the user removed rule R and a later
 // default replaces R with a tightened R', R' is a different string, so it is not in `removals`
@@ -92,8 +84,8 @@ export function mergePermissionGroups(
 // Refuses a local addition that shouldn't have been hand-added in the first place — the same
 // policy the group-editor PUT route enforces, applied here to the untrusted half of the merge
 // (the tracked default is reviewed repo content and is never linted; `push` legitimately
-// carries write-shaped rules). Drops rather than throws: a bad hand-edit in the gitignored live
-// file must not block the daemon from booting, and dropping is the fail-safe direction.
+// carries write-shaped rules). Drops rather than throws: a bad hand-edit carried over from the
+// gitignored live file must not block the daemon from booting, and dropping is the fail-safe direction.
 function lintLocalAdditions(additions: PermissionGroupMap): PermissionGroupMap {
   const linted: PermissionGroupMap = {};
   for (const [name, group] of Object.entries(additions)) {
@@ -104,7 +96,7 @@ function lintLocalAdditions(additions: PermissionGroupMap): PermissionGroupMap {
         const verdict = lintPermissionRule(FIELD_RULE_KIND[field], rule, gated);
         if (!verdict.ok) {
           console.warn(
-            `[daemon] permission-groups.json: dropping local addition ${name}.${field} `
+            `[daemon] permission groups: dropping local addition ${name}.${field} `
             + `(${verdict.reason}): ${rule}`,
           );
         }
@@ -116,12 +108,12 @@ function lintLocalAdditions(additions: PermissionGroupMap): PermissionGroupMap {
   return linted;
 }
 
-// The live file exists deliberately so a checkout can carry setup-specific integrations
+// The live set exists deliberately so an install can carry setup-specific integrations
 // (e.g. an extra MCP read pattern) without leaking them upstream — so a plain overwrite
 // from `currentDefault` is wrong. But a plain union is also wrong: a rule can be in live
 // but not default because it's a genuine local addition, OR because it's a stale draft of
 // a rule the default has since replaced (stronger regex, narrower scope, etc.) — those two
-// need opposite treatment. `seededPath` is a snapshot of the default the live file was last
+// need opposite treatment. The seeded set is a snapshot of the default the live set was last
 // synced against, so `live − seeded` isolates exactly the local additions; anything else in
 // live is default-derived and gets superseded by whatever `currentDefault` says now.
 //
@@ -132,22 +124,20 @@ function lintLocalAdditions(additions: PermissionGroupMap): PermissionGroupMap {
 // non-narrowing. See mergePermissionGroups's header comment for the one deliberate exception
 // (a later default that *replaces* the removed rule with a differently-worded tightened one
 // still lands — a different string was never in this set to begin with).
-export function loadRuntimePermissionGroups(path: string, seededPath: string, currentDefault: PermissionGroupMap): PermissionGroupMap {
-  if (!existsSync(path)) {
-    writeJsonAtomic(path, currentDefault);
-    writeJsonAtomic(seededPath, currentDefault);
+export function loadRuntimePermissionGroups(store: PermissionConfigStore, currentDefault: PermissionGroupMap): PermissionGroupMap {
+  const live = store.groups('live');
+  const seeded = store.groups('seeded');
+  if (!Object.keys(live).length && !Object.keys(seeded).length) {
+    store.replaceGroups(currentDefault, currentDefault);
     return currentDefault;
   }
 
-  const live = JSON.parse(readFileSync(path, 'utf8')) as PermissionGroupMap;
   let localAdditions: PermissionGroupMap;
   let localRemovals: PermissionGroupMap = {};
 
-  if (existsSync(seededPath)) {
-    const seeded = JSON.parse(readFileSync(seededPath, 'utf8')) as PermissionGroupMap;
-    // Local additions are the untrusted half of the merge — a hand-edit to the gitignored
-    // live file, never reviewed the way the tracked default is — so they're the only thing
-    // linted here; see lintLocalAdditions.
+  if (Object.keys(seeded).length) {
+    // Local additions are the untrusted half of the merge — never reviewed the way the
+    // tracked default is — so they're the only thing linted here; see lintLocalAdditions.
     localAdditions = lintLocalAdditions(diffPermissionGroups(live, seeded));
     localRemovals = diffPermissionGroups(seeded, live);
   } else {
@@ -159,14 +149,13 @@ export function loadRuntimePermissionGroups(path: string, seededPath: string, cu
     for (const [name, extra] of Object.entries(localAdditions)) {
       for (const field of ARRAY_FIELDS) {
         for (const rule of extra[field]) {
-          console.warn(`[daemon] permission-groups.json: keeping unaccounted-for ${name}.${field} rule (verify by hand, no seeded snapshot to compare against): ${rule}`);
+          console.warn(`[daemon] permission groups: keeping unaccounted-for ${name}.${field} rule (verify by hand, no seeded snapshot to compare against): ${rule}`);
         }
       }
     }
   }
 
   const merged = mergePermissionGroups(currentDefault, localAdditions, localRemovals);
-  writeJsonAtomic(path, merged);
-  writeJsonAtomic(seededPath, currentDefault);
+  store.replaceGroups(merged, currentDefault);
   return merged;
 }
