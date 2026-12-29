@@ -36,7 +36,7 @@ const SVG_HREF = new Set(['image', 'use', 'feimage', 'script']);
 
 // One self-contained document of at most budget bytes with its links kept in the frame; with `skipped` the links are fixed but nothing is inlined, and with no html the page can't be rendered safely
 export function inlineAssets(
-  html: string, baseDir: string, loadAsset: AssetLoader, budget: number, assets = true,
+  html: string, baseDir: string, loadAsset: AssetLoader, budget: number, assets = true, fragments = false,
 ): { html?: string; blocked: string[]; skipped?: SkipReason } {
   const blocked = new Set<string>();
   // Each path is read at most once per limit it could still pass: its bytes, or the largest limit it failed
@@ -128,12 +128,12 @@ export function inlineAssets(
   } catch {
     return { blocked: [], skipped: 'parse' };
   }
-  const links = linkEdits(html, bom, all);
+  const links = linkEdits(html, bom, all, fragments);
   if ('unsafe' in links) return { blocked: [], skipped: links.unsafe };
   // A splice can make markup the parse above never saw, so the output is checked again and must need no link edits of its own
   const settled = (out: string) => {
     try {
-      const check = linkEdits(out, bom, parseAll(out));
+      const check = linkEdits(out, bom, parseAll(out), fragments);
       return !('unsafe' in check) && check.edits.length === 0;
     } catch {
       return false;

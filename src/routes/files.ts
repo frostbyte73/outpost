@@ -27,6 +27,9 @@ async function serveSessionFile(deps: RootsDeps, req: IncomingMessage, res: Serv
   const inline = url.searchParams.get('inline') ?? '0';
   if (inline !== '0' && inline !== '1') return send(res, 400, 'inline must be 0 or 1');
   if (inline === '1' && (window.offset || window.tailLines)) return send(res, 400, 'inline needs the whole file; drop offset and tail_lines');
+  const fragments = url.searchParams.get('fragments') ?? '0';
+  if (fragments !== '0' && fragments !== '1') return send(res, 400, 'fragments must be 0 or 1');
+  if (fragments === '1' && inline !== '1') return send(res, 400, 'fragments needs inline=1');
   const roots = sessionRoots(deps, id);
   if (!roots) return send(res, 404, 'Session not found');
   let file: FileRead;
@@ -36,7 +39,7 @@ async function serveSessionFile(deps: RootsDeps, req: IncomingMessage, res: Serv
     if (e instanceof FileError) return send(res, e.status, e.message);
     throw e;
   }
-  const out = inline === '1' ? maybeInline(roots, file) : undefined;
+  const out = inline === '1' ? maybeInline(roots, file, fragments === '1') : undefined;
   writeFile(res, out?.file ?? file, out);
 }
 
@@ -47,10 +50,10 @@ interface Inlined {
 }
 
 // The rewritten document replaces the file, so size and length describe what is sent
-function maybeInline(roots: Roots, file: FileRead): Inlined {
+function maybeInline(roots: Roots, file: FileRead, fragments: boolean): Inlined {
   if (file.mediaType !== 'text/html' || file.offset !== 0 || file.more) return { file, blocked: null };
   // Decoded with replacement, as the PWA's own decoder would show a file that isn't valid UTF-8
-  const out = inlineAssets(file.bytes.toString('utf8'), dirname(file.realpath), (p, max) => readRootsAsset(roots, p, max), MAX_CALL, isUtf8(file.bytes, false));
+  const out = inlineAssets(file.bytes.toString('utf8'), dirname(file.realpath), (p, max) => readRootsAsset(roots, p, max), MAX_CALL, isUtf8(file.bytes, false), fragments);
   if (out.html === undefined) return { file, blocked: null, skipped: out.skipped };
   const bytes = Buffer.from(out.html);
   return { file: { ...file, bytes, size: bytes.length, length: bytes.length }, blocked: out.skipped ? null : out.blocked, skipped: out.skipped };

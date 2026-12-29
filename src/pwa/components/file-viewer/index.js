@@ -2,6 +2,7 @@
 import { escapeHtml } from '../../util.js';
 import { renderMarkdown } from '../../markdown.js';
 import { noteSheetClose, noteSheetOpen } from '../sheet-utils.js';
+import { holdEntry } from '../mobile-shell/history.js';
 import { filesApi, FIRST_WINDOW, MAX_WINDOW, TAIL_LINES } from '../../net/files.js';
 import { binaryLabel, errorCopy, fileTitle, formatBytes, lineTarget, pageCut, pageLabel, pickRenderer, sizeGate, unrenderedReason } from '../../vm/file-viewer.js';
 import { renderHtml, renderPdf } from './frame.js';
@@ -11,6 +12,7 @@ let seq = 0;
 let blobUrl = null;
 // The open file, Previous's offset stack, and the control to refocus once its window lands.
 let view = null;
+let hold = null;
 
 // A tool row's path as a button the viewer opens; plain text when the row has no session to read through.
 export function fileLinkHtml(ctx, rawPath, labelHtml, line) {
@@ -39,7 +41,8 @@ function build() {
     // cockpit/keyboard.js yields to any [aria-modal="true"], so it must not outlive the open dialog.
     el.removeAttribute('aria-modal');
     dropBlob();
-    // A frame left in a closed dialog keeps its joint session history, which the mobile shell's back stack can't unwind.
+    hold?.release();
+    hold = null;
     el.querySelector('.file-viewer-body').replaceChildren();
     noteSheetClose();
   });
@@ -66,9 +69,13 @@ function open({ sessionId, path, line }) {
     dialog.setAttribute('aria-modal', 'true');
     dialog.showModal();
     noteSheetOpen(() => dialog.close());
+    // In the click itself: Chromium's back button skips an entry pushed without user activation
+    hold = holdEntry(() => dialog.close());
   }
+  // A frame's #link adds history only the hold can unwind
+  view.fragments = hold !== null;
   // The daemon decides what's HTML from the realpath and ignores inline for anything else.
-  load(token, { length: FIRST_WINDOW, inline: true });
+  load(token, { length: FIRST_WINDOW, inline: true, fragments: view.fragments });
 }
 
 async function load(token, req) {
@@ -101,7 +108,7 @@ async function show(token, req) {
     `<div class="file-viewer-actions">${textual ? `<button type="button" class="o-btn o-btn--default sm" data-file-tail>Last ${TAIL_LINES.toLocaleString('en-US')} lines</button>` : ''}` +
     `<button type="button" class="o-btn o-btn--default sm" data-file-load>${gate.capped ? 'Load the first 10 MB' : 'Load it'}</button></div></div>`,
   );
-  const whole = { length: Math.min(gate.size, MAX_WINDOW), inline: req.inline };
+  const whole = { length: Math.min(gate.size, MAX_WINDOW), inline: req.inline, fragments: req.fragments };
   wire('[data-file-tail]', () => load(token, { tailLines: TAIL_LINES }));
   wire('[data-file-load]', () => load(token, whole));
   dialog.querySelector('.file-viewer-gate .o-btn')?.focus();
@@ -177,7 +184,7 @@ function renderTail(token, file) {
   const head = `<div class="file-viewer-tail-head"><p class="file-viewer-bar-note">${what}</p>` +
     `<button type="button" class="o-btn o-btn--default sm" data-file-load>${label}</button></div>`;
   setBody(head + sourceHtml(text, 0, false, { numbered: false }));
-  wire('[data-file-load]', () => load(token, { length: Math.min(file.size, MAX_WINDOW), inline: true }));
+  wire('[data-file-load]', () => load(token, { length: Math.min(file.size, MAX_WINDOW), inline: true, fragments: view.fragments }));
   scrollToEnd();
 }
 

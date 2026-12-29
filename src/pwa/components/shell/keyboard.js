@@ -2,6 +2,7 @@ import { nav, KNOWN_SURFACES } from '../../state/nav.js';
 import { isDesktop } from '../../layout/index.js';
 import { openPalette, isPaletteOpen, closePalette } from '../palette/index.js';
 import { keymap } from '../../state/keymap.js';
+import { isHeld } from '../mobile-shell/history.js';
 
 // Desktop shell keymap. Replaces the tab/pane-era bindings (⌘T/⌘W/⌘P/⌘\/⌘⇧T
 // and pane-focus arrows) — there's nothing left to tab/split/close now that
@@ -28,6 +29,8 @@ function onKey(e) {
   // The palette owns the keymap while it's open (its own Esc/⌘⇧D handlers are
   // self-installed) — only togglePalette is honored underneath it.
   if (isPaletteOpen() && !keymap.matches(e, 'shell.togglePalette')) return;
+  // Navigating out from under the file viewer would strand the history entry it holds
+  if (isHeld()) return;
 
   if (keymap.matches(e, 'shell.togglePalette')) return openPaletteShortcut(e);
   if (keymap.matches(e, 'shell.toggleSidebar')) return toggleSidebar(e);

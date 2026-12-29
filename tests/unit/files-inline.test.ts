@@ -102,8 +102,9 @@ it('puts target=_blank first on every link that could navigate the frame, and le
   const rewritten = [
     '<a href=x target=_self>', '<a href=x target=" _TOP ">', '<area href=x target=_parent>', '<a href=x target="">', '<a href=x target>',
     '<iframe name=f></iframe><a href=x target=f>', '<a href="\x01https://e" target=_self>', '<svg><a href="x">s</a></svg>', '<svg><a xlink:href="x">t</a></svg>',
+    '<svg><a href="#s">u</a></svg>', '<a href=" \t#top" target=_self>',
   ];
-  const kept = ['<a href=x target=_blank target=_self>', '<a href=y>', '<a href=" \t#top" target=_self>', '<svg><a href="#s">u</a></svg>'];
+  const kept = ['<a href=x target=_blank target=_self>', '<a href=y>', '<a href=#top>'];
   for (const page of rewritten) {
     const out = inlineAssets(page, '/p', () => undefined, 1e6);
     expect(out.html).toBe(page.replace(/<(a|area) /, '<$1 target="_blank"  '));
@@ -113,6 +114,22 @@ it('puts target=_blank first on every link that could navigate the frame, and le
   // parse5 reopens the <a> in the second <p> with the first one's location
   const reopened = inlineAssets('<p><a href=m target=_self>q</p><p>r</p>', '/p', () => undefined, 1e6).html!;
   expect(reopened.split('target="_blank"').length - 1).toBe(1);
+});
+
+it('with fragments, puts target=_self first on every #link and only on those', () => {
+  // A padded target is a window name to the browser, not _self
+  const pages = ['<a href=" \t#x">', '<a target=foo href=#x>', '<area href=#x>', '<svg><a href="#s">u</a></svg>', '<a href=#x target=" _SELF">'];
+  for (const page of pages) {
+    const out = inlineAssets(page, '/p', () => undefined, 1e6, true, true).html!;
+    expect(out).toBe(page.replace(/<(a|area) /, '<$1 target="_self"  '));
+    expect(inlineAssets(out, '/p', () => undefined, 1e6, true, true).html).toBe(out);
+  }
+  expect(inlineAssets('<a href=#x target=_SELF>', '/p', () => undefined, 1e6, true, true).html).toBe('<a href=#x target=_SELF>');
+  expect(inlineAssets('<a href=x target=_self>', '/p', () => undefined, 1e6, true, true).html).toBe('<a target="_blank"  href=x target=_self>');
+  expect(inlineAssets('<svg><a href="#s" xlink:href="https://e">u</a></svg>', '/p', () => undefined, 1e6, true, true).html)
+    .toBe('<svg><a target="_blank"  href="#s" xlink:href="https://e">u</a></svg>');
+  expect(inlineAssets('<base href="https://e/"><a href=#x>', '/p', () => undefined, 1e6, true, true))
+    .toMatchObject({ html: '<base href="https://e/"><a target="_self"  href=#x>', skipped: 'base' });
 });
 
 it('inserts a target that the markup after it cannot run into', () => {
@@ -174,9 +191,9 @@ it('drops resource hints and refreshes rather than listing them', () => {
 });
 
 it('cuts out an SVG animation that would retarget a link, with everything inside it', () => {
-  const page = (anim: string) => `<svg><a href="#x">${anim}<text>t</text></a></svg>`;
+  const page = (anim: string, a = '<a') => `<svg>${a} href="#x">${anim}<text>t</text></a></svg>`;
   for (const anim of ['<set attributeName="href" to="https://e"/>', '<animate attributeName="target" values="_self"><a href="y"></a></animate>']) {
-    expect(inlineAssets(page(anim), '/p', () => undefined, 1e6).html).toBe(page('<!---->'));
+    expect(inlineAssets(page(anim), '/p', () => undefined, 1e6).html).toBe(page('<!---->', '<a target="_blank" '));
   }
 });
 

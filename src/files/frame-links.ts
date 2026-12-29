@@ -10,6 +10,7 @@ const ANIMATIONS = new Set(['set', 'animate', 'animatetransform', 'animatemotion
 const LINK_ATTRS = new Set(['href', 'xlink:href', 'target']);
 // Quoted and followed by a space, so the source after it can't extend the value
 const TARGET = ' target="_blank" ';
+const TARGET_SELF = ' target="_self" ';
 // A cut element leaves this behind, so the text on either side can't join into a tag
 const CUT = '<!---->';
 // parse5 drops every other tag inside <select>, but a customizable select renders them
@@ -37,7 +38,7 @@ function selectUnsafe(html: string, bom: number, all: T.Element[]): boolean {
 }
 
 // Edits that stop an authored link, a resource hint or a refresh from reaching past the frame
-export function linkEdits(html: string, bom: number, all: T.Element[]): LinkCheck {
+export function linkEdits(html: string, bom: number, all: T.Element[], fragments = false): LinkCheck {
   if (selectUnsafe(html, bom, all)) return { unsafe: 'select' };
   const edits: Edit[] = [];
   const cut: { start: number; end: number }[] = [];
@@ -56,17 +57,25 @@ export function linkEdits(html: string, bom: number, all: T.Element[]): LinkChec
       return { unsafe: 'mathml' };
     }
     let href: string | undefined;
-    if (isHtml && (tag === 'a' || tag === 'area')) href = attr(el, 'target') === undefined ? undefined : attr(el, 'href');
+    if (isHtml && (tag === 'a' || tag === 'area')) href = attr(el, 'href');
     // <base target> doesn't reach an SVG <a>, so every one that leaves the page needs its own
     else if (isSvg && tag === 'a') href = attr(el, 'href') ?? attr(el, 'xlink:href');
     if (href !== undefined) {
-      const target = attr(el, 'target');
-      // The frame's URL is about:srcdoc, so a #fragment only scrolls
-      if (trimWith(href, isUrlSpace).startsWith('#') || (target !== undefined && trimWith(target, isHtmlSpace).toLowerCase() === '_blank')) continue;
+      // Browsers match _self and _blank without stripping whitespace
+      const target = attr(el, 'target')?.toLowerCase();
+      const isFragment = (h: string | undefined) => h === undefined || trimWith(h, isUrlSpace).startsWith('#');
+      // An engine might follow either of an SVG link's hrefs
+      const fragment = isFragment(href) && (!isSvg || (isFragment(attr(el, 'href')) && isFragment(attr(el, 'xlink:href'))));
+      let text: string | undefined;
+      // The frame's URL is about:srcdoc, so a #fragment only scrolls; it still adds a history entry
+      if (fragment && fragments) text = target === '_self' ? undefined : TARGET_SELF;
+      // <base target="_blank"> covers an HTML link with no target of its own
+      else text = (isSvg || target !== undefined) && target !== '_blank' ? TARGET : undefined;
+      if (text === undefined) continue;
       const at = loc.startOffset + bom + 1 + tag.length;
       if (html.slice(at - tag.length - 1, at).toLowerCase() !== `<${tag}`) return { unsafe: 'parse' };
       // First, since browsers and parse5 both keep the first of a repeated attribute
-      edits.push({ start: at, end: at, text: TARGET });
+      edits.push({ start: at, end: at, text });
       continue;
     }
     const rels = isHtml && tag === 'link' ? (attr(el, 'rel') ?? '').toLowerCase().split(HTML_SPACE) : [];

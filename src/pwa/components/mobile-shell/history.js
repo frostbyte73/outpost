@@ -40,6 +40,65 @@ export function registerBackHandler(closeFn) {
   };
 }
 
+// A framed page's navigations add history entries this document can't count, where go(-n) lands with no popstate; a hold is left by key
+let hold = null;
+// Entries earlier holds pushed, left behind as forward entries once they're released
+const spent = new Set();
+
+export const isHeld = () => hold !== null;
+
+// Pushes a same-state entry; release() traverses back below it, and onLeave runs if the user backs out first. Null without the Navigation API.
+export function holdEntry(onLeave) {
+  const nav = window.navigation;
+  if (hold || typeof nav?.traverseTo !== 'function' || !nav.currentEntry) return null;
+  const live = new Set(nav.entries().map((e) => e.key));
+  for (const key of spent) if (!live.has(key)) spent.delete(key);
+  // A push drops forward entries, which are real pages on desktop; the mobile shell discards its own
+  if (isDesktop() && nav.entries().slice(nav.currentEntry.index + 1).some((e) => !spent.has(e.key))) return null;
+  const k0 = nav.currentEntry.key;
+  history.pushState({ ...history.state }, '');
+  const h = { k0, key: nav.currentEntry.key, index: nav.currentEntry.index, sheets: backHandlers.length, onLeave, listener: null };
+  // Desktop never wires onPopstate; once something does, it owns every popstate
+  if (!deps) {
+    h.listener = () => { if (!deps) leftHold(); };
+    window.addEventListener('popstate', h.listener);
+  }
+  hold = h;
+  return { release: () => releaseHold(h) };
+}
+
+function dropHold(h) {
+  if (h.listener) window.removeEventListener('popstate', h.listener);
+  spent.add(h.key);
+  if (hold === h) hold = null;
+}
+
+// 'home' when the back landed on the entry below the hold, 'past' when it jumped further; a sheet opened above the hold's owner claims the press itself
+function leftHold() {
+  const h = hold;
+  // Every mobile popstate lands here, including in browsers with no Navigation API
+  if (!h) return false;
+  const at = window.navigation.currentEntry;
+  if (at.index >= h.index || backHandlers.length !== h.sheets) return false;
+  dropHold(h);
+  h.onLeave();
+  return at.key === h.k0 ? 'home' : 'past';
+}
+
+function releaseHold(h) {
+  if (hold !== h) return;
+  dropHold(h);
+  const nav = window.navigation;
+  if (nav.currentEntry.key !== h.key || !nav.entries().some((e) => e.key === h.k0)) return;
+  if (deps) pendingPops += 1;
+  const t = nav.traverseTo(h.k0);
+  t.committed.catch(() => {
+    if (deps && pendingPops > 0) pendingPops -= 1;
+    syncHistory();
+  });
+  t.finished.catch(() => {});
+}
+
 function appDepth() {
   if (isDesktop()) return 0;
   const inSession = sessions.get().view === 'session';
@@ -82,10 +141,13 @@ function onPopstate(event) {
     if (pendingPops === 0) syncHistory();
     return;
   }
+  // The entry it consumed was the hold's own, so nothing is pushed back; a jump past it still pops screens
+  const left = leftHold();
+  if (left === 'home') return;
   // An open overlay/sheet claims this back press: close it and restore the
   // history entry the browser just consumed (app depth hasn't changed, only
   // the overlay closed) so the underlying screen isn't also popped.
-  if (backHandlers.length > 0) {
+  if (!left && backHandlers.length > 0) {
     const closeFn = backHandlers[backHandlers.length - 1];
     closeFn();
     history.pushState({ __mnav: appDepth() }, '');

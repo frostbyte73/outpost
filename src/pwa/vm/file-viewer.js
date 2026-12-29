@@ -1,7 +1,7 @@
 // What the file viewer shows for a response: which renderer, the title, the size gate and the copy.
 import { MAX_WINDOW } from '../net/files.js';
 
-// Every link, #x included, opens a popup the sandbox (no allow-popups) refuses, so links can't navigate the frame.
+// Every link opens a popup the sandbox (no allow-popups) refuses, except a #link the daemon marked _self, which only scrolls the frame.
 const FRAME_HEAD = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'">` +
   '<base href="about:srcdoc" target="_blank"><style>:where(:root){color-scheme:light}</style>';
 

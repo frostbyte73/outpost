@@ -53,6 +53,7 @@ import { deriveSkillLabel } from '../../vm/sessions.js';
 import { engagement } from '../../state/engagement.js';
 import { hasReadyAttachments, rememberSent, wireAttachments } from './attachments.js';
 import { wireAttachment } from '../../utils/attachments.js';
+import { isHeld } from '../mobile-shell/history.js';
 
 const MAXIMIZE_ICON = '<svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg>';
 const APPROVAL_MODES =['ask', 'plan', 'accept-edits', 'bypass'];
@@ -841,7 +842,7 @@ export function mountSessionView(mount, sessionId, meta = {}) {
   // obvious ⌘⇧A, because Chrome reserves ⌘⇧A for "Search tabs" at the
   // accelerator level — it never reaches the page for us to preventDefault.
   const onHeaderKeydown = (e) => {
-    if (!headerHotkeyInScope(mount, !!meta.scopedHotkeys)) return;
+    if (!headerHotkeyInScope(mount, !!meta.scopedHotkeys) || isHeld()) return;
     if (keymap.matches(e, 'session.promoteToJob')) {
       e.preventDefault();
       promoteSessionToJob(sessionId);
