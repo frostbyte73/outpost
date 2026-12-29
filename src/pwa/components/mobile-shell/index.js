@@ -33,6 +33,7 @@ import { wireHistory, syncHistory } from './history.js';
 import { setHeader } from '../mobile-header.js';
 import { escapeHtml } from '../../util.js';
 import { openPalette } from '../palette/index.js';
+import { mountWorkspaceSwitcher } from '../workspace-rail/index.js';
 
 const SURFACE_TITLES = { tracked: 'Tracked', sessions: 'Sessions', schedules: 'Schedules', skills: 'Skills', settings: 'Settings', runs: 'Runs history' };
 
@@ -45,6 +46,7 @@ let fabEl = null;
 const tabContainers = {}; // key -> DOM container, created lazily
 const screenHandles = {}; // key -> mountListDetailScreens() handle, for list-detail surfaces
 let cockpitUnmount = null;
+let wsUnmount = null;
 let sessionsListUnmount = null;
 let moreRootUnmount = null;
 
@@ -453,6 +455,7 @@ export function mountMobileShell(root) {
   shellEl = document.createElement('div');
   shellEl.className = 'm-shell';
   shellEl.innerHTML = `
+    <div class="m-ws" id="m-ws" hidden></div>
     <div class="m-body" id="m-body"></div>
     <button type="button" class="m-fab" id="m-fab" aria-label="New session or project">＋</button>
     <div class="m-tabs" id="m-tabs" role="tablist" aria-label="Primary"></div>
@@ -461,6 +464,7 @@ export function mountMobileShell(root) {
   bodyEl = shellEl.querySelector('#m-body');
   fabEl = shellEl.querySelector('#m-fab');
   tabsEl = shellEl.querySelector('#m-tabs');
+  wsUnmount = mountWorkspaceSwitcher(shellEl.querySelector('#m-ws'));
 
   buildTabs();
   fabEl.addEventListener('click', () => openPalette());
@@ -491,6 +495,7 @@ export function unmountMobileShell() {
   for (const unsub of unsubscribers) { try { unsub(); } catch { /* ignore */ } }
   unsubscribers = [];
   if (cockpitUnmount) { try { cockpitUnmount(); } catch { /* ignore */ } cockpitUnmount = null; }
+  if (wsUnmount) { try { wsUnmount(); } catch { /* ignore */ } wsUnmount = null; }
   if (sessionsListUnmount) { try { sessionsListUnmount(); } catch { /* ignore */ } sessionsListUnmount = null; }
   if (moreRootUnmount) { try { moreRootUnmount(); } catch { /* ignore */ } moreRootUnmount = null; }
   if (tabContainers.runs?.__runsUnmount) { try { tabContainers.runs.__runsUnmount(); } catch { /* ignore */ } }

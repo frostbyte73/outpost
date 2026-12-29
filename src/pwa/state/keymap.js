@@ -39,6 +39,11 @@ function isReserved(combo) {
   return RESERVED.has(combo);
 }
 
+// The shipped mod+1..7 overlap: workspace keys take it only while the rail shows.
+const exclusive = (a, b) => a.startsWith('shell.workspace.') && b.startsWith('shell.jump.');
+const sharedDefault = (combo, a, b) =>
+  combo === DEFAULT_BINDINGS[a] && combo === DEFAULT_BINDINGS[b] && (exclusive(a, b) || exclusive(b, a));
+
 // The id of a command that would collide with `combo` per the conflict model,
 // excluding `id` itself, or null. Conflict iff same combo AND (same surface OR
 // either surface is shell).
@@ -48,6 +53,7 @@ function conflictFor(combo, id) {
   for (const c of KEYMAP_COMMANDS) {
     if (c.id === id) continue;
     if (bindingFor(c.id) !== combo) continue;
+    if (sharedDefault(combo, id, c.id)) continue;
     if (c.surface === surface || surface === 'shell' || c.surface === 'shell') return c.id;
   }
   return null;

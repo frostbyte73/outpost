@@ -16,6 +16,13 @@ export const KEYMAP_COMMANDS = [
   { id: 'shell.jump.skills', surface: 'shell', label: 'Jump to Skills', description: 'Switch to the Skills surface.', defaultBinding: 'mod+5' },
   { id: 'shell.jump.runs', surface: 'shell', label: 'Jump to Runs', description: 'Switch to the Runs surface.', defaultBinding: 'mod+6' },
   { id: 'shell.jump.settings', surface: 'shell', label: 'Jump to Settings', description: 'Switch to the Settings surface.', defaultBinding: 'mod+7' },
+  ...Array.from({ length: 9 }, (_, i) => ({
+    id: `shell.workspace.${i + 1}`,
+    surface: 'shell',
+    label: `Switch to workspace ${i + 1}`,
+    description: `Switch to backend ${i + 1} in the workspace rail. Only with two or more backends, where it takes this key from Jump to.`,
+    defaultBinding: `mod+${i + 1}`,
+  })),
   { id: 'session.promoteToJob', surface: 'session', label: 'Promote session to job', description: 'Promote the current session to a tracked job.', defaultBinding: 'mod+shift+p' },
   { id: 'session.archive', surface: 'session', label: 'Archive session', description: 'Archive the current session.', defaultBinding: 'mod+shift+e' },
   { id: 'palette.newProject', surface: 'palette', label: 'New project (step 1)', description: 'Open the add-project sheet from palette step 1.', defaultBinding: 'mod+o' },

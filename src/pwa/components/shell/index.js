@@ -3,8 +3,9 @@ import { mountSurfaceFrame } from './surfaces.js';
 import { installKeyboard } from './keyboard.js';
 import { installTitleObserver } from './title-observer.js';
 import { installHistory } from './history.js';
+import { mountWorkspaceRail, installWorkspaceKeys } from '../workspace-rail/index.js';
 
-// Desktop shell root: a single [sidebar | frame] row. Replaces the old
+// Desktop shell root: a single [rail | sidebar | frame] row. Replaces the old
 // activity-rail / list-rail / workspace(pane-tree) / usage-strip mount (D1 of
 // the UX redesign) — those modules were deleted in P4. The persistent topbar
 // (⌘K command bar / running pill / avatar) was removed too: ⌘K opens the
@@ -23,6 +24,7 @@ import { installHistory } from './history.js';
 
 let mounted = false;
 let stashedNodes = null;
+let unmountRail = null;
 let unmountSidebar = null;
 let unmountFrame = null;
 
@@ -35,17 +37,21 @@ export function mountShell(root) {
 
   const body = document.createElement('div');
   body.className = 'o-shell-body';
+  const rail = document.createElement('div');
   const sidebar = document.createElement('aside');
   const frame = document.createElement('div');
+  body.appendChild(rail);
   body.appendChild(sidebar);
   body.appendChild(frame);
   root.appendChild(body);
 
+  unmountRail = mountWorkspaceRail(rail);
   unmountSidebar = mountSidebar(sidebar) ?? null;
   unmountFrame = mountSurfaceFrame(frame) ?? null;
   // Idempotent + document-scoped (not tied to any node this module owns) —
   // installed once and left running across layout flips by design.
   installKeyboard();
+  installWorkspaceKeys();
   installTitleObserver();
   installHistory();
 }
@@ -54,9 +60,10 @@ export function unmountShell(root) {
   if (!mounted) return;
   mounted = false;
 
+  try { unmountRail?.(); } catch { /* ignore */ }
   try { unmountSidebar?.(); } catch { /* ignore */ }
   try { unmountFrame?.(); } catch { /* ignore */ }
-  unmountSidebar = null; unmountFrame = null;
+  unmountRail = null; unmountSidebar = null; unmountFrame = null;
 
   root.textContent = '';
   if (stashedNodes) {

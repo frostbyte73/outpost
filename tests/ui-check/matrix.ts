@@ -11,11 +11,12 @@ import { seedOpts } from './seed.js';
 const STATES = ['empty', 'loading', 'error', 'long-text'] as const;
 const VIEWPORTS = [{ width: 375, height: 812 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }];
 const SCHEMES = ['light', 'dark'] as const;
-const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--json]';
+const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--peer] [--json]';
 
 type State = (typeof STATES)[number];
 // `open`: a selector clicked after navigation, for an overlay only reachable from inside a surface.
-type Args = { surface: string; detail: boolean; open: string; json: boolean };
+// `peer`: register a second seeded daemon as another backend, so the workspace rail and switcher render.
+type Args = { surface: string; detail: boolean; open: string; json: boolean; peer: boolean };
 type Scheme = (typeof SCHEMES)[number];
 type Raw = { rule: string; locator: string; detail: string };
 
@@ -44,17 +45,19 @@ function parseArgs(argv: string[]): Args {
   let detail = false;
   let open = '';
   let json = false;
+  let peer = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--surface') surface = argv[++i] ?? '';
     else if (a === '--detail') detail = true;
     else if (a === '--open') open = argv[++i] ?? '';
     else if (a === '--json') json = true;
+    else if (a === '--peer') peer = true;
     else throw new UsageError(`unknown argument ${a}`);
   }
   if (!DESKTOP_SURFACES.includes(surface)) throw new UsageError(surface ? `unknown surface ${surface}` : '--surface is required');
   if (argv.includes('--open') && (!open || open.startsWith('--'))) throw new UsageError('--open needs a selector');
-  return { surface, detail, open, json };
+  return { surface, detail, open, json, peer };
 }
 
 // Runs in the page. Line boxes, not the bounding box: a wrapped inline's bounding box covers its neighbours.
@@ -136,7 +139,7 @@ async function setDaemonMode(baseUrl: string, scheme: Scheme): Promise<void> {
 
 async function captureCell(
   browser: Browser, baseUrl: string, dir: string, args: Args,
-  state: State, viewport: { width: number; height: number }, scheme: Scheme,
+  state: State, viewport: { width: number; height: number }, scheme: Scheme, peerUrl?: string,
 ): Promise<Cell> {
   const cell: Cell = { id: `${state}-${viewport.width}-${scheme}`, state, width: viewport.width, scheme };
   const context = await browser.newContext({ viewport, colorScheme: scheme });
@@ -144,6 +147,11 @@ async function captureCell(
   await context.addInitScript('window.__name = (f) => f');
   // Init scripts run in every frame, and a sandboxed one has no storage to write.
   await context.addInitScript(`try { localStorage.setItem('cr:mode', '${scheme}'); } catch {}`);
+  if (peerUrl) {
+    // Named as a tailnet host would be; both daemons are 127.0.0.1, which would otherwise name them alike.
+    const list = JSON.stringify([{ origin: new URL(baseUrl).origin, name: 'Mac mini' }, { origin: new URL(peerUrl).origin, name: 'Build box' }]);
+    await context.addInitScript(`try { localStorage.setItem('outpost:backends:v1', ${JSON.stringify(list)}); } catch {}`);
+  }
   const held: Route[] = [];
   const settlesOffline = state === 'loading' || state === 'error';
   if (state === 'loading') {
@@ -203,25 +211,38 @@ async function captureCell(
   return cell;
 }
 
+async function stopDaemon(daemon: DaemonHandle | undefined): Promise<void> {
+  if (!daemon) return;
+  const { exitCode, signalCode } = daemon.process;
+  if (exitCode === null && signalCode === null) await daemon.stop();
+  rmSync(daemon.runtimeDir, { recursive: true, force: true });
+}
+
 async function captureState(browser: Browser, dir: string, args: Args, state: State): Promise<Cell[]> {
-  const seed = seedOpts(state === 'empty' ? 'empty' : state === 'long-text' ? 'long-text' : 'default');
+  const variant = state === 'empty' ? 'empty' : state === 'long-text' ? 'long-text' : 'default';
+  const seed = seedOpts(variant);
+  const peerSeed = args.peer ? seedOpts(variant) : undefined;
   let daemon: DaemonHandle | undefined;
+  let peer: DaemonHandle | undefined;
   try {
     try {
       daemon = await startDaemon(seed.opts);
+      // The page is served by `daemon`, so only the peer has to accept that origin.
+      if (peerSeed) {
+        const extraEnv = { ...peerSeed.opts.extraEnv, OUTPOST_PEER_ORIGINS: new URL(daemon.baseUrl).origin };
+        peer = await startDaemon({ ...peerSeed.opts, extraEnv });
+      }
     } catch (e) {
       throw new HarnessError(`test daemon failed to boot: ${(e as Error).message}`);
     }
     const cells: Cell[] = [];
-    for (const vp of VIEWPORTS) for (const scheme of SCHEMES) cells.push(await captureCell(browser, daemon.baseUrl, dir, args, state, vp, scheme));
+    for (const vp of VIEWPORTS) for (const scheme of SCHEMES) cells.push(await captureCell(browser, daemon.baseUrl, dir, args, state, vp, scheme, peer?.baseUrl));
     return cells;
   } finally {
-    if (daemon) {
-      const { exitCode, signalCode } = daemon.process;
-      if (exitCode === null && signalCode === null) await daemon.stop();
-      rmSync(daemon.runtimeDir, { recursive: true, force: true });
-    }
+    await stopDaemon(peer);
+    await stopDaemon(daemon);
     seed.cleanup();
+    peerSeed?.cleanup();
   }
 }
 

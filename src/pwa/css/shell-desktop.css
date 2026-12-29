@@ -248,3 +248,94 @@ html[data-layout="desktop"] .o-surface-placeholder-body { color: var(--text-mute
    .o-list-filter/.o-list-body) moved to primitives.css — it was never gated
    to data-layout="desktop" (sessions-surface/list.js and shell/list-filter.js
    render it on both layouts), so primitives.css is the right long-term home. */
+
+/* ── Workspace rail ───────────────────────────────────────────────────── */
+/* One button per backend, left of the sidebar; workspace-rail/index.js hides it with one backend. */
+html[data-layout="desktop"] .o-ws-rail {
+  flex: 0 0 56px;
+  display: flex;
+  flex-direction: column;
+  padding: var(--gap-3) 0;
+  background: var(--bg);
+  border-right: 1px solid var(--line-soft);
+  overflow-y: auto;
+}
+html[data-layout="desktop"] .o-ws-rail[hidden] { display: none; }
+html[data-layout="desktop"] .o-ws-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap-3);
+}
+html[data-layout="desktop"] .o-ws-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--gap-1);
+  width: 100%;
+}
+/* The signature left-edge state rail (§6), marking the workspace you're in. */
+html[data-layout="desktop"] .o-ws-item.is-active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: var(--gap-1);
+  height: 32px;
+  width: 3px;
+  border-radius: 0 var(--r-control) var(--r-control) 0;
+  background: var(--accent);
+}
+html[data-layout="desktop"] .o-ws-btn {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-container);
+  background: var(--bg-elev);
+  color: var(--text-mute);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+html[data-layout="desktop"] .o-ws-btn:hover { background: var(--bg-elev-2); color: var(--text); }
+html[data-layout="desktop"] .o-ws-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+html[data-layout="desktop"] .o-ws-btn[aria-current="true"] { border-color: transparent; background: var(--accent-soft); color: var(--accent); }
+html[data-layout="desktop"] .o-ws-mono { font-size: 13px; font-weight: 600; line-height: 1; }
+html[data-layout="desktop"] .o-ws-btn .o-ws-dot {
+  position: absolute;
+  right: calc(var(--gap-1) * -1);
+  bottom: calc(var(--gap-1) * -1);
+}
+html[data-layout="desktop"] .o-ws-badge {
+  position: absolute;
+  top: calc(var(--gap-2) * -1);
+  right: calc(var(--gap-2) * -1);
+  pointer-events: none;
+}
+html[data-layout="desktop"] .o-ws-key {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--text-mute);
+}
+/* The usage popover anchors to .o-shell-body's left edge, which the rail now occupies. */
+html[data-layout="desktop"] .o-shell-body:has(> .o-ws-rail:not([hidden])) .o-usage-popover {
+  left: calc(var(--gap-12) + var(--gap-2) + var(--gap-3));
+}
+
+/* Unscoped: the mobile switcher (shell-mobile.css) shows the same connection dot. */
+.o-ws-dot {
+  flex: none;
+  box-sizing: border-box;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--r-pill);
+  outline: 2px solid var(--bg);
+}
+.o-ws-dot[data-conn="connected"] { background: var(--ok); }
+.o-ws-dot[data-conn="reconnecting"] { background: var(--warn); }
+.o-ws-dot[data-conn="offline"] { background: var(--bg); border: 2px solid var(--text-mute); }
