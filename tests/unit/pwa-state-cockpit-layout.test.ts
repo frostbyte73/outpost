@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const registered: Record<string, { apply: (v: unknown) => void; current: () => unknown }> = {};
 const pushed: Array<[string, unknown]> = [];
@@ -76,6 +76,52 @@ describe('cockpit layout store', () => {
     expect(JSON.parse(localStorage.getItem('outpost.cockpitLayout.peers')!)).toEqual({ [PEER]: OTHER });
     workspace.switchTo(location.origin);
     expect(store.get()).toEqual(LAYOUT);
+  });
+
+  describe('a peer whose preferences have loaded', () => {
+    async function onPeer(remote: Record<string, unknown>) {
+      const patches: Array<[string, unknown]> = [];
+      vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PATCH') patches.push([url, JSON.parse(String(init.body))]);
+        return new Response(JSON.stringify(init?.method === 'PATCH' ? {} : remote), { status: 200 });
+      }));
+      const loaded = await load();
+      // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
+      const { daemonPrefs } = await import('../../src/pwa/state/daemon-prefs.js');
+      loaded.backends.add({ origin: PEER });
+      loaded.workspace.switchTo(PEER);
+      await daemonPrefs.forBackend(PEER).load();
+      return { ...loaded, patches };
+    }
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    it('shows the layout that daemon saved', async () => {
+      const { store } = await onPeer({ cockpitLayout: OTHER });
+      expect(store.get()).toEqual(OTHER);
+    });
+
+    it('falls back to the copy this device kept when the daemon has none', async () => {
+      localStorage.setItem('outpost.cockpitLayout.peers', JSON.stringify({ [PEER]: OTHER }));
+      const { store } = await onPeer({});
+      expect(store.get()).toEqual(OTHER);
+    });
+
+    it('saves an edit to that daemon, not the serving one, and drops the local copy', async () => {
+      localStorage.setItem('outpost.cockpitLayout.peers', JSON.stringify({ [PEER]: LAYOUT }));
+      const { store, patches } = await onPeer({ cockpitLayout: LAYOUT });
+      store.set(OTHER);
+      expect(store.get()).toEqual(OTHER);
+      await vi.waitFor(() => expect(patches).toEqual([[`${PEER}/api/preferences`, { cockpitLayout: OTHER }]]));
+      expect(pushed).toEqual([]);
+      expect(localStorage.getItem('outpost.cockpitLayout.peers')).toBeNull();
+    });
+
+    it('reset stores null on that daemon rather than falling back to a local copy', async () => {
+      const { store, patches } = await onPeer({ cockpitLayout: LAYOUT });
+      store.reset();
+      expect(store.get()).toBeNull();
+      await vi.waitFor(() => expect(patches).toEqual([[`${PEER}/api/preferences`, { cockpitLayout: null }]]));
+    });
   });
 
   it('a null first-run value is not seeded to the daemon', async () => {
