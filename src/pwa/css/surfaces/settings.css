@@ -809,17 +809,8 @@ html[data-layout="mobile"] .settings-detail-lede { margin-top: 2px; }
     .push-toggle[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
     .push-toggle[disabled] { opacity: 0.5; cursor: not-allowed; }
     .push-toggle-state { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; }
-    /* Body font / sentence case per §7.1 — was a mono-uppercase button lookalike. */
-    .push-test {
-      background: transparent; color: var(--text-mute);
-      border: 1px solid var(--line);
-      border-radius: var(--r-control);
-      padding: 6px 12px;
-      font-family: var(--font-body); font-size: 13px; font-weight: 500;
-      cursor: pointer;
-    }
-    .push-test[disabled] { opacity: 0.4; cursor: not-allowed; }
     .push-status { font-size: 12px; color: var(--text-mute); min-height: 1em; }
+    .push-backends { margin-top: var(--gap-2); }
 
 /* ── Hotkeys section ──────────────────────────────────────────────────── */
 /* Groups reuse .settings-block (o-section + gap-4 padding + heading margin);

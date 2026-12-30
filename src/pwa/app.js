@@ -110,6 +110,7 @@ import { mountMobileShell, unmountMobileShell, repaintMobileShell } from './comp
 import { initPalette } from './components/palette/index.js';
 import { installShotViewer } from './components/shot-viewer/index.js';
 import { installFileViewer } from './components/file-viewer/index.js';
+import { initPushSync } from './components/push/index.js';
 import {
   initDiffOverlay,
   openDiffOverlay,
@@ -953,6 +954,7 @@ installNotifyHandlers({
   },
 });
 openNotifyWs();
+initPushSync();
 let lastActiveBackend = workspace.get().activeId;
 workspace.subscribe(({ activeId }) => {
   if (activeId === lastActiveBackend) return;

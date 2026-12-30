@@ -1,25 +1,14 @@
-// Push-notification UI (subscribe/unsubscribe, test push, iOS/standalone
-// detection). Uses the VAPID key from usage.get().daemonInfo which the
-// notifications WS populates on /api/info hydration.
+// Push-notification UI (on/off toggle, one row per backend with its own Test, iOS/standalone
+// detection), painted from pushSync's snapshot.
 //
-// mountPushSection(mount) builds a standalone copy of the push UI with no
-// static markup dependency — used by the Settings surface on both layouts.
-// Every registered target repaints together (see `targets` below) so more
-// than one mounted copy stays in sync.
+// mountPushSection(mount) builds a standalone copy of the push UI with no static markup
+// dependency — used by the Settings surface on both layouts.
 
-import { usage } from '../../state/usage.js';
-import { apiFetch } from '../../net/backend.js';
+import { escapeHtml } from '../../util.js';
+import { pushSync, enablePush, disablePush, testBackend } from './sync.js';
+import { pushRows, keyMismatchHint } from '../../vm/push.js';
 
-const PUSH = {
-  permission: typeof Notification !== 'undefined' ? Notification.permission : 'denied',
-  subscribed: false,
-  endpoint: null,
-};
-
-// Each target is {banner, toggle, toggleState, test, status} — elements to
-// paint against. The static sheet registers once at init; mountPushSection
-// registers/deregisters per mount.
-const targets = new Set();
+export { initPushSync } from './sync.js';
 
 function isiOS() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
@@ -30,129 +19,43 @@ function isStandalone() {
     || (navigator.standalone === true); // iOS Safari legacy
 }
 
-function urlBase64ToUint8Array(base64String) {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = atob(base64);
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out;
+const TEST_TEXT = { sending: () => 'Sending…', sent: () => 'Test push sent', error: (t) => `Test failed: ${t.error}` };
+
+function rowHtml(row) {
+  const note = row.detail ?? (row.test ? TEST_TEXT[row.test.state](row.test) : '');
+  return `
+    <div class="settings-project-row settings-backend-row push-backend-row" data-id="${escapeHtml(row.id)}">
+      <div class="settings-backend-main">
+        <div class="settings-backend-name">${escapeHtml(row.name)}</div>
+        ${note ? `<div class="settings-backend-origin">${escapeHtml(note)}</div>` : ''}
+      </div>
+      <div class="settings-backend-state">
+        ${row.serving ? '<span class="o-pill">This daemon</span>' : ''}
+        <span class="o-pill ${escapeHtml(row.tone)}">${escapeHtml(row.label)}</span>
+        ${row.lastSeenLabel ? `<span class="settings-backend-seen">${escapeHtml(row.lastSeenLabel)}</span>` : ''}
+      </div>
+      <div class="settings-backend-actions">
+        <button type="button" class="o-btn o-btn--ghost sm push-backend-test" data-act="test" ${row.canTest ? '' : 'disabled'}>Test</button>
+      </div>
+    </div>`;
 }
 
-function setPushStatus(text) {
-  for (const t of targets) if (t.status) t.status.textContent = text ?? '';
+function hintHtml(hint) {
+  if (!hint) return '';
+  const serving = escapeHtml(hint.servingName);
+  return `
+    <div class="settings-backend-hint">
+      <p class="settings-note">${escapeHtml(hint.names.join(', '))} ${hint.names.length > 1 ? 'sign' : 'signs'} pushes with a different key from ${serving}. This device can only receive pushes signed with one key, so pushes from ${hint.names.length > 1 ? 'them' : 'it'} won’t arrive until every daemon shares one.</p>
+      <p class="settings-note">If ${serving} already has these two lines in its <code>~/.outpost/.env</code>, copy them. Otherwise generate a pair once with:</p>
+      <pre><code>${escapeHtml(hint.generate)}</code></pre>
+      <p class="settings-note">Put the same two lines in every daemon’s <code>~/.outpost/.env</code>:</p>
+      <pre><code>${escapeHtml(hint.envLines)}</code></pre>
+      <p class="settings-note">Then restart each daemon:</p>
+      <pre><code>${escapeHtml(hint.restart)}</code></pre>
+      <p class="settings-note">This device re-subscribes on its own once ${serving}’s key changes.</p>
+    </div>`;
 }
 
-function refreshPushUI() {
-  const needIosInstall = isiOS() && !isStandalone() && PUSH.permission !== 'granted';
-  for (const t of targets) {
-    if (!t.banner || !t.toggle || !t.toggleState || !t.test) continue;
-    t.banner.hidden = !needIosInstall;
-    t.toggle.setAttribute('aria-pressed', PUSH.subscribed ? 'true' : 'false');
-    t.toggleState.textContent = PUSH.subscribed ? 'On' : 'Off';
-    t.toggle.disabled = needIosInstall || typeof Notification === 'undefined';
-    t.test.disabled = !PUSH.subscribed;
-  }
-}
-
-async function subscribePush() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-    setPushStatus('Push not supported in this browser.');
-    return;
-  }
-  try {
-    const perm = await Notification.requestPermission();
-    PUSH.permission = perm;
-    if (perm !== 'granted') {
-      setPushStatus('Permission not granted.');
-      refreshPushUI();
-      return;
-    }
-    const reg = await navigator.serviceWorker.ready;
-    const vapid = usage.get().daemonInfo?.vapidPublicKey;
-    if (!vapid) {
-      setPushStatus('Daemon has no VAPID key yet — reload and try again.');
-      return;
-    }
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(vapid),
-      });
-    }
-    const subJson = sub.toJSON();
-    const r = await apiFetch('/api/push/subscribe', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ subscription: subJson, userAgent: navigator.userAgent }),
-    });
-    if (!r.ok) throw new Error(`subscribe POST ${r.status}`);
-    PUSH.subscribed = true;
-    PUSH.endpoint = subJson.endpoint;
-    setPushStatus('Subscribed.');
-  } catch (e) {
-    console.warn('subscribePush failed', e);
-    setPushStatus(`Subscribe failed: ${e?.message ?? e}`);
-  }
-  refreshPushUI();
-}
-
-async function unsubscribePush() {
-  try {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
-    if (sub) {
-      const endpoint = sub.endpoint;
-      await sub.unsubscribe();
-      await apiFetch('/api/push/subscribe', {
-        method: 'DELETE',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ endpoint }),
-      });
-    }
-    PUSH.subscribed = false;
-    PUSH.endpoint = null;
-    setPushStatus('Unsubscribed.');
-  } catch (e) {
-    console.warn('unsubscribePush failed', e);
-    setPushStatus(`Unsubscribe failed: ${e?.message ?? e}`);
-  }
-  refreshPushUI();
-}
-
-async function sendTestPush() {
-  try {
-    setPushStatus('Sending…');
-    const r = await apiFetch('/api/push/test', { method: 'POST' });
-    if (!r.ok) throw new Error(`test POST ${r.status}`);
-    setPushStatus('Test push sent.');
-  } catch (e) {
-    setPushStatus(`Test failed: ${e?.message ?? e}`);
-  }
-}
-
-function togglePush() {
-  if (PUSH.subscribed) unsubscribePush();
-  else subscribePush();
-}
-
-// Hydrate PUSH state from the SW registration (async — a reload shows "On" if
-// the registration still has a live subscription).
-async function hydrate() {
-  try {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
-    PUSH.subscribed = !!sub;
-    PUSH.endpoint = sub?.endpoint ?? null;
-  } catch { /* hydration is informational */ }
-  refreshPushUI();
-}
-
-// Builds a standalone copy of the push UI into `mount` (no reliance on
-// index.html markup — used by the desktop Settings surface's Notifications
-// section). Returns an unmount function.
 export function mountPushSection(mount) {
   mount.innerHTML = `
     <div class="push-section">
@@ -164,23 +67,43 @@ export function mountPushSection(mount) {
         <span class="push-toggle-label">Enable push notifications</span>
         <span class="push-toggle-state">Off</span>
       </button>
-      <button class="push-test" type="button" disabled>Send test push</button>
       <div class="push-status" aria-live="polite"></div>
+      <div class="settings-projects push-backends" data-role="push-rows"></div>
+      <div data-role="push-hint"></div>
     </div>
   `;
-  const target = {
-    banner: mount.querySelector('.push-ios-banner'),
-    toggle: mount.querySelector('.push-toggle'),
-    toggleState: mount.querySelector('.push-toggle-state'),
-    test: mount.querySelector('.push-test'),
-    status: mount.querySelector('.push-status'),
-  };
-  targets.add(target);
-  target.toggle.addEventListener('click', togglePush);
-  target.test.addEventListener('click', sendTestPush);
-  refreshPushUI();
-  void hydrate();
-  return () => { targets.delete(target); };
-}
+  const banner = mount.querySelector('.push-ios-banner');
+  const toggle = mount.querySelector('.push-toggle');
+  const toggleState = mount.querySelector('.push-toggle-state');
+  const status = mount.querySelector('.push-status');
+  const rowsEl = mount.querySelector('[data-role="push-rows"]');
+  const hintEl = mount.querySelector('[data-role="push-hint"]');
+  let lastRows = null;
+  let lastHint = null;
 
-export { PUSH, refreshPushUI };
+  const paint = (snap) => {
+    const noNotifications = typeof Notification === 'undefined';
+    const needIos = isiOS() && !isStandalone() && (noNotifications || Notification.permission !== 'granted');
+    banner.hidden = !needIos;
+    toggle.setAttribute('aria-pressed', snap.subscribed ? 'true' : 'false');
+    toggleState.textContent = snap.subscribed ? 'On' : 'Off';
+    toggle.disabled = needIos || noNotifications || !snap.supported || snap.busy;
+    status.textContent = snap.status;
+    const rows = pushRows(snap);
+    const servingName = snap.backends.find((b) => b.serving)?.name ?? 'this daemon';
+    // Every usage broadcast repaints; rebuilding unchanged rows would drop focus and swallow clicks.
+    const rowsHtml = rows.map(rowHtml).join('');
+    if (rowsHtml !== lastRows) rowsEl.innerHTML = lastRows = rowsHtml;
+    const hint = hintHtml(keyMismatchHint(rows, servingName));
+    if (hint !== lastHint) hintEl.innerHTML = lastHint = hint;
+  };
+
+  toggle.addEventListener('click', () => (pushSync.get().subscribed ? disablePush() : enablePush()));
+  rowsEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act="test"]');
+    if (btn) void testBackend(btn.closest('[data-id]').dataset.id);
+  });
+  const unsub = pushSync.subscribe(paint);
+  paint(pushSync.get());
+  return unsub;
+}
