@@ -631,6 +631,7 @@ async function main() {
     preapprovalDefaults: () => preferencesStore.getPreapprovalDefaults(),
     prReviewers: () => preferencesStore.getPrReviewers(),
     onDraftVerdict: (jobId, stepId, detail) => actionRunLedger.noteVerdict(jobId, stepId, detail),
+    onSessionsRetired: (ids) => { for (const id of ids) queue.retireSession(id, 'Step session retired'); },
   });
   const runsStore = new RunsStore(store.db);
   const usageLedger = new UsageLedger(store.db);

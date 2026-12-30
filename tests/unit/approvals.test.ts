@@ -110,6 +110,28 @@ describe('ApprovalQueue across a restart', () => {
     expect(after.consumeGrant('s', 'shell', { command: 'ls' })).toBe(false);
   });
 
+  it('retires every card and grant of one session, live or restored, and leaves the rest', async () => {
+    const db = openScratchDb();
+    const before = new ApprovalQueue({ timeoutMs: 60_000, db });
+    void before.enqueue(req);
+    void before.enqueue({ ...req, toolInput: { command: 'pwd' } });
+    const after = new ApprovalQueue({ timeoutMs: 60_000, db });
+    const restoredDecision = vi.fn();
+    after.onRestoredDecision = restoredDecision;
+    const [granted] = after.listPending().filter((a) => (a.toolInput as { command: string }).command === 'pwd');
+    after.decide(granted!.id, { allow: true });
+    restoredDecision.mockClear();
+    const live = after.enqueue({ ...req, toolInput: { command: 'whoami' } });
+    void after.enqueue({ ...req, sessionId: 'other' });
+
+    after.retireSession('s', 'Step session retired');
+
+    await expect(live).resolves.toEqual({ allow: false, reason: 'Step session retired' });
+    expect(after.listPending().map((a) => a.sessionId)).toEqual(['other']);
+    expect(restoredDecision).not.toHaveBeenCalled();
+    expect(after.consumeGrant('s', 'shell', { command: 'pwd' })).toBe(false);
+  });
+
   it('sends a system decision on a restored approval to no one', () => {
     const db = openScratchDb();
     void new ApprovalQueue({ timeoutMs: 60_000, db }).enqueue({ ...req, tool: 'ask_user', toolName: 'AskUserQuestion' });

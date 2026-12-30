@@ -179,12 +179,8 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
       sendHandover(sessionId, true);
     } else {
       interactive.set(sessionId, false);
-      // A restored card's retry would now hit the action gate, which never spends a grant.
-      for (const approval of queue.listPending()) {
-        if (approval.sessionId === sessionId && approval.restored) {
-          queue.decide(approval.id, { allow: false, reason: 'Handed back to the step' }, 'system');
-        }
-      }
+      // Live cards too: a call raised under the user's gate must not run once the step's gate is back.
+      queue.retireSession(sessionId, 'Handed back to the step');
       sendHandover(sessionId, false);
       tickJob(target.jobId);
     }

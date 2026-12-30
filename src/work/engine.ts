@@ -239,6 +239,11 @@ function stepHasBegun(s: Step): boolean {
   return s.type === 'action' && !!(s.manualSession || s.childJobId);
 }
 
+// A meta.wait reopens the same manualSession after a reset; a meta.session's next entry starts a new one.
+function sessionsDroppedByReset(s: Step): Array<string | undefined> {
+  return [s.sessionId, s.type === 'action' && s.action === 'meta.session' ? s.manualSession?.id : undefined];
+}
+
 export interface WorkEngineOpts {
   queue: JobQueue;
   sessionManager: SessionManager;
@@ -274,6 +279,8 @@ export interface WorkEngineOpts {
   preapprovalDefaults?: () => Preapprovals | undefined;
   prReviewers?: () => string[];
   onDraftVerdict?: (jobId: string, stepId: string, detail: DraftVerdictDetail) => void;
+  // A session the engine is done with; closeSessions reports its whole batch before closing any of it.
+  onSessionsRetired?: (sessionIds: string[]) => void;
 }
 
 export class WaitSessionError extends Error {
@@ -1338,13 +1345,22 @@ export class WorkEngine {
   }
 
   private async closeSessions(sessionIds: Iterable<string>): Promise<void> {
-    for (const sid of sessionIds) {
+    const ids = [...sessionIds];
+    this.retireSessions(ids);
+    for (const sid of ids) {
       try { await this.opts.sessionManager.close(sid); }
       catch (e) { console.error(`[work] close session ${sid.slice(0,8)}: ${(e as Error).message}`); }
       this.roleBySession.delete(sid);
       this.actionBySession.delete(sid);
       this.owedStaleStops.delete(sid);
     }
+  }
+
+  private retireSessions(ids: ReadonlyArray<string | undefined>): void {
+    const retired = [...ids].filter((id): id is string => !!id);
+    if (!retired.length) return;
+    try { this.opts.onSessionsRetired?.(retired); }
+    catch (e) { console.error(`[work] retire sessions: ${(e as Error).message}`); }
   }
 
   // Refs live in the shared repo, so the project checkout reaches them once the worktree is gone.
@@ -1568,6 +1584,7 @@ export class WorkEngine {
     // matched, so kept[i] slides off the proposal at i as soon as one added step sits
     // ahead of it — which sank every insertion to the end of the plan.
     const keptById = new Map(recon.kept.map((k) => [k.stepId, k]));
+    const retired: Array<string | undefined> = [];
     const proposedOrdered: Step[] = j.pendingReconciliation.proposed.map((p, i) => {
       const kept = p.keepId ? keptById.get(p.keepId) : undefined;
       if (kept) {
@@ -1582,6 +1599,7 @@ export class WorkEngine {
         const base = cur.state === 'replan_requested' ? this.resetStep(cleared(), this.replanAttempt(cur))
           : cur.failure ? this.resetStep(cleared(), { at: this.ctx.now(), failure: cur.failure.reason })
           : cur;
+        if (base !== cur) retired.push(...sessionsDroppedByReset(cur));
         const patched = { ...base, ...kept.patch, updatedAt: this.ctx.now() } as Step;
         // A new delay on a step that hasn't started re-stamps when it is next.
         if ('delaySec' in kept.patch && !stepHasBegun(base) && (base.startAt == null || base.startAt > this.ctx.now())) {
@@ -1615,6 +1633,7 @@ export class WorkEngine {
       pendingReconciliation: undefined,
       state: 'executing',
     }, { kind: 'plan_reconciled', who: opts.auto ? 'system' : 'user' }));
+    this.retireSessions(retired);
     this.detachCancelledChildren(jobId);
     void this.tickOne(jobId);
   }
@@ -3354,6 +3373,7 @@ export class WorkEngine {
     // under a fresh session id, so a flag left behind only lingers in the store and keeps the
     // old session reading as driven in the timeline.
     if (cur?.sessionId) this.opts.interactive?.set(cur.sessionId, false);
+    if (cur) this.retireSessions(sessionsDroppedByReset(cur));
     const trimmed = note?.trim() || undefined;
     this.mutateStep(jobId, stepId, (s) => {
       // Recorded even for a retry with no note, and even for one off a step whose failure the

@@ -117,6 +117,18 @@ export class ApprovalQueue {
     this.resolveInternal(id, decision, by === 'user');
   }
 
+  // Nothing approved after this may reach the session.
+  retireSession(sessionId: string, reason: string): void {
+    for (const p of [...this.pending.values()]) {
+      if (p.request.sessionId === sessionId) this.resolveInternal(p.request.id, { allow: false, reason }, false);
+    }
+    try {
+      this.write((tx) => tx.run('DELETE FROM approval_grants WHERE session_id = ?', [sessionId]));
+    } catch (e) {
+      console.warn(`[approvals] could not drop the grants of ${sessionId.slice(0, 8)}: ${(e as Error).message}`);
+    }
+  }
+
   listPending(): PendingApproval[] {
     return [...this.pending.values()].map((p) => p.request);
   }
