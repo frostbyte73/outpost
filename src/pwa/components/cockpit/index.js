@@ -261,7 +261,8 @@ export function renderDetail(mount) {
     lastResolved = resolved;
 
     const all = [...board.started, ...board.notStarted, ...board.sessions];
-    for (const [key, mode] of expansion.get()) {
+    // Before the feeds load, every row looks gone.
+    for (const [key, mode] of hydrated() ? expansion.get() : []) {
       const m = all.find((r) => r.key === key);
       if (!m || (mode === 'action' && !hasOpenableAction(m))) expansion.close(key);
     }
