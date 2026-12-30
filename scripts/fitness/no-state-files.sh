@@ -27,6 +27,8 @@ src/eval/replay-runner.ts
 src/eval/run-output.ts
 src/git/worktree-snapshot.ts
 src/work/write-draft.ts
+# session host: host.secret and a stale host.sock
+src/host/paths.ts
 EOF
 )
 

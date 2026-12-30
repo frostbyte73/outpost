@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/daemon.ts",
     "start": "tsx src/daemon.ts",
+    "host": "tsx src/host/main.ts",
     "test": "npm run test:unit && npm run test:e2e",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
