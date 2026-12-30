@@ -131,7 +131,7 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 .ckb-view .o-row-group:has(.ckb-act > button) { --ckb-acts-w: 184px; }
 .ckb-line {
   display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) minmax(0, max-content) 64px var(--ckb-acts-w) 24px;
+  grid-template-columns: 16px minmax(0, 1fr) fit-content(40%) 64px var(--ckb-acts-w) 24px;
   align-items: center; gap: var(--gap-3);
   min-height: calc(var(--row-h) + var(--gap-2));
   padding: var(--gap-1) var(--gap-2) var(--gap-1) var(--gap-3);
@@ -160,11 +160,12 @@ html[data-layout="mobile"] .cockpit-group:first-child { margin-top: 0; }
 /* Rows subgrid onto one track set per group, so the actions column is exactly as wide as the group's widest buttons
    and status/age still line up. The edge tracks absorb the row's rail and padding, built from the same tokens as
    .ckb-line so a density change moves both together. The fixed --ckb-acts-w rules above are the fallback where
-   subgrid is missing. */
+   subgrid is missing. The status track is capped because it is shared: one long status (a step's question) would
+   otherwise widen it for every row in the group and squeeze their titles to nothing. */
 @supports (grid-template-columns: subgrid) {
   .ckb-view .o-row-group {
     display: grid;
-    grid-template-columns: calc(2px + var(--gap-3) + 16px) minmax(0, 1fr) minmax(0, max-content) 64px max-content calc(24px + var(--gap-2));
+    grid-template-columns: calc(2px + var(--gap-3) + 16px) minmax(0, 1fr) fit-content(40%) 64px max-content calc(24px + var(--gap-2));
     column-gap: var(--gap-3); align-content: start;
   }
   /* .o-row's 14px gap would otherwise open a band between the line and its feeds/body. */
