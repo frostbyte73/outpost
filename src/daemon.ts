@@ -69,6 +69,7 @@ import { PushSender } from './push-sender.js';
 import { StopHookTracker } from './storage/stop-hook-tracker.js';
 import { UsagePoller, type AccountUsageSnapshot } from './integrations/usage-poller.js';
 import { loadConfig } from './config.js';
+import { HostClient } from './host-client/client.js';
 import { loadEnvFile } from './env-file.js';
 import { bootStore, type BootedStore } from './db/lease.js';
 import { runImports } from './db/store.js';
@@ -1578,6 +1579,7 @@ async function main() {
   for (const rec of evalStore.pending().sort((a, b) => a.postedAt - b.postedAt)) queueEval(rec);
   evalQueue.start();
 
+  const hostClient = config.sessionHost ? new HostClient({ runtimeDir: RUNTIME_DIR }) : undefined;
   // A restart signals only this process — tsx watch on a file change, launchctl kickstart, a
   // bootout. Unhandled, every Claude child outlived it mid-turn, still holding this run's
   // per-launch secret, and the next run 401'd its hooks (whose PreToolUse misses are not
@@ -1591,6 +1593,7 @@ async function main() {
     shuttingDown = true;
     setTimeout(() => process.exit(0), 8000).unref();
     updater.stop();
+    hostClient?.close();
     evalHalt.abort();
     killOneShots();
     scheduler.stop();
@@ -1605,6 +1608,7 @@ async function main() {
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   updater.start();
+  hostClient?.start();
   if (config.httpPort !== null) {
     console.log(`[daemon] listening on http://127.0.0.1:${config.httpPort}`);
   }

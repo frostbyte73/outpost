@@ -41,6 +41,12 @@ src/
       config.ts                           # ~/.outpost/acp-agents.json: seeded, validated, read at boot; Settings > Runtimes adds/removes entries live
       permission.ts, events.ts            # request_permission → gate calls + reply; session/update → canonical
 
+  host/                  # the session host process (npm run host); imports nothing daemon-side (scripts/fitness/host-boundary.sh)
+    main.ts                # entry: 0600 secret + host.sock under <runtimeDir>/state, stale-socket check
+    listener.ts            # auth handshake: hello + replay_done; one daemon attached at a time
+    protocol.ts            # length-prefixed JSON frames and the frame types
+    paths.ts               # state dir, socket and secret paths; ensureSecret
+  host-client/           # client.ts: the daemon's attach to host.sock behind OUTPOST_SESSION_HOST; logs once, retries every 30 s
   routes/                # HTTP route factories: registerXRoutes(server, deps)
     {git,jobs,sessions,projects,push,runs,schedules,meta,util,actions,preferences,update}.ts
     action-revisions.ts, schedule-edits.ts

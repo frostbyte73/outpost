@@ -1,0 +1,57 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { Server } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { HostClient } from '../../src/host-client/client.js';
+import { listen } from '../../src/host/listener.js';
+import { hostPaths } from '../../src/host/paths.js';
+
+describe('HostClient', () => {
+  let dir: string;
+  let server: Server;
+  let client: HostClient | undefined;
+  let connections: number;
+  const lines: string[] = [];
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'ohc-'));
+    const p = hostPaths(dir);
+    mkdirSync(p.stateDir);
+    lines.length = 0;
+    connections = 0;
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    server = listen({ secret: 's3cret', version: '0.0.0' });
+    server.on('connection', () => connections++);
+    await new Promise<void>((resolve) => server.listen(p.sockPath, resolve));
+  });
+
+  afterEach(async () => {
+    client?.close();
+    vi.restoreAllMocks();
+    await new Promise((resolve) => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function startClient(secret: string): HostClient {
+    writeFileSync(hostPaths(dir).secretPath, secret);
+    client = new HostClient({ runtimeDir: dir, retryMs: 20, log: (m) => lines.push(m) });
+    client.start();
+    return client;
+  }
+
+  it('attaches with the right secret', async () => {
+    const c = startClient('s3cret');
+    await vi.waitFor(() => expect(c.isAttached).toBe(true));
+    expect(c.hostVersion).toBe('0.0.0');
+  });
+
+  it('logs a rejected secret once across retries and never exits', async () => {
+    const exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const c = startClient('wrong');
+    await vi.waitFor(() => expect(connections).toBeGreaterThanOrEqual(3));
+    expect(lines.filter((l) => l.includes('rejected our secret'))).toHaveLength(1);
+    expect(c.isAttached).toBe(false);
+    expect(exit).not.toHaveBeenCalled();
+  });
+});

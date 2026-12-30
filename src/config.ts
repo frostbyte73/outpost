@@ -18,6 +18,7 @@ export interface DaemonConfig {
   stopHookThresholdMs: number;
   pushTtlSeconds: number;
   peerOrigins: string[];
+  sessionHost: boolean;
 }
 
 // Exact origins only: the tailnet is the sole auth boundary.
@@ -98,5 +99,6 @@ export function loadConfig(): DaemonConfig {
     stopHookThresholdMs: readMs('OUTPOST_STOP_THRESHOLD_MS', 30 * 1000),
     pushTtlSeconds: readPositiveInt('OUTPOST_PUSH_TTL_SECONDS', 60),
     peerOrigins: parsePeerOrigins(process.env.OUTPOST_PEER_ORIGINS, (m) => console.warn(`[config] ${m}`)),
+    sessionHost: ['1', 'true'].includes(process.env.OUTPOST_SESSION_HOST ?? ''),
   };
 }
