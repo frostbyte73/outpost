@@ -22,6 +22,7 @@ import { openAgentsForSession, openSession } from '../app-bridge.js';
 import { apiFetch, offlineMessage } from '../net/backend.js';
 import { backendReadOnly } from '../state/conn.js';
 import { getBackend } from '../state/backends.js';
+import { enterBackend } from '../deep-links.js';
 
 let _deps = {
   showStatusToast: () => {},
@@ -268,8 +269,9 @@ function tickApprovalCountdowns() {
 
 // Cross-session toast: shown when an approval arrives on a session that
 // isn't the one currently in view. Slides in from above the header for ~7s.
-// Tap to switch to that session.
+// Tap to switch to that session; one from another backend names it and switches there first.
 export function showApprovalToast(a) {
+  const other = a.backendId && a.backendId !== workspace.get().activeId ? getBackend(a.backendId) : null;
   // Replace any toast already on screen so we never stack — newest wins.
   document.getElementById('toast')?.remove();
   const toast = document.createElement('div');
@@ -281,14 +283,15 @@ export function showApprovalToast(a) {
     : escapeHtml('Session ' + String(a.sessionId).slice(0, 8));
   toast.innerHTML = `
     <div class="top-line">
-      <span class="label">Approval needed</span>
+      <span class="label">Approval needed${other ? ` · ${escapeHtml(other.name)}` : ''}</span>
       <span class="arrow">↗</span>
     </div>
     <div class="tool">${escapeHtml(a.toolName)}</div>
     <div class="session-ref">${sessionLabel}</div>
   `;
-  toast.onclick = () => {
+  toast.onclick = async () => {
     toast.remove();
+    if (a.backendId && !(await enterBackend(a.backendId))) return;
     const sid = a.sessionId;
     // Navigate to the session, then for subagent approvals also pop the agents
     // sheet so the user lands directly on the pending feed. Both go through the

@@ -875,8 +875,8 @@ if ('serviceWorker' in navigator) {
     if (!msg || typeof msg !== 'object') return;
     if (msg.type === 'deepLink') {
       applyDeepLink(msg.surface
-        ? { surface: msg.surface, id: msg.id }
-        : { sessionId: msg.sessionId, approvalId: msg.approvalId });
+        ? { surface: msg.surface, id: msg.id, backend: msg.backend }
+        : { sessionId: msg.sessionId, approvalId: msg.approvalId, backend: msg.backend });
     }
   });
 }

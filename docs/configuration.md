@@ -18,6 +18,10 @@ LINEAR_API_TOKEN=lin_api_...
 # Let the PWA served by another of your daemons talk to this one (exact origins, comma-separated).
 # OUTPOST_PEER_ORIGINS=https://work-laptop.tailXXXX.ts.net:8443
 
+# One push signing key for all your daemons (npx web-push generate-vapid-keys); the same pair on each.
+# OUTPOST_VAPID_PUBLIC_KEY=...
+# OUTPOST_VAPID_PRIVATE_KEY=...
+
 # Any other secrets your MCP servers or hooks expect.
 ```
 
@@ -65,6 +69,7 @@ Precedence: **plist `EnvironmentVariables` > `~/.outpost/.env` > built-in defaul
 | `OUTPOST_HOST` | auto-detected | Tailnet hostname used to locate the TLS cert+key in `OUTPOST_RUNTIME_DIR`. Override if auto-detection picks the wrong one. |
 | `OUTPOST_BIND_ADDRESS` | auto-detected | Address the HTTPS listener binds. |
 | `OUTPOST_PEER_ORIGINS` | unset | Comma-separated exact origins of your other Outpost daemons whose PWA may call this daemon's `/api` and open its WebSockets, e.g. `https://work-laptop.tailXXXX.ts.net:8443`. Each entry must be `http(s)://host[:port]` with no path or wildcard; invalid entries are logged and ignored. Other cross-origin pages can't read `/api` responses or open WebSockets. |
+| `OUTPOST_VAPID_PUBLIC_KEY`, `OUTPOST_VAPID_PRIVATE_KEY` | unset (each daemon uses its own key) | A Web Push keypair for all your daemons to sign pushes with, so they share one key instead of each having its own. Generate it once with `npx web-push generate-vapid-keys`, put the same pair in each daemon's `.env` (`op://` references work), and restart. Setting or changing it invalidates existing push subscriptions; re-enable push in Settings on the daemon that serves the PWA. Both must be set; a partial or malformed pair is logged and ignored in favour of the daemon's own key. |
 | `OUTPOST_APPROVAL_TIMEOUT_MS` | `600000` (10 min) | How long a pending approval card waits before the hook auto-rejects. |
 | `OUTPOST_STOP_THRESHOLD_MS` | `30000` | How long a session must be idle before a stop-hook counts it as done (drives "needs you" notifications). |
 | `OUTPOST_PUSH_TTL_SECONDS` | `60` | TTL on outgoing Web Push messages. |

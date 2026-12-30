@@ -18,6 +18,8 @@ export interface PushSenderOpts {
   // Optional: custom HTTPS agent forwarded to web-push (e.g. to pin a CA in tests).
   // Production leaves this unset so Node's default trust store applies.
   agent?: HttpsAgent;
+  // Stamped as data.backend so a PWA holding several daemons opens the one that sent the push.
+  origin?: string;
 }
 
 const DEAD_STATUS = new Set([404, 410]);
@@ -31,8 +33,10 @@ export class PushSender {
   }
 
   async send(payload: PushPayload): Promise<void> {
+    const { origin } = this.opts;
+    const body = origin ? { ...payload, data: { ...payload.data, backend: origin } } : payload;
     const subs = this.opts.store.list();
-    await Promise.all(subs.map((sub) => this.sendOne(sub, payload)));
+    await Promise.all(subs.map((sub) => this.sendOne(sub, body)));
   }
 
   private async sendOne(sub: PushSubscriptionRecord, payload: PushPayload): Promise<void> {

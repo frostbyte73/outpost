@@ -66,6 +66,7 @@ export interface SessionsRoutesDeps {
     home: string;
     slashCommands: unknown;
     vapidPublicKey: string;
+    origin: string | null;
   };
 }
 
@@ -200,6 +201,7 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
       home: info.home,
       slashCommands: info.slashCommands,
       vapidPublicKey: info.vapidPublicKey,
+      origin: info.origin,
     }));
   });
 

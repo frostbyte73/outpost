@@ -4,9 +4,15 @@
 // tab bar reads the same nav store (P3), so these now apply on both layouts.
 // The initial link is captured on module import BEFORE the URL is stripped,
 // so navigation (reload / back / forward) doesn't re-fire the highlight.
+// `?backend=` (a push's sending daemon) switches workspace before any of that.
 
 import { sessions } from './state/sessions.js';
-import { openSession } from './app-bridge.js';
+import { backends, getBackend, normalizeOrigin, servingId } from './state/backends.js';
+import { workspace } from './state/workspace.js';
+import { usage } from './state/usage.js';
+import { leaveSession, openSession } from './app-bridge.js';
+
+const PROJECTS_WAIT_MS = 5000;
 
 const SURFACE_PARAMS = {
   job: 'tracked',
@@ -21,12 +27,59 @@ export function readDeepLinkFromUrl() {
   const params = new URLSearchParams(location.search);
   const sessionId = params.get('session');
   const approvalId = params.get('approval');
+  const backend = params.get('backend') || undefined;
   for (const [param, surface] of Object.entries(SURFACE_PARAMS)) {
     const id = params.get(param);
-    if (id) return { surface, id };
+    if (id) return { surface, id, backend };
   }
-  if (!sessionId) return null;
-  return { sessionId, approvalId };
+  if (sessionId) return { sessionId, approvalId, backend };
+  return backend ? { backend } : null;
+}
+
+// Registry id, then a backend added under another address; an unknown daemon opens the serving workspace.
+export function resolveBackendId(raw) {
+  if (!raw) return null;
+  if (getBackend(raw)) return raw;
+  const origin = normalizeOrigin(raw);
+  if (!origin) return servingId();
+  if (getBackend(origin)) return origin;
+  const alias = backends.get().list.find((b) => normalizeOrigin(usage.forBackend(b.id)?.get().daemonInfo?.origin ?? '') === origin);
+  return alias ? alias.id : servingId();
+}
+
+// Leaves the session first: nav and approvals rebind to the new backend before app.js's switch handler runs.
+export function enterBackend(id) {
+  if (!getBackend(id)) return Promise.resolve(false);
+  if (id !== workspace.get().activeId) {
+    if (sessions.get().currentSessionId) leaveSession();
+    workspace.switchTo(id);
+  }
+  return projectsLoaded(id);
+}
+
+// Opening before the target's projects load loses cwd/title; bounded for offline backends, false if the user moves on.
+function projectsLoaded(id) {
+  const settled = () => {
+    if (workspace.get().activeId !== id) return false;
+    return sessions.get().projectsLoaded ? true : null;
+  };
+  const now = settled();
+  if (now !== null) return Promise.resolve(now);
+  return new Promise((resolve) => {
+    const check = () => {
+      const result = settled();
+      if (result !== null) finish(result);
+    };
+    const finish = (result) => {
+      clearTimeout(timer);
+      unsubSessions();
+      unsubWorkspace();
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish(workspace.get().activeId === id), PROJECTS_WAIT_MS);
+    const unsubSessions = sessions.subscribe(check);
+    const unsubWorkspace = workspace.subscribe(check);
+  });
 }
 
 export function highlightApprovalCard(approvalId) {
@@ -43,8 +96,10 @@ async function applySurfaceDeepLink(target) {
   nav.select(target.surface, target.id);
 }
 
-export function applyDeepLink(target) {
+export async function applyDeepLink(target) {
   if (!target) return;
+  const backendId = resolveBackendId(target.backend);
+  if (backendId && !(await enterBackend(backendId))) return;
   if (target.surface) {
     applySurfaceDeepLink(target);
     return;

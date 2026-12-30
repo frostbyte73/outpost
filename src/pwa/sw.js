@@ -4,7 +4,8 @@
 //   3. notificationclick handler that deep-links to /?session=<id>&approval=<id>, or for the
 //      payloads with no session of their own: `kind: 'draft'` → /?job=<id>, `kind:
 //      'mcp-expiry'` → /?settings=mcp, `kind: 'claude-auth'` → /?settings=runtimes —
-//      see deep-links.js's SURFACE_PARAMS
+//      see deep-links.js's SURFACE_PARAMS. Every shape also carries `backend`, the sending
+//      daemon's origin, so the tap opens that daemon's workspace
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
@@ -50,11 +51,16 @@ self.addEventListener('notificationclick', (event) => {
     : data.kind === 'draft' && data.jobId
       ? { surface: 'tracked', id: data.jobId, param: 'job' }
       : { sessionId: data.sessionId, approvalId: data.approvalId };
-  const url = target.surface
-    ? `/?${target.param}=${encodeURIComponent(target.id)}`
-    : target.sessionId
-      ? `/?session=${encodeURIComponent(target.sessionId)}${target.approvalId ? `&approval=${encodeURIComponent(target.approvalId)}` : ''}`
-      : '/';
+  const backend = typeof data.backend === 'string' ? data.backend : undefined;
+  const q = new URLSearchParams();
+  if (target.surface) q.set(target.param, target.id);
+  else if (target.sessionId) {
+    q.set('session', target.sessionId);
+    if (target.approvalId) q.set('approval', target.approvalId);
+  }
+  if (backend) q.set('backend', backend);
+  const query = q.toString();
+  const url = query ? `/?${query}` : '/';
   event.waitUntil((async () => {
     const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     // If a PWA window is already open, focus it and tell it which deep link to apply —
@@ -62,7 +68,7 @@ self.addEventListener('notificationclick', (event) => {
     // lets the in-page code scroll to the card directly.
     for (const c of clients) {
       if ('focus' in c) {
-        c.postMessage({ type: 'deepLink', ...target });
+        c.postMessage({ type: 'deepLink', ...target, ...(backend ? { backend } : {}) });
         return c.focus();
       }
     }

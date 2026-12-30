@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import webpush from 'web-push';
 import { openScratchDb, runImports } from '../../src/db/store.js';
 import { loadOrCreateVapid, vapidImport } from '../../src/push-keys.js';
 
@@ -47,6 +48,27 @@ describe('loadOrCreateVapid', () => {
     runImports(db, [vapidImport(path)]);
     writeFileSync(path, JSON.stringify({ ...seeded, publicKey: 'BOther', privateKey: 'other' }), { mode: 0o600 });
     expect(loadOrCreateVapid(db, path)).toEqual(seeded);
+  });
+
+  // An env pair written to the db would outlive its removal from .env and keep overriding the daemon's own key.
+  it('uses a valid env pair without storing it', () => {
+    const db = openScratchDb();
+    const pair = webpush.generateVAPIDKeys();
+    const env = { OUTPOST_VAPID_PUBLIC_KEY: pair.publicKey, OUTPOST_VAPID_PRIVATE_KEY: pair.privateKey };
+    expect(loadOrCreateVapid(db, legacyPath(), env)).toMatchObject(pair);
+    expect(db.get('SELECT 1 FROM vapid_keys')).toBeUndefined();
+  });
+
+  // A padded key that slipped through would make webpush.setVapidDetails throw at boot.
+  it('falls back to the stored key on a partial, mismatched or padded env pair', () => {
+    const db = openScratchDb();
+    const path = legacyPath();
+    const stored = loadOrCreateVapid(db, path, {});
+    const a = webpush.generateVAPIDKeys();
+    const b = webpush.generateVAPIDKeys();
+    expect(loadOrCreateVapid(db, path, { OUTPOST_VAPID_PUBLIC_KEY: a.publicKey })).toEqual(stored);
+    expect(loadOrCreateVapid(db, path, { OUTPOST_VAPID_PUBLIC_KEY: a.publicKey, OUTPOST_VAPID_PRIVATE_KEY: b.privateKey })).toEqual(stored);
+    expect(loadOrCreateVapid(db, path, { OUTPOST_VAPID_PUBLIC_KEY: `${a.publicKey}=`, OUTPOST_VAPID_PRIVATE_KEY: a.privateKey })).toEqual(stored);
   });
 });
 

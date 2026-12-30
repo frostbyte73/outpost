@@ -249,6 +249,14 @@ async function main() {
       tsEnv = null;
     }
   }
+  const httpsUrl = tsEnv ? `https://${config.host ?? tsEnv.hostname}:${config.httpsPort}` : null;
+  let publicOrigin: string | null = null;
+  // OUTPOST_HOST is unvalidated, and a bad one must cost the push its backend stamp, not the boot.
+  try {
+    if (httpsUrl) publicOrigin = new URL(httpsUrl).origin;
+  } catch {
+    console.warn(`[daemon] ${httpsUrl} is not a valid origin; pushes go out without a backend`);
+  }
 
   if (config.httpPort === null && !tsEnv) {
     console.error('[daemon] no listeners configured: set OUTPOST_HTTP_PORT (default 8080) or configure Tailscale/cert overrides');
@@ -393,7 +401,7 @@ async function main() {
   const modes = new ApprovalModeStore(permissionConfig);
   const recurrence = new RecurrenceTracker();
 
-  // VAPID generated on first start and never rotated — rotating invalidates every device.
+  // The OUTPOST_VAPID_* pair shared by every daemon wins over the stored key.
   const vapid = loadOrCreateVapid(store.db, config.vapidPath);
   const pushStore = new SubscriptionStore(store.db);
   // Test-only CA pinning: lets e2e stand up a fake push service with a self-signed cert
@@ -412,6 +420,7 @@ async function main() {
     vapid,
     ttlSeconds: config.pushTtlSeconds,
     ...(pushAgent ? { agent: pushAgent } : {}),
+    ...(publicOrigin ? { origin: publicOrigin } : {}),
   });
   console.log(`[daemon] push subscriptions: ${pushStore.list().length} loaded`);
 
@@ -1154,6 +1163,7 @@ async function main() {
       home: homedir(),
       slashCommands,
       vapidPublicKey: vapid.publicKey,
+      origin: publicOrigin,
     },
   });
   registerFileRoutes(server, { sessionStore, runtimeDir: RUNTIME_DIR, worktreeRecordFor: (id) => engine.worktreeRecordForSession(id) ?? worktreeManager.get(id) });
@@ -1599,7 +1609,7 @@ async function main() {
     console.log(`[daemon] listening on http://127.0.0.1:${config.httpPort}`);
   }
   if (tsEnv) {
-    console.log(`[daemon] listening on https://${config.host ?? tsEnv.hostname}:${config.httpsPort} (${config.bindAddress ?? tsEnv.ipv4})`);
+    console.log(`[daemon] listening on ${httpsUrl} (${config.bindAddress ?? tsEnv.ipv4})`);
   }
   if (config.peerOrigins.length) console.log(`[daemon] peer origins: ${config.peerOrigins.join(', ')}`);
   console.log(`[daemon] hook server on http://127.0.0.1:${HOOK_PORT} (loopback only)`);

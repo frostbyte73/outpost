@@ -635,10 +635,14 @@ const broadcastHandlers = {
         if (view === 'session') deps.renderSession();
         else if (view === 'list') deps.renderList();
       }
+      if (!active) deps.showApprovalToast({ ...msg, backendId });
       void wasNew;
       return;
     }
-    if (!active) return;
+    if (!active) {
+      deps.showApprovalToast({ ...msg, backendId });
+      return;
+    }
     if (msg.tool === 'ask_user' && msg.sessionId === sessions.get().currentSessionId) {
       deps.ensureAskInlineTile({ toolInput: msg.toolInput });
     }
@@ -648,7 +652,7 @@ const broadcastHandlers = {
     // The toast is the cross-session nudge — suppress it whenever the session's
     // own transcript is already on screen (desktop's sessions surface renders the
     // card inline off the approvals store, no mobile-shaped view flip involved).
-    if (!sessions.isVisible(msg.sessionId)) deps.showApprovalToast(msg);
+    if (!sessions.isVisible(msg.sessionId)) deps.showApprovalToast({ ...msg, backendId });
   },
 
   // Fires for cross-device user decisions and for server-side timeouts.
