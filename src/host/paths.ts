@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 export interface HostPaths {
+  runtimeDir: string;
   stateDir: string;
   sockPath: string;
   secretPath: string;
@@ -14,7 +15,7 @@ const SECRET = /^[0-9a-f]{64}$/;
 // Same default as src/config.ts, which the host must not import
 export function hostPaths(runtimeDir = process.env.OUTPOST_RUNTIME_DIR ?? join(homedir(), '.outpost')): HostPaths {
   const stateDir = join(runtimeDir, 'state');
-  return { stateDir, sockPath: join(stateDir, 'host.sock'), secretPath: join(stateDir, 'host.secret') };
+  return { runtimeDir, stateDir, sockPath: join(stateDir, 'host.sock'), secretPath: join(stateDir, 'host.secret') };
 }
 
 export function ensureSecret(p: HostPaths): string {

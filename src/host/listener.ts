@@ -1,14 +1,33 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type Server, type Socket } from 'node:net';
-import { encodeFrame, frameStream, PROTOCOL, type HostFrame } from './protocol.js';
+import { isRuntimeId } from '../runtime/types.js';
+import { Outbox } from './outbox.js';
+import { encodeFrame, frameStream, PROTOCOL, type HostFrame, type SpawnFrame, type TurnFrame } from './protocol.js';
+import { Relay } from './relay.js';
+import { HostRuntimes } from './runtimes.js';
+import { HostSessions } from './sessions.js';
 
-export interface ListenerDeps {
+export interface HostServices {
+  outbox: Outbox;
+  relay: Relay;
+  sessions: HostSessions;
+}
+
+export interface ListenerDeps extends HostServices {
   secret: string;
   version: string;
 }
 
 export function log(event: string, fields: Record<string, unknown> = {}): void {
   console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }));
+}
+
+export function hostServices(runtimeDir: string, warn: (event: string, fields: Record<string, unknown>) => void): HostServices {
+  const outbox = new Outbox(warn);
+  let relay: Relay | undefined;
+  const sessions = new HostSessions(outbox, new HostRuntimes(runtimeDir, () => relay!), warn);
+  relay = new Relay(outbox, (id) => sessions.owns(id), warn);
+  return { outbox, relay, sessions };
 }
 
 // One daemon is attached at a time; a newer auth closes the older connection
@@ -25,11 +44,21 @@ export function listen(d: ListenerDeps): Server {
     socket.on('close', () => {
       if (attached !== socket) return;
       attached = undefined;
+      // Detach first, so a gate raised while failing the pending ones already sees no daemon
+      d.outbox.detach();
+      d.relay.failPending();
       log('host_detached');
     });
     frameStream(socket, (raw) => {
       const f = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
-      if (authed) return void send({ t: 'error', code: 'unknown_frame', ref: typeof f.t === 'string' ? f.t.slice(0, 64) : '' });
+      if (authed) {
+        // A reply to a call this daemon made is dropped once another daemon has taken over
+        const reply = (r: HostFrame) => {
+          if (attached === socket) send(r);
+        };
+        handle(d, send, reply, f).catch((e: Error) => log('frame_failed', { t: f.t, error: e.message }));
+        return;
+      }
       if (f.t !== 'auth' || !secretMatches(d.secret, f.secret)) {
         log('auth_rejected');
         return void socket.destroy();
@@ -39,12 +68,85 @@ export function listen(d: ListenerDeps): Server {
       }
       authed = true;
       attached?.destroy();
+      // Empty on a plain attach; on a takeover the displaced daemon's close handler skips this, so its open calls fail here
+      d.relay.failPending();
       attached = socket;
-      send({ t: 'hello', host_version: d.version, protocol: PROTOCOL, sessions: [] });
+      d.outbox.attach(send);
+      send({ t: 'hello', host_version: d.version, protocol: PROTOCOL, sessions: d.sessions.liveIds() });
+      for (const e of d.outbox.unacked()) send(e);
       send({ t: 'replay_done' });
       log('host_attached', { boot: f.boot });
     });
   });
+}
+
+const str = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const optional = (v: unknown, check: (v: unknown) => boolean) => v === undefined || check(v);
+const optStr = (v: unknown) => optional(v, (x) => typeof x === 'string');
+const seedOk = (v: unknown) => optional(v, (x) => obj(x) && typeof x.token === 'string' && typeof x.block === 'string');
+
+async function handle(
+  d: ListenerDeps,
+  send: (f: HostFrame) => void,
+  reply: (f: HostFrame) => void,
+  f: Record<string, unknown>,
+): Promise<void> {
+  const t = typeof f.t === 'string' ? f.t.slice(0, 64) : '';
+  const malformed = () => send({ t: 'error', code: 'unknown_frame', ref: t });
+  const noSession = (ok: boolean) => {
+    if (!ok) send({ t: 'error', code: 'no_session', ref: f.session_id as string });
+  };
+  if (t !== 'rpc_result' && t !== 'hook' && !str(f.session_id)) return malformed();
+  switch (t) {
+    case 'spawn':
+      if (!validSpawn(f)) return malformed();
+      return d.sessions.spawn(f as unknown as SpawnFrame);
+    case 'turn':
+      if (!validTurn(f)) return malformed();
+      return noSession(d.sessions.turn(f as unknown as TurnFrame));
+    case 'interrupt':
+      return noSession(d.sessions.interrupt(f.session_id as string));
+    case 'stop':
+      return noSession(await d.sessions.stop(f.session_id as string));
+    case 'tools_held':
+      if (typeof f.held !== 'boolean') return malformed();
+      return noSession(d.sessions.toolsHeld(f.session_id as string, f.held));
+    case 'ack':
+      if (!Number.isInteger(f.seq)) return malformed();
+      return d.sessions.ack(f.session_id as string, f.seq as number);
+    case 'rpc_result':
+      if (!str(f.call_id)) return malformed();
+      return d.relay.answer(f.call_id, f.result);
+    case 'hook': {
+      if (!str(f.call_id) || (f.runtime !== 'codex' && f.runtime !== 'cursor') || !str(f.daemon_auth) || typeof f.body !== 'string') return malformed();
+      const body = await d.sessions.hook(f.runtime, f.daemon_auth, str(f.session_id) ? f.session_id : undefined, f.body);
+      return reply({ t: 'hook_result', call_id: f.call_id, body });
+    }
+    default:
+      return malformed();
+  }
+}
+
+function validSpawn(f: Record<string, unknown>): boolean {
+  const { start, boot } = f;
+  return isRuntimeId(f.runtime)
+    && optional(f.first_seq, (v) => Number.isInteger(v) && (v as number) >= 1)
+    && optional(f.log_dir, str) && seedOk(f.seed)
+    && optional(f.acp_agent, (v) => obj(v) && str(v.id) && str(v.command))
+    && obj(start) && str(start.cwd) && (start.mode === 'new' || start.mode === 'resume')
+    && obj(start.env) && Object.values(start.env).every((v) => typeof v === 'string')
+    && typeof start.is_action === 'boolean'
+    && optional(start.redact_seeds, (v) => Array.isArray(v) && v.every((s) => typeof s === 'string'))
+    && [start.transcript_id, start.native_id, start.launch_credential, start.model, start.append_system_prompt, start.permission_mode].every(optStr)
+    && obj(boot) && str(boot.daemon_auth) && Number.isInteger(boot.hook_port) && str(boot.daemon_host)
+    && Number.isInteger(boot.approval_timeout_ms) && str(boot.claude_projects_root);
+}
+
+function validTurn(f: Record<string, unknown>): boolean {
+  return str(f.turn_id) && typeof f.text === 'string' && optStr(f.delivery_id) && seedOk(f.seed)
+    && optional(f.retry_delivery, (v) => typeof v === 'boolean')
+    && optional(f.images, (v) => Array.isArray(v) && v.every((i) => obj(i) && typeof i.mediaType === 'string' && typeof i.data === 'string'));
 }
 
 function secretMatches(want: string, got: unknown): boolean {

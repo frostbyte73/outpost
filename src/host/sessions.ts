@@ -1,0 +1,199 @@
+import { cursorDeny } from '../runtime/cursor/hooks.js';
+import { CodexRuntime } from '../runtime/codex/runtime.js';
+import { openNdjsonLog, type NdjsonLog } from '../runtime/event-ndjson.js';
+import type { FirstTurnSeed, RuntimeSession, StartOpts } from '../runtime/types.js';
+import type { Outbox } from './outbox.js';
+import type { HookRuntime, OutEntry, SpawnFrame, TurnFrame } from './protocol.js';
+import type { HostRuntimes } from './runtimes.js';
+
+interface Entry {
+  session?: RuntimeSession;
+  // False once a respawn of the same id replaced this one: its callbacks stop counting
+  current: boolean;
+  // Exited, stopped or failed to spawn: gone to every frame, but its own late callbacks still append until its buffer is acked away
+  ended: boolean;
+  stopping: boolean;
+  held: boolean;
+  turnIds: Set<string>;
+  seed?: FirstTurnSeed;
+  log?: NdjsonLog;
+}
+
+// The sessions this host runs, driven by the daemon's frames; every callback leaves as an outbox entry.
+export class HostSessions {
+  private readonly table = new Map<string, Entry>();
+
+  constructor(
+    private readonly outbox: Outbox,
+    private readonly runtimes: HostRuntimes,
+    private readonly warn: (event: string, fields: Record<string, unknown>) => void,
+  ) {}
+
+  // A stopping or ended session still owns its id until its buffer is acked away, so its last callbacks reach the daemon.
+  owns(id: string): boolean {
+    return this.table.has(id);
+  }
+
+  ack(id: string, seq: number): void {
+    this.outbox.ack(id, seq);
+    this.dropIfAcked(id);
+  }
+
+  liveIds(): string[] {
+    return [...this.table].filter(([, e]) => this.isLive(e)).map(([id]) => id);
+  }
+
+  spawn(f: SpawnFrame): void {
+    const id = f.session_id;
+    this.outbox.open(id, f.first_seq ?? 1);
+    const old = this.table.get(id);
+    if (old) this.retire(id, old);
+    const e: Entry = {
+      current: true, ended: false, stopping: false, held: false, turnIds: new Set(), ...(f.seed ? { seed: f.seed } : {}),
+    };
+    this.table.set(id, e);
+    const emit = (entry: OutEntry) => {
+      if (this.holds(id, e)) this.outbox.append(id, entry);
+    };
+    try {
+      if (f.log_dir) e.log = openNdjsonLog(f.log_dir, id);
+      const rt = this.runtimes.get(f.runtime, f.boot, f.acp_agent);
+      if (!rt.available) throw new Error(`Runtime ${f.runtime} is unavailable`);
+      const s = f.start;
+      const opts: StartOpts = {
+        sessionId: id,
+        ...(s.transcript_id ? { transcriptId: s.transcript_id } : {}),
+        ...(s.native_id ? { nativeId: s.native_id } : {}),
+        ...(s.redact_seeds ? { redactSeeds: s.redact_seeds } : {}),
+        ...(s.launch_credential ? { launchCredential: s.launch_credential } : {}),
+        saveNativeId: (nativeId) => emit({ k: 'native_id', native_id: nativeId }),
+        acceptsCallbacks: () => e.current,
+        canStartTool: () => e.current && !e.ended && !e.held,
+        mode: s.mode,
+        cwd: s.cwd,
+        env: s.env,
+        isAction: s.is_action,
+        ...(s.model ? { model: s.model } : {}),
+        ...(s.append_system_prompt ? { appendSystemPrompt: s.append_system_prompt } : {}),
+        ...(s.permission_mode ? { permissionMode: s.permission_mode } : {}),
+        ...(e.log ? { log: e.log } : {}),
+      };
+      e.session = rt.start(opts, {
+        onSeedAccepted: (token) => emit({ k: 'seed', outcome: 'accepted', token }),
+        onSeedRejected: (token) => emit({ k: 'seed', outcome: 'rejected', token }),
+        onSeedUncertain: (token) => emit({ k: 'seed', outcome: 'uncertain', token }),
+        onEvent: (event) => {
+          if (!this.holds(id, e)) return;
+          // Deltas are already in the native log, and they are most of a turn's frames
+          if (event.type !== 'content.delta') e.log?.canonical(event);
+          this.outbox.append(id, { k: 'canonical', event });
+        },
+        onError: (message) => emit({ k: 'error', message }),
+        onExit: (code) => {
+          emit({ k: 'exit', code });
+          // A stop in progress finishes the session itself, after its `stopped` entry
+          if (!e.stopping) this.finish(id, e);
+        },
+      });
+    } catch (err) {
+      emit({ k: 'spawn_failed', error: (err as Error).message });
+      this.finish(id, e);
+    }
+  }
+
+  turn(f: TurnFrame): boolean {
+    const e = this.live(f.session_id);
+    if (!e) return false;
+    if (e.turnIds.has(f.turn_id)) return true;
+    e.turnIds.add(f.turn_id);
+    const seed = f.seed ?? e.seed;
+    delete e.seed;
+    e.session!.sendTurn({
+      text: f.text,
+      ...(f.delivery_id ? {
+        deliveryId: f.delivery_id,
+        onAccepted: (d: string) => {
+          if (this.holds(f.session_id, e)) this.outbox.append(f.session_id, { k: 'turn_accepted', delivery_id: d });
+        },
+      } : {}),
+      ...(f.retry_delivery ? { retryDelivery: true } : {}),
+      ...(f.images ? { images: f.images } : {}),
+    }, seed);
+    return true;
+  }
+
+  interrupt(id: string): boolean {
+    const e = this.live(id);
+    e?.session!.interrupt();
+    return !!e;
+  }
+
+  async stop(id: string): Promise<boolean> {
+    const e = this.live(id);
+    if (!e) return false;
+    e.stopping = true;
+    try {
+      await e.session!.kill();
+    } finally {
+      // A respawn during the kill retired this entry and took the id's numbering over
+      if (this.holds(id, e)) this.outbox.append(id, { k: 'stopped' });
+      this.finish(id, e);
+    }
+    return true;
+  }
+
+  toolsHeld(id: string, held: boolean): boolean {
+    const e = this.live(id);
+    if (e) e.held = held;
+    return !!e;
+  }
+
+  async hook(runtime: HookRuntime, daemonAuth: string, sessionId: string | undefined, body: string): Promise<string> {
+    const rt = this.runtimes.forHook(runtime, daemonAuth);
+    if (!rt) return hookDeny(runtime, `Outpost has no ${runtime === 'codex' ? 'Codex' : 'Cursor'} session for this hook.`);
+    try {
+      return rt instanceof CodexRuntime ? await rt.handlePreToolUse(body) : await rt.handleHook(body, sessionId);
+    } catch (err) {
+      this.warn('hook_failed', { runtime, error: (err as Error).message });
+      return hookDeny(runtime, 'Outpost could not read this hook call.');
+    }
+  }
+
+  private live(id: string): Entry | undefined {
+    const e = this.table.get(id);
+    return e && this.isLive(e) ? e : undefined;
+  }
+
+  private isLive(e: Entry): boolean {
+    return e.current && !e.ended && !e.stopping && !!e.session;
+  }
+
+  // The table entry exists exactly while its buffer does, so an append through it never meets a dropped buffer
+  private holds(id: string, e: Entry): boolean {
+    return e.current && this.table.get(id) === e;
+  }
+
+  private retire(id: string, e: Entry): void {
+    e.current = false;
+    e.log?.close();
+    e.session?.kill().catch((err: Error) => this.warn('retired_kill_failed', { session_id: id, error: err.message }));
+  }
+
+  private finish(id: string, e: Entry): void {
+    if (this.table.get(id) !== e) return;
+    e.ended = true;
+    this.outbox.end(id);
+    this.dropIfAcked(id);
+  }
+
+  private dropIfAcked(id: string): void {
+    const e = this.table.get(id);
+    if (!e || this.outbox.has(id)) return;
+    e.log?.close();
+    this.table.delete(id);
+  }
+}
+
+function hookDeny(runtime: HookRuntime, reason: string): string {
+  return runtime === 'codex' ? `deny:${reason}` : cursorDeny(reason);
+}

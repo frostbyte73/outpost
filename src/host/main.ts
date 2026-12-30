@@ -1,6 +1,6 @@
 import { chmodSync, readFileSync, statSync } from 'node:fs';
 import { connect } from 'node:net';
-import { listen, log } from './listener.js';
+import { hostServices, listen, log } from './listener.js';
 import { ensureSecret, hostPaths, removeSocket } from './paths.js';
 
 process.umask(0o077);
@@ -24,7 +24,7 @@ const socketIno = () => statSync(p.sockPath, { throwIfNoEntry: false })?.ino;
 
 let boundIno: number | undefined;
 let retried = false;
-const server = listen({ secret, version });
+const server = listen({ secret, version, ...hostServices(p.runtimeDir, log) });
 server.on('listening', () => {
   chmodSync(p.sockPath, 0o600);
   boundIno = socketIno();

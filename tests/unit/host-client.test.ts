@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HostClient } from '../../src/host-client/client.js';
-import { listen } from '../../src/host/listener.js';
+import { hostServices, listen } from '../../src/host/listener.js';
 import { hostPaths } from '../../src/host/paths.js';
 
 describe('HostClient', () => {
@@ -21,7 +21,7 @@ describe('HostClient', () => {
     lines.length = 0;
     connections = 0;
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    server = listen({ secret: 's3cret', version: '0.0.0' });
+    server = listen({ secret: 's3cret', version: '0.0.0', ...hostServices(dir, () => {}) });
     server.on('connection', () => connections++);
     await new Promise<void>((resolve) => server.listen(p.sockPath, resolve));
   });

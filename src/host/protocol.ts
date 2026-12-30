@@ -1,14 +1,96 @@
 import type { Socket } from 'node:net';
+import type { AcpAgentConfig } from '../runtime/acp/config.js';
+import type {
+  CanonicalEvent, FirstTurnSeed, GateRequest, PermissionMode, RuntimeId, SessionModel, UsageUpdate,
+} from '../runtime/types.js';
 
 export const PROTOCOL = 1;
 export const MAX_FRAME = 16 * 1024 * 1024;
 
-export type ServerFrame = { t: 'auth'; secret: string; boot: string; protocols: number[] };
+// What a daemon boot hands every runtime it builds; a host outlives boots, so each spawn carries them.
+export interface BootValues {
+  daemon_auth: string;
+  hook_port: number;
+  daemon_host: string;
+  approval_timeout_ms: number;
+  claude_projects_root: string;
+}
+
+export interface SpawnFrame {
+  t: 'spawn';
+  session_id: string;
+  runtime: RuntimeId;
+  first_seq?: number;
+  start: {
+    transcript_id?: string;
+    native_id?: string;
+    redact_seeds?: string[];
+    launch_credential?: string;
+    mode: 'new' | 'resume';
+    cwd: string;
+    env: Record<string, string>;
+    model?: SessionModel;
+    append_system_prompt?: string;
+    permission_mode?: PermissionMode;
+    is_action: boolean;
+  };
+  boot: BootValues;
+  acp_agent?: AcpAgentConfig;
+  log_dir?: string;
+  seed?: FirstTurnSeed;
+}
+
+export interface TurnFrame {
+  t: 'turn';
+  session_id: string;
+  turn_id: string;
+  text: string;
+  delivery_id?: string;
+  retry_delivery?: boolean;
+  images?: { mediaType: string; data: string }[];
+  seed?: FirstTurnSeed;
+}
+
+export type HookRuntime = 'codex' | 'cursor';
+
+export type ServerFrame =
+  | { t: 'auth'; secret: string; boot: string; protocols: number[] }
+  | SpawnFrame
+  | TurnFrame
+  | { t: 'interrupt' | 'stop'; session_id: string }
+  | { t: 'ack'; session_id: string; seq: number }
+  | { t: 'tools_held'; session_id: string; held: boolean }
+  | { t: 'rpc_result'; call_id: string; result: unknown }
+  | { t: 'hook'; call_id: string; runtime: HookRuntime; daemon_auth: string; session_id?: string; body: string };
+
+export type OutEntry =
+  | { k: 'canonical'; event: CanonicalEvent }
+  | { k: 'error'; message: string }
+  | { k: 'exit'; code: number | null }
+  | { k: 'seed'; outcome: 'accepted' | 'rejected' | 'uncertain'; token: string }
+  | { k: 'turn_accepted'; delivery_id: string }
+  | { k: 'native_id'; native_id: string }
+  | { k: 'tool_failed'; toolUseId?: string; tool: string; input: unknown; interrupted: boolean }
+  | { k: 'tool_completed'; tool: string; rawName: string; input: unknown; response: unknown }
+  | { k: 'turn_ended' }
+  | { k: 'turn_failed'; error: string; details?: string }
+  | { k: 'usage'; usage: UsageUpdate }
+  | { k: 'spawn_failed'; error: string }
+  | { k: 'stopped' };
+
+export interface EventFrame { t: 'event'; session_id: string; seq: number; at: string; entry: OutEntry }
+
+// Answered only by an attached daemon; never buffered or replayed.
+export type LiveFrame =
+  | { t: 'gate'; call_id: string; req: GateRequest }
+  | { t: 'segment'; call_id: string; session_id: string; queued_seed?: FirstTurnSeed }
+  | { t: 'hook_result'; call_id: string; body: string };
+
 export type HelloFrame = { t: 'hello'; host_version: string; protocol: number; sessions: string[] };
 export type ErrorFrame =
   | { t: 'error'; code: 'protocol'; protocol: number }
-  | { t: 'error'; code: 'unknown_frame'; ref: string };
-export type HostFrame = HelloFrame | { t: 'replay_done' } | ErrorFrame;
+  | { t: 'error'; code: 'unknown_frame' | 'no_session'; ref: string };
+export type HostFrame = HelloFrame | { t: 'replay_done' } | ErrorFrame | EventFrame | LiveFrame;
 
 export class FrameTooLarge extends Error {}
 

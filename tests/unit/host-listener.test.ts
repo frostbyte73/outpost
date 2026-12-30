@@ -3,7 +3,7 @@ import { connect, type Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { listen } from '../../src/host/listener.js';
+import { hostServices, listen } from '../../src/host/listener.js';
 import { encodeFrame, FrameDecoder, type ServerFrame } from '../../src/host/protocol.js';
 
 const auth: ServerFrame = { t: 'auth', secret: 's3cret', boot: 'b1', protocols: [1] };
@@ -16,7 +16,7 @@ describe('host listener handshake', () => {
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'oh-'));
     sock = join(dir, 'h.sock');
-    server = listen({ secret: 's3cret', version: '0.0.0' });
+    server = listen({ secret: 's3cret', version: '0.0.0', ...hostServices(dir, () => {}) });
     await new Promise<void>((resolve) => server.listen(sock, resolve));
   });
 
