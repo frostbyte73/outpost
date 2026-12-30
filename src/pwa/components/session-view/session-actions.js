@@ -7,6 +7,7 @@ import { sessions } from '../../state/sessions.js';
 import { refreshSessions } from '../../app-bridge.js';
 import { fmtElapsedDuration } from '../../vm/sessions.js';
 import { apiFetch } from '../../net/backend.js';
+import { launches } from '../cockpit/launches.js';
 
 // Whether this session's project is diffable and, if so, what branch to label
 // it with. Falls back to matching the project by the slice's cwd for freshly-
@@ -131,6 +132,8 @@ export async function archiveSession(sessionId, confirm = defaultConfirm, { repo
     reportError(`Archive failed: ${e.message}`);
     return false;
   }
+  // Archived before its first turn landed, it never reaches the session list that would retire its launch row.
+  launches.drop(sessionId);
   refreshSessions();
   return true;
 }
@@ -152,6 +155,7 @@ export async function deleteSession(sessionId, confirm = defaultConfirm) {
     window.alert(`Delete failed: ${e.message}`);
     return false;
   }
+  launches.drop(sessionId);
   refreshSessions();
   return true;
 }
