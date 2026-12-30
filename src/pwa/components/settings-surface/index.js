@@ -140,7 +140,7 @@ export function renderDetail(mount, deps) {
 // ── Theme ──────────────────────────────────────────────────────────────
 
 function renderTheme(mount) {
-  const body = detailShell(mount, 'Theme', 'Applies everywhere — sessions, tracked jobs, and this settings page.');
+  const body = detailShell(mount, 'Theme', 'The palette is this workspace’s own, so each daemon is easy to tell apart. Mode applies to every workspace.');
   const themeSection = block(body, 'Palette', '<div class="theme-grid-mount"></div>');
   const modeSection = block(body, 'Mode', '<div class="mode-toggle-mount"></div>');
   const unmountGrid = renderThemeGrid(themeSection.querySelector('.theme-grid-mount'));

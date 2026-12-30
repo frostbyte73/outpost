@@ -137,9 +137,7 @@ const header = document.getElementById('header');
 
 // index.html's inline boot script sets data-theme/data-mode from localStorage
 // before first paint (so CSS never flashes the wrong theme); this just brings
-// the <meta name="theme-color"> tag's hardcoded default in line with it. Every
-// later change goes through theme-picker.js's own renderThemeGrid/renderModeToggle,
-// which call this themselves.
+// the <meta name="theme-color"> tag's hardcoded default in line with it.
 syncThemeColorMeta();
 
 const state = {

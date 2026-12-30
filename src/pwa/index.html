@@ -21,6 +21,15 @@
       var theme = localStorage.getItem('cr:theme');
       var mode = localStorage.getItem('cr:mode');
       if (validThemes.indexOf(theme) === -1) theme = 'halcyon';
+      // A peer workspace paints in the theme state/workspace-theme.js last saw for it.
+      try {
+        var active = localStorage.getItem('outpost:active-backend:v1');
+        var registered = (JSON.parse(localStorage.getItem('outpost:backends:v1')) || []).some(function (b) { return b && b.origin === active; });
+        if (active && active !== location.origin && registered) {
+          var peerTheme = (JSON.parse(localStorage.getItem('outpost.theme.peers')) || {})[active];
+          if (validThemes.indexOf(peerTheme) !== -1) theme = peerTheme;
+        }
+      } catch (e) {}
       if (validModes.indexOf(mode) === -1) mode = 'dark';
       if (mode === 'system') mode = window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', theme);

@@ -1,7 +1,7 @@
 import { createStore } from './create-store.js';
 import { perBackend } from './workspace.js';
 import { createPreferencesApi } from '../net/preferences.js';
-import { DEFAULT_EDITOR_COMMAND } from './settings.js';
+import { DEFAULT_EDITOR_COMMAND, VALID_THEMES } from './settings.js';
 
 // Fallbacks mirror how src/storage/preferences-store.ts reads an absent key.
 const bool = (v) => (typeof v === 'boolean' ? v : undefined);
@@ -21,6 +21,7 @@ const KEYS = {
   preapprovalPresets: { fallback: {}, parse: plainObject },
   // null is a stored value (a reset), not an absent one.
   cockpitLayout: { fallback: null, parse: (v) => (v === null ? null : plainObject(v)) },
+  theme: { fallback: undefined, parse: (v) => (VALID_THEMES.includes(v) ? v : undefined) },
 };
 
 const RETRY_MIN_MS = 2000;

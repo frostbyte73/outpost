@@ -69,7 +69,7 @@ html[data-readonly] :is(
   .sv-composer, .sv-composer-row button, .thread-composer, .replan-composer,
   .sv-mode-select, .mode-popover-item,
   .p-launch-btn, .sched-approve-github,
-  .m-fab, [data-ckb-new], .ckb-add-col, [data-queue-action]
+  .m-fab, [data-ckb-new], .ckb-add-col, [data-queue-action], .theme-card
 ):not([class*="settings-backend"] *, .sv-stop, [data-job-action="toggle-edit-plan"], [data-diff-action="review"], [data-action="run-now"]) {
   pointer-events: none;
   opacity: .45;

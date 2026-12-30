@@ -5,15 +5,13 @@ import { settings, VALID_THEMES, VALID_MODES } from '../../src/pwa/state/setting
 
 beforeEach(() => {
   localStorage.clear();
-  document.documentElement.removeAttribute('data-theme');
   document.documentElement.removeAttribute('data-mode');
 });
 
 describe('settings store', () => {
-  it('setTheme writes-through to localStorage and html attribute', () => {
+  it('setTheme writes-through to localStorage', () => {
     settings.setTheme('almanac');
     expect(localStorage.getItem('cr:theme')).toBe('almanac');
-    expect(document.documentElement.getAttribute('data-theme')).toBe('almanac');
     expect(settings.get().theme).toBe('almanac');
   });
 

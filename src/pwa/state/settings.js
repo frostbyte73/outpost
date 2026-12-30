@@ -64,9 +64,7 @@ const store = createStore({
   pushLastStatus: '',
 });
 
-// pre-paint script in index.html applies these on <html>; mirror so subscribers
-// see the same source-of-truth from first read
-document.documentElement.setAttribute('data-theme', store.get().theme);
+// data-theme is workspace-theme.js's, since a peer workspace shows its own theme.
 document.documentElement.setAttribute('data-mode', resolveMode(store.get().mode));
 lightQuery?.addEventListener?.('change', () => {
   if (store.get().mode !== 'system') return;
@@ -76,7 +74,6 @@ lightQuery?.addEventListener?.('change', () => {
 
 function applyTheme(theme) {
   if (!VALID_THEMES.includes(theme)) return;
-  document.documentElement.setAttribute('data-theme', theme);
   try { localStorage.setItem('cr:theme', theme); } catch {}
   store.set((s) => (s.theme === theme ? s : { ...s, theme }));
 }

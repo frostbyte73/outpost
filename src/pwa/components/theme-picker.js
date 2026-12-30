@@ -7,6 +7,7 @@
 
 import { escapeHtml } from '../util.js';
 import { settings, syncThemeColorMeta } from '../state/settings.js';
+import { workspaceTheme } from '../state/workspace-theme.js';
 
 export { syncThemeColorMeta };
 
@@ -33,27 +34,26 @@ function themeCardHtml(t) {
 }
 
 function paintThemeSelection(container) {
-  const theme = settings.get().theme;
+  const theme = workspaceTheme.get();
   for (const card of container.querySelectorAll('.theme-card')) {
     card.classList.toggle('selected', card.dataset.themeKey === theme);
   }
 }
 
 // Renders the 9-card grid into `container` (any element — gets `.theme-grid`
-// added if not already present) and keeps it live against settings changes.
-// Returns an unmount function.
+// added if not already present) and keeps it live against the active
+// workspace's theme. Returns an unmount function.
 export function renderThemeGrid(container) {
   container.classList.add('theme-grid');
   container.innerHTML = THEMES.map(themeCardHtml).join('');
   const onClick = (e) => {
     const card = e.target.closest('.theme-card');
     if (!card?.dataset.themeKey) return;
-    settings.setTheme(card.dataset.themeKey);
-    syncThemeColorMeta();
+    workspaceTheme.set(card.dataset.themeKey);
   };
   container.addEventListener('click', onClick);
   paintThemeSelection(container);
-  const unsub = settings.subscribe(() => paintThemeSelection(container));
+  const unsub = workspaceTheme.subscribe(() => paintThemeSelection(container));
   return () => { container.removeEventListener('click', onClick); unsub(); };
 }
 
