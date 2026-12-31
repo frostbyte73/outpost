@@ -24,7 +24,7 @@ const socketIno = () => statSync(p.sockPath, { throwIfNoEntry: false })?.ino;
 
 let boundIno: number | undefined;
 let retried = false;
-const server = listen({ secret, version, ...hostServices(p.runtimeDir, log) });
+const server = listen({ secret, version, ...(await hostServices(p.runtimeDir, log)) });
 server.on('listening', () => {
   chmodSync(p.sockPath, 0o600);
   boundIno = socketIno();

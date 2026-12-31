@@ -24,7 +24,7 @@ export class HostRuntimes {
   // `--version` blocks for up to 10s, so each binary is probed once per host rather than once per daemon boot
   private readonly bins = new Map<string, string | null>();
 
-  constructor(private readonly runtimeDir: string, private readonly host: () => RuntimeHost) {}
+  constructor(private readonly runtimeDir: string, private readonly host: () => RuntimeHost, private readonly mcpUrl: string) {}
 
   get(id: RuntimeId, boot: BootValues, acpAgent?: AcpAgentConfig): AgentRuntime {
     const key = JSON.stringify([id, boot, acpAgent ?? null]);
@@ -44,9 +44,8 @@ export class HostRuntimes {
   }
 
   private build(id: RuntimeId, boot: BootValues, acpAgent?: AcpAgentConfig): AgentRuntime {
-    const daemonMcp = {
-      outpost: { type: 'http' as const, url: `http://127.0.0.1:${boot.hook_port}/mcp`, headers: { 'X-Daemon-Auth': boot.daemon_auth } },
-    };
+    // Each runtime adds the session's X-Outpost-Launch, so no agent holds a daemon boot's secret for MCP
+    const daemonMcp = { outpost: { type: 'http' as const, url: this.mcpUrl, headers: {} } };
     const mcpServers = () => mergeMcpServers(daemonMcp);
     const transcripts = (name: string) => new JsonlTranscripts(join(this.runtimeDir, 'transcripts', name));
     const gated = {

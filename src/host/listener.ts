@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
+import type { Server as HttpServer } from 'node:http';
 import { createServer, type Server, type Socket } from 'node:net';
 import { isRuntimeId } from '../runtime/types.js';
+import { startMcpEndpoint } from './mcp-endpoint.js';
 import { Outbox } from './outbox.js';
 import { encodeFrame, frameStream, PROTOCOL, type HostFrame, type SpawnFrame, type TurnFrame } from './protocol.js';
 import { Relay } from './relay.js';
@@ -22,14 +24,22 @@ export function log(event: string, fields: Record<string, unknown> = {}): void {
   console.log(JSON.stringify({ ts: new Date().toISOString(), event, ...fields }));
 }
 
-export function hostServices(runtimeDir: string, warn: (event: string, fields: Record<string, unknown>) => void): HostServices {
+export async function hostServices(
+  runtimeDir: string,
+  warn: (event: string, fields: Record<string, unknown>) => void,
+): Promise<HostServices & { mcp: HttpServer }> {
   const outbox = new Outbox(warn);
   let relay: Relay | undefined;
-  const sessions = new HostSessions(outbox, new HostRuntimes(runtimeDir, () => relay!), warn, () => relay!);
-  relay = new Relay(outbox, (id) => sessions.owner(id), warn, (id) => sessions.gateBudgetMs(id));
+  let sessions: HostSessions | undefined;
+  // Listening before any runtime is built, so every spawn's MCP config carries the port
+  const mcp = await startMcpEndpoint({
+    owner: (c) => sessions!.ownerForCredential(c), call: (o, t, a) => relay!.mcpCall(o, t, a), warn,
+  });
+  sessions = new HostSessions(outbox, new HostRuntimes(runtimeDir, () => relay!, mcp.url), warn, () => relay!);
+  relay = new Relay(outbox, (id) => sessions!.owner(id), warn, (id) => sessions!.gateBudgetMs(id));
   // A timer doesn't advance while the machine sleeps, so the wall clock is checked too
   setInterval(() => relay!.sweep(), 10_000).unref();
-  return { outbox, relay, sessions };
+  return { outbox, relay, sessions, mcp: mcp.server };
 }
 
 // One daemon is attached at a time; a newer auth closes the older connection
@@ -77,6 +87,7 @@ export function listen(d: ListenerDeps): Server {
       d.outbox.attach(send);
       send({ t: 'hello', host_version: d.version, protocol: PROTOCOL, sessions: d.sessions.liveIds() });
       for (const g of d.relay.openGates()) send(g);
+      for (const c of d.relay.replayMcpCalls()) send(c);
       for (const e of d.outbox.unacked()) send(e);
       send({ t: 'replay_done' });
       log('host_attached', { boot: f.boot });
@@ -101,7 +112,7 @@ async function handle(
   const noSession = (ok: boolean) => {
     if (!ok) send({ t: 'error', code: 'no_session', ref: f.session_id as string });
   };
-  if (t !== 'rpc_result' && t !== 'hook' && t !== 'decide' && !str(f.session_id)) return malformed();
+  if (t !== 'rpc_result' && t !== 'mcp_result' && t !== 'hook' && t !== 'decide' && !str(f.session_id)) return malformed();
   switch (t) {
     case 'spawn':
       if (!validSpawn(f)) return malformed();
@@ -122,6 +133,9 @@ async function handle(
     case 'rpc_result':
       if (!str(f.call_id)) return malformed();
       return d.relay.answer(f.call_id, f.result);
+    case 'mcp_result':
+      if (!str(f.call_id) || !optStr(f.error)) return malformed();
+      return d.relay.answerMcp(f.call_id, f.result, f.error as string | undefined);
     case 'decide':
       if (!str(f.gate_id) || typeof f.allow !== 'boolean' || !optStr(f.reason)) return malformed();
       if (!d.relay.decide(f.gate_id, f.allow, f.reason as string | undefined)) send({ t: 'error', code: 'gate_not_open', ref: f.gate_id });

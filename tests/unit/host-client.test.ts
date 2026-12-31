@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import type { Server as HttpServer } from 'node:http';
 import type { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import { hostPaths } from '../../src/host/paths.js';
 describe('HostClient', () => {
   let dir: string;
   let server: Server;
+  let mcp: HttpServer;
   let client: HostClient | undefined;
   let connections: number;
   const lines: string[] = [];
@@ -22,7 +24,9 @@ describe('HostClient', () => {
     lines.length = 0;
     connections = 0;
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    server = listen({ secret: 's3cret', version: '0.0.0', ...hostServices(dir, () => {}) });
+    const services = await hostServices(dir, () => {});
+    mcp = services.mcp;
+    server = listen({ secret: 's3cret', version: '0.0.0', ...services });
     server.on('connection', () => connections++);
     await new Promise<void>((resolve) => server.listen(p.sockPath, resolve));
   });
@@ -31,6 +35,7 @@ describe('HostClient', () => {
     client?.close();
     vi.restoreAllMocks();
     await new Promise((resolve) => server.close(resolve));
+    await new Promise((resolve) => mcp.close(resolve));
     rmSync(dir, { recursive: true, force: true });
   });
 

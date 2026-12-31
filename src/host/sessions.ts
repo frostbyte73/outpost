@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { cursorDeny } from '../runtime/cursor/hooks.js';
 import { CodexRuntime } from '../runtime/codex/runtime.js';
 import { openNdjsonLog, type NdjsonLog } from '../runtime/event-ndjson.js';
@@ -18,6 +19,8 @@ interface Entry {
   runtime: RuntimeId;
   // How long an open gate of this session waits, from the spawn's boot
   budgetMs: number;
+  // What the agent sends as X-Outpost-Launch to reach the host's MCP endpoint
+  credential?: string;
   turnIds: Set<string>;
   seed?: FirstTurnSeed;
   // The seed the runtime was last handed, which a segment request offers back as the one it has queued
@@ -54,6 +57,13 @@ export class HostSessions {
     return this.table.get(id)?.budgetMs;
   }
 
+  ownerForCredential(credential: string): string | undefined {
+    for (const [id, e] of this.table) {
+      if (e.credential && e.current && !e.ended && !e.stopping && sameSecret(e.credential, credential)) return id;
+    }
+    return undefined;
+  }
+
   // Codex and Cursor ask through the daemon's hook call, which the daemon answers with a deny when it detaches
   closeHookGates(): void {
     for (const [id, e] of this.table) if (e.runtime === 'codex' || e.runtime === 'cursor') this.relay().closeSessionGates(id, 'interrupted');
@@ -71,6 +81,7 @@ export class HostSessions {
     const e: Entry = {
       current: true, ended: false, stopping: false, held: false, runtime: f.runtime, budgetMs: f.boot.approval_timeout_ms, turnIds: new Set(),
       ...(f.seed ? { seed: f.seed } : {}),
+      ...(f.start.launch_credential ? { credential: f.start.launch_credential } : {}),
     };
     this.table.set(id, e);
     const emit = (entry: OutEntry) => {
@@ -170,7 +181,7 @@ export class HostSessions {
     const e = this.live(id);
     if (!e) return false;
     e.stopping = true;
-    this.relay().closeSessionGates(id, 'stopped');
+    this.closeOpen(id);
     try {
       await e.session!.kill();
     } finally {
@@ -214,8 +225,8 @@ export class HostSessions {
 
   private retire(id: string, e: Entry): void {
     e.current = false;
-    // Before the respawn's entry takes the id, so only this incarnation's gates are open under it
-    this.relay().closeSessionGates(id, 'stopped');
+    // Before the respawn's entry takes the id, so no gate or undelivered call of this incarnation is left under it
+    this.closeOpen(id);
     e.log?.close();
     e.session?.kill().catch((err: Error) => this.warn('retired_kill_failed', { session_id: id, error: err.message }));
   }
@@ -224,9 +235,15 @@ export class HostSessions {
     // A retired entry still sits in the table while its kill runs, and must not end the buffer its replacement takes over
     if (!e.current || this.table.get(id) !== e) return;
     e.ended = true;
-    this.relay().closeSessionGates(id, 'stopped');
+    this.closeOpen(id);
     this.outbox.end(id);
     this.dropIfAcked(id);
+  }
+
+  // An interrupt closes gates only: a call already relayed may have run, and its answer still settles the request
+  private closeOpen(id: string): void {
+    this.relay().closeSessionGates(id, 'stopped');
+    this.relay().closeSessionCalls(id, 'stopped');
   }
 
   private dropIfAcked(id: string): void {
@@ -236,6 +253,12 @@ export class HostSessions {
     this.table.delete(id);
     for (const [alias, spawned] of this.aliases) if (spawned === id) this.aliases.delete(alias);
   }
+}
+
+function sameSecret(want: string, got: string): boolean {
+  const a = Buffer.from(want);
+  const b = Buffer.from(got);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 export function hookDeny(runtime: HookRuntime, reason: string): string {

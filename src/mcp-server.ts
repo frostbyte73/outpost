@@ -3,7 +3,10 @@
 // HTTP transport: one POST /mcp per JSON-RPC message (or batch), synchronous JSON
 // response. No SSE — every tool here is a short synchronous write to daemon state.
 
-import { isPlainObject } from './routes/util.js';
+// Not routes/util.js: the session host serves these tools and must not import daemon routes
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
 
 export interface McpTool {
   name: string;

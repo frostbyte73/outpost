@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { FirstTurnSeed, GateDecision, GateRequest, RuntimeHost, UsageUpdate } from '../runtime/types.js';
 import type { Outbox } from './outbox.js';
-import type { GateCloseReason, GateFrame, OutEntry } from './protocol.js';
+import { encodeFrame, FrameTooLarge, type GateCloseReason, type GateFrame, type McpFrame, type OutEntry } from './protocol.js';
 
 const CLOSED: Record<GateCloseReason, string> = {
   expired: 'Not run: permission expired',
@@ -16,10 +16,16 @@ interface Pending { resolve: (s: SegmentAnswer) => void; reject: (e: Error) => v
 
 interface OpenGate { frame: GateFrame; owner: string; resolve: (d: GateDecision) => void; timer: NodeJS.Timeout }
 
+// Once delivered, a daemon may run it and always answers it, so it is never told it didn't run
+interface OpenCall { frame: McpFrame; delivered: boolean; resolve: (r: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+
+const MAY_HAVE_RUN = 'Timed out waiting for Outpost; the call may have run';
+
 // The RuntimeHost runtimes see inside the host: callbacks become outbox entries, gates ask the attached daemon.
 export class Relay implements RuntimeHost {
   private readonly pending = new Map<string, Pending>();
   private readonly gates = new Map<string, OpenGate>();
+  private readonly calls = new Map<string, OpenCall>();
 
   constructor(
     private readonly outbox: Outbox,
@@ -78,6 +84,7 @@ export class Relay implements RuntimeHost {
 
   sweep(now = Date.now()): void {
     for (const [id, g] of [...this.gates]) if (Date.parse(g.frame.expires_at) <= now) this.closeGate(id, 'expired');
+    for (const [id, c] of [...this.calls]) if (Date.parse(c.frame.expires_at) <= now) this.closeCall(id, 'expired');
   }
 
   private take(gateId: string): OpenGate | undefined {
@@ -86,6 +93,62 @@ export class Relay implements RuntimeHost {
     this.gates.delete(gateId);
     clearTimeout(g.timer);
     return g;
+  }
+
+  // Held across detaches like a gate; the daemon's ledger runs it once however often it is replayed
+  mcpCall(owner: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
+    const budget = this.budgetMs(owner);
+    if (!budget) return Promise.reject(new Error('Outpost has no session for this call'));
+    const frame: McpFrame = {
+      t: 'mcp', call_id: randomUUID(), session_id: owner, tool, args, expires_at: new Date(Date.now() + budget).toISOString(),
+    };
+    // Measured now, so a replay can never throw on it
+    try {
+      encodeFrame(frame);
+    } catch (e) {
+      if (e instanceof FrameTooLarge) return Promise.reject(new Error('arguments too large to relay'));
+      throw e;
+    }
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => this.closeCall(frame.call_id, 'expired'), budget);
+      const call: OpenCall = { frame, delivered: false, resolve, reject, timer };
+      this.calls.set(frame.call_id, call);
+      call.delivered = this.outbox.live(frame);
+    });
+  }
+
+  // A second answer to the same call, from a replay answered twice, finds nothing
+  answerMcp(callId: string, result: unknown, error?: string): void {
+    const c = this.takeCall(callId);
+    if (!c) return;
+    if (typeof error === 'string') c.reject(new Error(error));
+    else c.resolve(result);
+  }
+
+  closeCall(callId: string, reason: GateCloseReason): void {
+    const c = this.takeCall(callId);
+    c?.reject(new Error(c.delivered && reason === 'expired' ? MAY_HAVE_RUN : CLOSED[reason]));
+  }
+
+  // A delivered call stays open for its answer: a handler that stops its own session sends the stop first
+  closeSessionCalls(owner: string, reason: GateCloseReason): void {
+    for (const [id, c] of [...this.calls]) if (c.frame.session_id === owner && !c.delivered) this.closeCall(id, reason);
+  }
+
+  // The caller sends every frame returned, so each counts as delivered
+  replayMcpCalls(): McpFrame[] {
+    return [...this.calls.values()].map((c) => {
+      c.delivered = true;
+      return c.frame;
+    });
+  }
+
+  private takeCall(callId: string): OpenCall | undefined {
+    const c = this.calls.get(callId);
+    if (!c) return undefined;
+    this.calls.delete(callId);
+    clearTimeout(c.timer);
+    return c;
   }
 
   segment(sessionId: string, queuedSeed?: FirstTurnSeed): Promise<SegmentAnswer> {
