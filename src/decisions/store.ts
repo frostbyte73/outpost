@@ -65,7 +65,7 @@ export interface DecisionVerdict {
 
 export interface DecisionMessage { id: string; itemId: string; role: MessageRole; text: string; verdictId?: string; at: number }
 
-export type SavedItem = CheckedDecision & { state?: ItemState; stateReason?: string };
+export type SavedItem = CheckedDecision & { state?: ItemState; stateReason?: string; wasChoice?: string | null; bump?: boolean };
 export type SequenceWithItems = DecisionSequence & { items: DecisionItem[] };
 
 type Row = Record<string, string | number | null>;
@@ -73,8 +73,8 @@ type Row = Record<string, string | number | null>;
 export class DecisionStore {
   constructor(private readonly db: OutpostDb) {}
 
-  // A resubmit revises the newest unresolved sequence for the draft; items it omits are left as they were
-  save(input: DraftKey & { draftVersion?: number; stage?: boolean; items: SavedItem[] }, now = Date.now()): SequenceWithItems {
+  // A resubmit revises the newest unresolved sequence for the draft; items it omits stay as they were unless listed in dropped
+  save(input: DraftKey & { draftVersion?: number; stage?: boolean; items: SavedItem[]; dropped?: string[] }, now = Date.now()): SequenceWithItems {
     const draftVersion = input.draftVersion ?? null;
     const stage = input.stage ? 1 : 0;
     this.db.write((tx) => {
@@ -98,6 +98,10 @@ export class DecisionStore {
           [version, draftVersion, stage, JSON.stringify(events), seqId]);
       }
       for (const item of input.items) upsertItem(tx, seqId, version, item, now);
+      for (const authorId of input.dropped ?? []) {
+        tx.run("UPDATE decision_item SET state = 'dropped', state_reason = NULL, version = version + 1 WHERE sequence_id = ? AND author_id = ?",
+          [seqId, authorId]);
+      }
     });
     return this.current(input)!;
   }
@@ -191,13 +195,13 @@ function upsertItem(tx: OutpostDb, sequenceId: string, version: number, item: Sa
     );
     return;
   }
-  const wasChoice = old.choice !== item.choice ? old.choice : old.was_choice;
+  const wasChoice = item.wasChoice !== undefined ? item.wasChoice : old.choice !== item.choice ? old.choice : old.was_choice;
   const [state, reason] = item.state ? [item.state, item.stateReason ?? null] : [old.state, old.state_reason];
   tx.run(
     `UPDATE decision_item SET position = ?, draft_version = ?, title = ?, choice = ?, alternatives = ?, no_alternative = ?,
        reasoning = ?, refs = ?, depends_on = ?, render_as = ?, version = ?, was_choice = ?, state = ?, state_reason = ?
      WHERE id = ?`,
-    [...authored, old.version + 1, wasChoice, state, reason, old.id],
+    [...authored, old.version + (item.bump === false ? 0 : 1), wasChoice, state, reason, old.id],
   );
 }
 

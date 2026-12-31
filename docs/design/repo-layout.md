@@ -116,7 +116,7 @@ src/
     triggers.ts            # computeTriggers: the reasons a milestone spec step may not approve itself
     wave.ts                # buildWave: the next milestone's steps from the merged folder (a template, no planner)
     wave-runner.ts         # appendProjectWave: fetch the base, build the wave, append it or fall back to step-review
-  decisions/             # decisions[] on a draft-carrying submit, and DecisionStore over the decision_* tables (submit_plan only so far)
+  decisions/             # decisions[] on a draft-carrying submit, DecisionStore over the decision_* tables, and revise.ts (how a resubmit moves each item's state)
     check.ts               # checkDecisions: shape, limits, dependsOn, cycles, ref hashes; namedOrThrow
     intake.ts              # createDecisionIntake: take (sequence refusal, limits, checks) before a submit stores its draft, save after, settle; per-draft-kind ref resolvers
     refs.ts                # ref resolvers: file:, draft:#, map:, mockup:, step:, call:, comment:, thread:

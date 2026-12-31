@@ -222,7 +222,8 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
   });
   if (superseded) throw new Error(spec ? 'another draft landed while this one was applied — resubmit against it' : 'this session no longer runs the step');
   if (!version) throw new Error('the step has already settled');
-  const decisionWarnings = taken ? host.decisions!.save(taken, version).warnings : [];
+  // Version 1 had no draft before it: a Retry clears authorDraft but leaves the author sequence open
+  const decisionWarnings = taken ? host.decisions!.save(taken, version, { retried: version === 1 }).warnings : [];
   return { version, ...receipt, ...(decisionWarnings.length ? { decisionWarnings } : {}) };
 }
 

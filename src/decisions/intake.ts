@@ -8,7 +8,8 @@ import {
 import {
   callResolver, commentResolver, draftResolver, fileResolver, mapResolver, mapUntouched, mockupResolver, stepResolver, threadResolver,
 } from './refs.js';
-import type { DecisionStore, DraftKey, SequenceWithItems } from './store.js';
+import { contentKey, refsKey, reviseItems, type OldItem } from './revise.js';
+import type { DecisionStore, DraftKey, SavedItem, SequenceWithItems } from './store.js';
 
 // Taken before the host stores the draft and saved after, so a refused submit or draft leaves no sequence behind
 
@@ -46,6 +47,28 @@ export interface DecisionArgs { decisions?: unknown; changed?: unknown; reworded
 
 export interface Taken { key: DraftKey; stage: boolean; checked: Checked; named: Named }
 
+// retried: a Retry's fresh author, whose items keep their verdicts on matching ref hashes alone
+function revise(cur: SequenceWithItems, t: Taken, retried: boolean): { items: SavedItem[]; dropped: string[] } {
+  const key = retried ? refsKey : contentKey;
+  const old: OldItem[] = cur.items.map((i) => ({
+    authorId: i.authorId, state: i.state, reason: i.stateReason ?? null, choice: i.choice, wasChoice: i.wasChoice ?? null, content: key(i),
+  }));
+  // No verdict route can queue a reject yet, so every rejection standing at a resubmit is one it answers
+  const sentRejects = new Set(cur.items.filter((i) => i.state === 'rejected').map((i) => i.authorId));
+  const r = reviseItems(old, t.checked.items, t.named, sentRejects, key);
+  const byId = new Map(r.items.map((x) => [x.authorId, x]));
+  const prev = new Map(cur.items.map((i) => [i.authorId, i]));
+  const items = t.checked.items.map((d): SavedItem => {
+    const x = byId.get(d.authorId)!;
+    const p = prev.get(d.authorId);
+    // A kept verdict still moves the version when the words changed, so a card showing the old words can't decide the new ones
+    const bump = x.bump || (retried && !!p && contentKey(p) !== contentKey(d));
+    return { ...d, state: x.state, ...(x.reason !== null ? { stateReason: x.reason } : {}), wasChoice: x.wasChoice, bump };
+  });
+  // A stage submit sends only its own decisions; the earlier stages' items are not omitted
+  return { items, dropped: t.stage ? [] : r.dropped };
+}
+
 export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (action: string) => 'sequence' | undefined }) {
   return {
     // Throws the refusal the authoring session reads; stores nothing
@@ -61,8 +84,12 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       const checked = checkDecisionsOrThrow(sent, refs.resolve, p.carried ?? refs.carried, limitsFor(p.action));
       return { key: p.key, stage, checked, named: namedOrThrow(p.args, checked.sent) };
     },
-    save(t: Taken, draftVersion?: number): { sequence: SequenceWithItems; warnings: string[] } {
-      const sequence = deps.store.save({ ...t.key, ...(draftVersion !== undefined ? { draftVersion } : {}), stage: t.stage, items: t.checked.items });
+    save(t: Taken, draftVersion?: number, opts: { retried?: boolean } = {}): { sequence: SequenceWithItems; warnings: string[] } {
+      const cur = deps.store.current(t.key);
+      const revised = cur && cur.resolvedAt === undefined ? revise(cur, t, !!opts.retried) : { items: t.checked.items, dropped: [] };
+      const sequence = deps.store.save({
+        ...t.key, ...(draftVersion !== undefined ? { draftVersion } : {}), stage: t.stage, items: revised.items, dropped: revised.dropped,
+      });
       return { sequence, warnings: t.checked.warnings };
     },
     settle: (key: DraftKey) => deps.store.resolve(key),
