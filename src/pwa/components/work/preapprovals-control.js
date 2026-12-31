@@ -13,7 +13,7 @@ export const WRITES = [
   ['merge', 'Merge', 'Merging the PR once review clears, it’s green and at the same head'],
   ['syncBase', 'Merge base in', 'Committing and pushing a merge of origin/<base> — conflict fixes included'],
   ['rerunCi', 'Re-run CI', 'Re-running a failed CI run on the step’s branch, once per run'],
-  ['approvePr', 'Approve a reviewed PR', 'A bare approve on a PR you’re reviewing, once every comment is resolved and its head hasn’t moved since'],
+  ['approvePr', 'Approve a PR', 'A bare approve on a PR you’re reviewing, once every comment is resolved and its head hasn’t moved'],
 ];
 
 function options(labels, selected) {

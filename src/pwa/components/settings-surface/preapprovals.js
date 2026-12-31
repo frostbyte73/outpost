@@ -51,7 +51,7 @@ export function renderPreapprovalDefaults(mount) {
   ];
   block(body, 'What each one covers', `
     <dl class="settings-preapprovals-legend">
-      ${WRITES.map(([, label, hint]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(hint)}</dd>`).join('')}
+      ${[...WRITES, ...PLAN_RULES].map(([, label, hint]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(hint)}</dd>`).join('')}
     </dl>
     <p class="settings-note">Picking a preset copies its values; editing a preset later doesn’t change defaults, jobs or schedules that already copied it.</p>
     <p class="settings-note">Anything outside these shapes — another branch, a compound command, a risky flag — still comes to you as a card.</p>
@@ -124,17 +124,21 @@ function editor(section, { scope, current, save, reset, isBuiltIn, presetPicker 
 }
 
 const PLAN_RULES = [
-  ['singlePr', 'A plan that is one PR or one review', 'A job’s first plan, when it is a single PR or PR-review step. The step still asks before every write you haven’t pre-approved above.'],
-  ['prSplit', 'Splitting an oversized PR', 'An amendment that only cuts a PR step its plan round measured too big into smaller PR steps, leaving every other step as it was.'],
+  ['singlePr', 'One-PR plans', 'A job’s first plan, when it is a single PR or PR-review step. The step still asks before every write not pre-approved above'],
+  ['prSplit', 'Oversized-PR splits', 'A replan that only cuts a too-big PR step into smaller PR steps, leaving every other step as it was'],
 ];
 
 // Plan approvals the daemon may give itself; saved on each change, like the other toggles.
 function plansBlock(section) {
   section.insertAdjacentHTML('beforeend', `
-    <p class="settings-note">Plans the daemon approves without asking you. A job set to “Pre-approved — run it” skips every plan click anyway.</p>
-    ${PLAN_RULES.map(([k, label, hint]) => `
-      <label class="settings-check"><input type="checkbox" data-plan="${k}" /><span>${escapeHtml(label)}</span></label>
-      <p class="settings-note">${escapeHtml(hint)}</p>`).join('')}
+    <fieldset class="o-preapprovals">
+      <div class="o-preapprovals-row"><span class="k">Don’t ask before</span>
+        <div class="o-preapprovals-writes">
+          ${PLAN_RULES.map(([k, label, hint]) => `<label title="${escapeHtml(hint)}"><input type="checkbox" data-plan="${k}"> ${escapeHtml(label)}</label>`).join('')}
+        </div>
+      </div>
+    </fieldset>
+    <p class="settings-note">A job set to “Pre-approved — run it” skips every plan click anyway.</p>
     ${DAEMON_NOTE_HTML}`);
   const boxes = [...section.querySelectorAll('input[data-plan]')];
   section.addEventListener('change', (e) => {
