@@ -21,7 +21,7 @@ function setup() {
     },
   } as unknown as AgentRuntime;
   const outbox = new Outbox(() => {});
-  const sessions = new HostSessions(outbox, { get: () => rt } as unknown as HostRuntimes, () => {});
+  const sessions = new HostSessions(outbox, { get: () => rt } as unknown as HostRuntimes, () => {}, () => { throw new Error('no relay'); });
   const spawn = () => sessions.spawn({
     t: 'spawn', session_id: 's1', runtime: 'claude',
     start: { mode: 'new', cwd: '/tmp', env: {}, is_action: false },
@@ -39,7 +39,7 @@ describe('host sessions lifecycle', () => {
     spawn();
     started[0]!.cb.onExit(1);
     started[0]!.cb.onError('[codex] session refused: boom');
-    expect(kinds()).toEqual(['1:exit', '2:error']);
+    expect(kinds()).toEqual(['1:spawned', '2:exit', '3:error']);
     expect(sessions.liveIds()).toEqual([]);
     expect(sessions.turn(turn)).toBe(false);
   });
@@ -48,8 +48,8 @@ describe('host sessions lifecycle', () => {
     const { started, sessions, spawn, kinds } = setup();
     spawn();
     started[0]!.cb.onExit(0);
-    sessions.ack('s1', 1);
-    expect(sessions.owns('s1')).toBe(false);
+    sessions.ack('s1', 2);
+    expect(sessions.owner('s1')).toBeUndefined();
     expect(() => started[0]!.cb.onError('late')).not.toThrow();
     expect(kinds()).toEqual([]);
   });
@@ -61,7 +61,7 @@ describe('host sessions lifecycle', () => {
     started[0]!.cb.onExit(0);
     started[0]!.finishKill();
     expect(await stopping).toBe(true);
-    expect(kinds()).toEqual(['1:exit', '2:stopped']);
+    expect(kinds()).toEqual(['1:spawned', '2:exit', '3:stopped']);
     expect(sessions.turn(turn)).toBe(false);
     expect(await sessions.stop('s1')).toBe(false);
   });
@@ -75,7 +75,7 @@ describe('host sessions lifecycle', () => {
     started[0]!.finishKill();
     await stopping;
     started[1]!.cb.onError('second');
-    expect(kinds()).toEqual(['1:error', '2:error']);
+    expect(kinds()).toEqual(['1:spawned', '2:error', '3:spawned', '4:error']);
     expect(sessions.liveIds()).toEqual(['s1']);
   });
 });

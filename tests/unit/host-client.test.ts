@@ -3,6 +3,7 @@ import type { Server } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openScratchDb } from '../../src/db/store.js';
 import { HostClient } from '../../src/host-client/client.js';
 import { hostServices, listen } from '../../src/host/listener.js';
 import { hostPaths } from '../../src/host/paths.js';
@@ -35,7 +36,7 @@ describe('HostClient', () => {
 
   function startClient(secret: string): HostClient {
     writeFileSync(hostPaths(dir).secretPath, secret);
-    client = new HostClient({ runtimeDir: dir, retryMs: 20, log: (m) => lines.push(m) });
+    client = new HostClient({ runtimeDir: dir, db: openScratchDb(), retryMs: 20, log: (m) => lines.push(m) });
     client.start();
     return client;
   }

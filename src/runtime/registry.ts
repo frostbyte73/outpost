@@ -13,12 +13,22 @@ export function runtimeLabel(id: RuntimeId): string {
 export class RuntimeRegistry {
   private readonly byId: Map<string, AgentRuntime>;
 
-  constructor(readonly claude: AgentRuntime, others: AgentRuntime[] = []) {
-    this.byId = new Map([claude, ...others].map((r) => [r.id, r]));
+  // `wrap` runs sessions elsewhere (the session host); only get() and claude, which start sessions, hand it out
+  constructor(
+    private readonly builtin: AgentRuntime,
+    others: AgentRuntime[] = [],
+    private readonly wrap?: (rt: AgentRuntime) => AgentRuntime,
+  ) {
+    this.byId = new Map([builtin, ...others].map((r) => [r.id, r]));
+  }
+
+  get claude(): AgentRuntime {
+    return this.wrap ? this.wrap(this.builtin) : this.builtin;
   }
 
   get(id: string): AgentRuntime | undefined {
-    return this.byId.get(id);
+    const rt = this.byId.get(id);
+    return rt && this.wrap ? this.wrap(rt) : rt;
   }
 
   // Every runtime the daemon knows, installed or not — what the Runtimes page lists.
@@ -27,12 +37,12 @@ export class RuntimeRegistry {
   }
 
   register(rt: AgentRuntime): void {
-    if (rt.id === this.claude.id) throw new Error(`${rt.id} is built in`);
+    if (rt.id === this.builtin.id) throw new Error(`${rt.id} is built in`);
     this.byId.set(rt.id, rt);
   }
 
   unregister(id: string): boolean {
-    return id !== this.claude.id && this.byId.delete(id);
+    return id !== this.builtin.id && this.byId.delete(id);
   }
 
   listAvailable(): { id: RuntimeId; label: string }[] {

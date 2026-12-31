@@ -113,13 +113,16 @@ export interface FirstTurnSeed {
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
 export type SessionModel = 'sonnet' | 'opus' | 'haiku' | 'fable';
 
+export interface TranscriptSegmentStart { id: string; prepareSeed: (queuedSeed?: FirstTurnSeed) => FirstTurnSeed }
+
 export interface StartOpts {
   sessionId: string;
   transcriptId?: string;
   nativeId?: string;
   redactSeeds?: readonly string[];
   saveNativeId?: (id: string) => void;
-  newTranscriptSegment?: () => { id: string; prepareSeed: (queuedSeed?: FirstTurnSeed) => FirstTurnSeed };
+  // Async when the session runs in the session host and the daemon has to be asked
+  newTranscriptSegment?: () => TranscriptSegmentStart | Promise<TranscriptSegmentStart>;
   acceptsCallbacks?: () => boolean;
   canStartTool?: () => boolean;
   launchCredential?: string;

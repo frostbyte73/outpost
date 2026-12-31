@@ -4,6 +4,7 @@ import { openNdjsonLog, type NdjsonLog } from '../runtime/event-ndjson.js';
 import type { FirstTurnSeed, RuntimeSession, StartOpts } from '../runtime/types.js';
 import type { Outbox } from './outbox.js';
 import type { HookRuntime, OutEntry, SpawnFrame, TurnFrame } from './protocol.js';
+import type { Relay } from './relay.js';
 import type { HostRuntimes } from './runtimes.js';
 
 interface Entry {
@@ -16,22 +17,29 @@ interface Entry {
   held: boolean;
   turnIds: Set<string>;
   seed?: FirstTurnSeed;
+  // The seed the runtime was last handed, which a segment request offers back as the one it has queued
+  lastSeed?: FirstTurnSeed;
   log?: NdjsonLog;
 }
 
 // The sessions this host runs, driven by the daemon's frames; every callback leaves as an outbox entry.
 export class HostSessions {
   private readonly table = new Map<string, Entry>();
+  // A runtime's own id after /clear → the spawn's id
+  private readonly aliases = new Map<string, string>();
 
   constructor(
     private readonly outbox: Outbox,
     private readonly runtimes: HostRuntimes,
     private readonly warn: (event: string, fields: Record<string, unknown>) => void,
+    private readonly relay: () => Relay,
   ) {}
 
   // A stopping or ended session still owns its id until its buffer is acked away, so its last callbacks reach the daemon.
-  owns(id: string): boolean {
-    return this.table.has(id);
+  owner(id: string): string | undefined {
+    if (this.table.has(id)) return id;
+    const spawned = this.aliases.get(id);
+    return spawned && this.table.has(spawned) ? spawned : undefined;
   }
 
   ack(id: string, seq: number): void {
@@ -55,6 +63,7 @@ export class HostSessions {
     const emit = (entry: OutEntry) => {
       if (this.holds(id, e)) this.outbox.append(id, entry);
     };
+    emit({ k: 'spawned' });
     try {
       if (f.log_dir) e.log = openNdjsonLog(f.log_dir, id);
       const rt = this.runtimes.get(f.runtime, f.boot, f.acp_agent);
@@ -67,6 +76,18 @@ export class HostSessions {
         ...(s.redact_seeds ? { redactSeeds: s.redact_seeds } : {}),
         ...(s.launch_credential ? { launchCredential: s.launch_credential } : {}),
         saveNativeId: (nativeId) => emit({ k: 'native_id', native_id: nativeId }),
+        // With no turn queued the daemon sends no seed, and the next turn's own seed is the one to use
+        newTranscriptSegment: async () => {
+          const { id: segmentId, seed } = await this.relay().segment(id, e.lastSeed);
+          return {
+            id: segmentId,
+            prepareSeed: (queued) => {
+              const use = seed ?? queued;
+              if (!use) throw new Error('the new transcript segment has no seed');
+              return use;
+            },
+          };
+        },
         acceptsCallbacks: () => e.current,
         canStartTool: () => e.current && !e.ended && !e.held,
         mode: s.mode,
@@ -84,6 +105,7 @@ export class HostSessions {
         onSeedUncertain: (token) => emit({ k: 'seed', outcome: 'uncertain', token }),
         onEvent: (event) => {
           if (!this.holds(id, e)) return;
+          if (event.type === 'session.started' && !event.subagent && event.sessionId !== id) this.aliases.set(event.sessionId, id);
           // Deltas are already in the native log, and they are most of a turn's frames
           if (event.type !== 'content.delta') e.log?.canonical(event);
           this.outbox.append(id, { k: 'canonical', event });
@@ -108,6 +130,7 @@ export class HostSessions {
     e.turnIds.add(f.turn_id);
     const seed = f.seed ?? e.seed;
     delete e.seed;
+    if (seed) e.lastSeed = seed;
     e.session!.sendTurn({
       text: f.text,
       ...(f.delivery_id ? {
@@ -180,7 +203,8 @@ export class HostSessions {
   }
 
   private finish(id: string, e: Entry): void {
-    if (this.table.get(id) !== e) return;
+    // A retired entry still sits in the table while its kill runs, and must not end the buffer its replacement takes over
+    if (!e.current || this.table.get(id) !== e) return;
     e.ended = true;
     this.outbox.end(id);
     this.dropIfAcked(id);
@@ -191,9 +215,10 @@ export class HostSessions {
     if (!e || this.outbox.has(id)) return;
     e.log?.close();
     this.table.delete(id);
+    for (const [alias, spawned] of this.aliases) if (spawned === id) this.aliases.delete(alias);
   }
 }
 
-function hookDeny(runtime: HookRuntime, reason: string): string {
+export function hookDeny(runtime: HookRuntime, reason: string): string {
   return runtime === 'codex' ? `deny:${reason}` : cursorDeny(reason);
 }

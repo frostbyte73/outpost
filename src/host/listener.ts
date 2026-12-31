@@ -25,8 +25,8 @@ export function log(event: string, fields: Record<string, unknown> = {}): void {
 export function hostServices(runtimeDir: string, warn: (event: string, fields: Record<string, unknown>) => void): HostServices {
   const outbox = new Outbox(warn);
   let relay: Relay | undefined;
-  const sessions = new HostSessions(outbox, new HostRuntimes(runtimeDir, () => relay!), warn);
-  relay = new Relay(outbox, (id) => sessions.owns(id), warn);
+  const sessions = new HostSessions(outbox, new HostRuntimes(runtimeDir, () => relay!), warn, () => relay!);
+  relay = new Relay(outbox, (id) => sessions.owner(id), warn);
   return { outbox, relay, sessions };
 }
 

@@ -64,6 +64,8 @@ export type ServerFrame =
   | { t: 'hook'; call_id: string; runtime: HookRuntime; daemon_auth: string; session_id?: string; body: string };
 
 export type OutEntry =
+  // First entry of each incarnation, so the daemon can tell it from an earlier one still running under the same id
+  | { k: 'spawned' }
   | { k: 'canonical'; event: CanonicalEvent }
   | { k: 'error'; message: string }
   | { k: 'exit'; code: number | null }

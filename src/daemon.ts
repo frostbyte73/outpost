@@ -70,6 +70,7 @@ import { StopHookTracker } from './storage/stop-hook-tracker.js';
 import { UsagePoller, type AccountUsageSnapshot } from './integrations/usage-poller.js';
 import { loadConfig } from './config.js';
 import { HostClient } from './host-client/client.js';
+import { RemoteRuntimes } from './host-client/remote-runtime.js';
 import { loadEnvFile } from './env-file.js';
 import { bootStore, type BootedStore } from './db/lease.js';
 import { runImports } from './db/store.js';
@@ -293,12 +294,13 @@ async function main() {
     outpost: { type: 'http' as const, url: `http://127.0.0.1:${HOOK_PORT}/mcp`, headers: { 'X-Daemon-Auth': secret } },
   };
   let runtimeHost: RuntimeHost | undefined;
+  const daemonHost = config.host ?? tsEnv?.hostname ?? '127.0.0.1';
   const runtime = new ClaudeRuntime({
     host: () => runtimeHost!,
     mcpServers: daemonMcpServers,
     approvalTimeoutMs: APPROVAL_TIMEOUT_MS,
     daemonAuthSecret: secret,
-    daemonHost: config.host ?? tsEnv?.hostname ?? '127.0.0.1',
+    daemonHost,
     hookPort: config.hookPort,
     transcripts: new ClaudeTranscripts(projectsRoot),
   });
@@ -352,9 +354,14 @@ async function main() {
     });
   };
   const acpRuntimes = loadAcpAgents(acpAgentsPath).map(buildAcpRuntime);
-  const runtimes = new RuntimeRegistry(runtime, [codex, cursor, ...acpRuntimes]);
-  const deliverActions = (actionsDir: string) => runtime.deliverActions(actionsDir);
   const runtimeLogDir = join(RUNTIME_DIR, 'runtime-logs');
+  const hostClient = config.sessionHost ? new HostClient({ runtimeDir: RUNTIME_DIR, db: store.db }) : undefined;
+  const remote = hostClient && new RemoteRuntimes({
+    client: hostClient, host: () => runtimeHost!, actionBody: (n) => actionRegistry.getAction(n)?.body, nativeId: nativeIds.read, logDir: runtimeLogDir,
+    boot: { daemon_auth: secret, hook_port: HOOK_PORT, daemon_host: daemonHost, approval_timeout_ms: APPROVAL_TIMEOUT_MS, claude_projects_root: projectsRoot },
+  });
+  const runtimes = new RuntimeRegistry(runtime, [codex, cursor, ...acpRuntimes], remote?.wrap);
+  const deliverActions = (actionsDir: string) => runtime.deliverActions(actionsDir);
   pruneNdjsonLogs(runtimeLogDir, RUNTIME_LOG_MAX_AGE_MS);
   setInterval(() => pruneNdjsonLogs(runtimeLogDir, RUNTIME_LOG_MAX_AGE_MS), 24 * 60 * 60 * 1000).unref();
 
@@ -509,7 +516,8 @@ async function main() {
   const manager: SessionManager = new SessionManager({
     runtimes,
     runtimeRefusal: (id, runtimeId) => engine.sessionRuntimeRefusal(id, runtimeId),
-    runtimeLogDir,
+    // The host writes each session's log from its spawn's log_dir
+    runtimeLogDir: remote ? undefined : runtimeLogDir,
     sessionStore,
     eventLogMaxEvents,
     eventLogMaxAgeMs,
@@ -928,8 +936,12 @@ async function main() {
       });
     },
     onEvalMcp: (path, body) => handleEvalMcp(path, body, { sessions: evalSessions, blob: (ref) => runBlobs.get(ref) }),
-    ...(codex.available ? { onCodexPreTool: (body: string) => codex.handlePreToolUse(body) } : {}),
-    ...(cursor.available ? { onCursorHook: (body: string, session: string | undefined) => cursor.handleHook(body, session) } : {}),
+    ...(codex.available ? {
+      onCodexPreTool: (body: string) => hostClient ? hostClient.hook('codex', secret, undefined, body) : codex.handlePreToolUse(body),
+    } : {}),
+    ...(cursor.available ? {
+      onCursorHook: (body: string, session: string | undefined) => hostClient ? hostClient.hook('cursor', secret, session, body) : cursor.handleHook(body, session),
+    } : {}),
     onMcp: (body, credential) => handleMcpRequest(body, OUTPOST_MCP_TOOLS, {
       submit_plan: async (a) => {
         checkWorkLaunch(credential, a.jobId as string);
@@ -1579,7 +1591,6 @@ async function main() {
   for (const rec of evalStore.pending().sort((a, b) => a.postedAt - b.postedAt)) queueEval(rec);
   evalQueue.start();
 
-  const hostClient = config.sessionHost ? new HostClient({ runtimeDir: RUNTIME_DIR }) : undefined;
   // A restart signals only this process — tsx watch on a file change, launchctl kickstart, a
   // bootout. Unhandled, every Claude child outlived it mid-turn, still holding this run's
   // per-launch secret, and the next run 401'd its hooks (whose PreToolUse misses are not
@@ -1593,13 +1604,14 @@ async function main() {
     shuttingDown = true;
     setTimeout(() => process.exit(0), 8000).unref();
     updater.stop();
-    hostClient?.close();
     evalHalt.abort();
     killOneShots();
     scheduler.stop();
     usagePoller.stop();
     killScripts();
     void manager.closeAll('shutdown').then(async (n) => {
+      // After closeAll, so each session's stop reaches the host
+      hostClient?.close();
       await store.backend.close().catch((err: Error) => console.warn(`[store] close failed: ${err.message}`));
       console.log(`[daemon] ${signal} — closed ${n} session(s), exiting`);
       process.exit(0);

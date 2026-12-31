@@ -5,9 +5,12 @@ import type { OutEntry } from './protocol.js';
 
 const DETACHED: GateDecision = { allow: false, reason: 'Outpost daemon is not attached' };
 
+// No seed when no turn is queued yet: the daemon's next turn carries one
+export interface SegmentAnswer { id: string; seed?: FirstTurnSeed }
+
 type Pending =
   | { kind: 'gate'; resolve: (d: GateDecision) => void }
-  | { kind: 'segment'; resolve: (s: { id: string; seed: FirstTurnSeed }) => void; reject: (e: Error) => void };
+  | { kind: 'segment'; resolve: (s: SegmentAnswer) => void; reject: (e: Error) => void };
 
 // The RuntimeHost runtimes see inside the host: callbacks become outbox entries, gates ask the attached daemon.
 export class Relay implements RuntimeHost {
@@ -15,7 +18,8 @@ export class Relay implements RuntimeHost {
 
   constructor(
     private readonly outbox: Outbox,
-    private readonly owns: (sessionId: string) => boolean,
+    // A runtime reports under its own id after /clear; this maps it back to the spawn's
+    private readonly owner: (sessionId: string) => string | undefined,
     private readonly warn: (event: string, fields: Record<string, unknown>) => void,
   ) {}
 
@@ -29,7 +33,7 @@ export class Relay implements RuntimeHost {
     });
   }
 
-  segment(sessionId: string, queuedSeed?: FirstTurnSeed): Promise<{ id: string; seed: FirstTurnSeed }> {
+  segment(sessionId: string, queuedSeed?: FirstTurnSeed): Promise<SegmentAnswer> {
     const call_id = randomUUID();
     return new Promise((resolve, reject) => {
       this.pending.set(call_id, { kind: 'segment', resolve, reject });
@@ -47,11 +51,11 @@ export class Relay implements RuntimeHost {
     if (p.kind === 'gate') {
       return p.resolve(r.allow === true ? { allow: true } : { allow: false, ...(typeof r.reason === 'string' ? { reason: r.reason } : {}) });
     }
-    const seed = (r.seed && typeof r.seed === 'object' ? r.seed : {}) as Record<string, unknown>;
-    if (typeof r.id !== 'string' || typeof seed.token !== 'string' || typeof seed.block !== 'string') {
-      return p.reject(new Error('malformed segment result'));
+    const seed = r.seed === undefined ? undefined : (r.seed && typeof r.seed === 'object' ? r.seed : {}) as Record<string, unknown>;
+    if (typeof r.id !== 'string' || (seed && (typeof seed.token !== 'string' || typeof seed.block !== 'string'))) {
+      return p.reject(new Error(typeof r.error === 'string' ? r.error : 'malformed segment result'));
     }
-    p.resolve({ id: r.id, seed: { token: seed.token, block: seed.block } });
+    p.resolve({ id: r.id, ...(seed ? { seed: { token: seed.token as string, block: seed.block as string } } : {}) });
   }
 
   // A detach can never answer what's in flight, so every gate denies
@@ -84,7 +88,8 @@ export class Relay implements RuntimeHost {
   }
 
   entry(sessionId: string, e: OutEntry): void {
-    if (this.owns(sessionId)) this.outbox.append(sessionId, e);
+    const owner = this.owner(sessionId);
+    if (owner) this.outbox.append(owner, e);
     else this.warn('relay_dropped', { session_id: sessionId, k: e.k });
   }
 }

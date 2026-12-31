@@ -190,7 +190,7 @@ export class AcpSession implements RuntimeSession {
       }
       if (!this.nativeId) {
         if (this.s.mode === 'resume' && this.s.newTranscriptSegment) {
-          const { id, prepareSeed } = this.s.newTranscriptSegment();
+          const { id, prepareSeed } = await this.s.newTranscriptSegment();
           this.s.transcriptId = id;
           this.prepareRestartSeed = prepareSeed;
         }

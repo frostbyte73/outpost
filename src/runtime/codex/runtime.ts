@@ -273,7 +273,7 @@ class CodexSession implements RuntimeSession {
         started = await server.request<ThreadStartResult>('thread/resume', { threadId: native, ...params });
       } catch (error) {
         if (!this.s.newTranscriptSegment || !/(thread|rollout).*(not found|does not exist|no such file)/i.test((error as Error).message)) throw error;
-        const { id, prepareSeed } = this.s.newTranscriptSegment();
+        const { id, prepareSeed } = await this.s.newTranscriptSegment();
         this.s.transcriptId = id;
         this.s.mode = 'new';
         this.prepareRestartSeed = prepareSeed;
