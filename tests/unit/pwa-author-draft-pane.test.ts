@@ -5,6 +5,8 @@ vi.mock('../../src/pwa/state/work.js', () => ({
   work: {
     approveAuthorDraft: vi.fn(async () => { throw Object.assign(new Error('x'), { reason: 'draft v3 is newer — review it first' }); }),
     loadOne: vi.fn(async () => undefined),
+    get: () => ({ byId: new Map() }),
+    forBackend: () => null,
   },
 }));
 

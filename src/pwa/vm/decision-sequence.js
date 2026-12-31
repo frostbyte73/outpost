@@ -46,21 +46,31 @@ export function markLabel(mark) {
   }
 }
 
-// Each stage submit carries only its own decisions, so a stage is one draft version among the items
-export function stageNumber(items, item) {
-  const versions = [...new Set(items.map((i) => i.draftVersion))].sort((a, b) => a - b);
-  return versions.indexOf(item.draftVersion) + 1;
+// A step's own conversational draft sequence, among the job's
+export function sequenceFor(byJob, jobId, stepId) {
+  return (byJob.get(jobId) ?? []).find((q) => q.draftKind === 'author_draft' && q.stepId === stepId) ?? null;
 }
 
-export function sequenceView(seq, { pending = new Map(), details = new Map(), now = Date.now(), skewMs = 0, afterId } = {}) {
+function markShape(item, cur) {
+  if (item === cur && isDecidable(item)) return 'current';
+  if (isAccepted(item)) return 'accepted';
+  if (item.state === 'rejected' || item.state === 'reopened') return item.state;
+  return 'open';
+}
+
+// `working` is the session's own view of a turn, which runs ahead of the snapshot's `busy`
+export function sequenceView(seq, { pending = new Map(), details = new Map(), now = Date.now(), skewMs = 0, afterId, working = false } = {}) {
   const items = effectiveItems(seq.items, pending, skewMs).filter((i) => i.state !== 'dropped');
   const cur = currentItem(items, afterId);
   const serverNow = now + skewMs;
   const countdown = (until) => (until !== undefined && until > serverNow ? { msLeft: until - serverNow } : null);
+  const busy = seq.busy || working;
+  const author = AUTHOR[seq.draftKind] ?? 'the author';
 
   const undoable = items.filter((i) => i.state === 'accepted' && i.undoUntil > serverNow).sort((a, b) => b.undoUntil - a.undoUntil)[0];
   const complete = items.length > 0 && items.every(isAccepted);
-  const queued = items.some((i) => i.queued || (seq.busy && pending.get(i.id)?.verdict === 'reject'));
+  const queued = items.some((i) => i.queued || pending.get(i.id)?.queued);
+  const unconfirmed = items.some((i) => pending.get(i.id)?.version === i.version);
   const detail = cur && details.get(`${cur.id}@${cur.version}`);
 
   return {
@@ -70,15 +80,21 @@ export function sequenceView(seq, { pending = new Map(), details = new Map(), no
     item: cur && (detail ? { ...cur, refs: detail.refs } : cur),
     needsDetail: !!cur && !detail && cur.id !== seq.currentItemId,
     mark: cur ? markLabel(cur.mark) : null,
-    stageLabel: seq.stage && cur ? `stage ${stageNumber(items, cur)}` : null,
-    queuedLabel: queued ? `Sent when ${AUTHOR[seq.draftKind] ?? 'the author'} is free` : null,
+    // Each stage submit carries only its own decisions, so the sequence can't say which stage it is
+    stageLabel: seq.stage && cur ? 'stage' : null,
+    queuedLabel: queued ? `Sent when ${author} is free` : null,
     undo: undoable ? { itemId: undoable.id, msLeft: undoable.undoUntil - serverNow } : null,
-    apply: complete ? countdown(seq.applyAt) : null,
+    apply: complete && !busy ? countdown(seq.applyAt) : null,
+    // With no live applyAt (none at this version, or the applier's approve was refused) only Approve finishes it; a stage moves on by itself
+    approve: complete && !(seq.applyAt > serverNow) && !unconfirmed && !seq.declined && !seq.stage,
     // The daemon refuses every verdict while a Decline stands, even one past its undo window
     canDecide: !seq.declined,
-    canDecline: !seq.declined && !seq.selfApproving && !seq.busy,
+    canDecline: !seq.declined && !seq.selfApproving && !busy,
     declineUndo: countdown(seq.declineUndoUntil),
     waitingOnAuthor: !items.some(isDecidable) && items.some((i) => i.state === 'rejected'),
     complete,
+    author,
+    version: seq.version,
+    marks: items.map((i) => ({ id: i.id, position: items.indexOf(i) + 1, shape: markShape(i, cur) })),
   };
 }

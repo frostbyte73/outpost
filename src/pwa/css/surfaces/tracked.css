@@ -856,6 +856,150 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
 }
 /* Inline beside Approve, so it drops the block margin it carries elsewhere. */
 .ad-foot > .work-error { margin: 0 auto 0 0; padding: var(--gap-1) var(--gap-2); overflow-wrap: anywhere; }
+.ad-foot > [hidden], .ad-whole-toggle[hidden] { display: none; }
+
+/* Only one of the card and the draft scrolls at a time, so the composer under the pane stays on screen. */
+.ad-pane.has-sequence:not(.is-whole) .ad-draft { display: none; }
+.ad-pane.is-whole :is(.dc-body, .dc-thread) { display: none; }
+.ad-draft { display: flex; flex-direction: column; gap: var(--gap-2); min-width: 0; }
+.ad-whole-toggle { align-self: flex-start; }
+.ad-whole-toggle[aria-expanded="true"] { box-shadow: 0 0 0 1px var(--accent); }
+
+.dc-mount:empty { display: none; }
+.dc-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-2);
+  min-width: 0;
+  padding-top: var(--gap-3);
+  border-top: 1px solid var(--line-soft);
+}
+.dc-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gap-1) var(--gap-2); min-width: 0; }
+.dc-label { font-size: 12px; color: var(--text-mute); font-variant-numeric: tabular-nums; }
+.dc-mark-tag {
+  font-size: 11px;
+  padding: 0 var(--gap-2);
+  border-radius: var(--r-pill);
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.dc-by { margin-left: auto; font-size: 12px; color: var(--text-dim); }
+
+.dc-marks { display: flex; flex-wrap: wrap; gap: var(--gap-1); }
+.dc-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--text-dim);
+}
+.dc-mark.is-accepted { background: var(--text-mute); border-color: var(--text-mute); }
+.dc-mark.is-current { border: 2px solid var(--accent); }
+.dc-mark.is-rejected { border-color: var(--danger); background: var(--danger-soft); }
+.dc-mark.is-reopened { border-color: var(--warn); }
+.dc-mark.is-reopened::after { content: ''; width: 4px; height: 4px; border-radius: var(--r-pill); background: var(--warn); }
+
+.dc-reason { margin: 0; font-size: 13px; color: var(--warn); overflow-wrap: anywhere; }
+.dc-title { margin: 0; font-family: var(--font-display); font-size: 18px; font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
+
+/* decision-card.js trims the window to the last whole section; the edge and the fade say there is more. */
+.dc-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-3);
+  max-height: min(45vh, 28rem);
+  overflow: auto;
+  min-width: 0;
+  overflow-wrap: break-word;
+  padding-bottom: var(--gap-2);
+  border-bottom: 1px solid var(--line-soft);
+}
+/* The thread and an open reason box take their room from the body, so the card's total stays one window. */
+.dc-card.has-thread .dc-body, .dc-card.has-field .dc-body { max-height: min(25vh, 14rem); }
+.dc-card.has-thread.has-field :is(.dc-body, .dc-thread) { max-height: min(15vh, 8rem); }
+/* The last pixel stays opaque so the fade never takes the hairline with it. */
+.dc-body.is-overflowing { mask-image: linear-gradient(to bottom, var(--text) calc(100% - var(--gap-3) - 1px), transparent calc(100% - 1px), var(--text) calc(100% - 1px)); }
+.dc-thread { max-height: min(25vh, 14rem); overflow: auto; }
+.dc-thread, .dc-field { padding-top: var(--gap-3); border-top: 1px solid var(--line-soft); }
+.dc-body + .dc-thread, .dc-body + .dc-field { border-top: 0; }
+.dc-sec { display: flex; flex-direction: column; gap: var(--gap-1); min-width: 0; }
+.dc-choice, .dc-text { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text); white-space: pre-wrap; }
+.dc-text { font-size: 13px; color: var(--text-mute); }
+.dc-was { margin: 0; font-size: 12px; color: var(--text-dim); }
+.dc-alts { margin: 0; padding-left: var(--gap-4); display: flex; flex-direction: column; gap: var(--gap-1); font-size: 13px; }
+.dc-alt { color: var(--text); }
+.dc-why { margin: 0; font-size: 13px; color: var(--text-mute); }
+.dc-ref { display: flex; flex-direction: column; gap: var(--gap-1); min-width: 0; padding-left: var(--gap-2); border-left: 2px solid var(--line-soft); }
+.dc-where { font-family: var(--font-mono); font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
+.dc-ref > .md-body { font-size: 13px; }
+.dc-ref > .md-body :is(h1, h2, h3, h4) { margin: 0 0 var(--gap-1); font-size: 13px; font-weight: 600; }
+.dc-ref > .md-pre { margin: 0; }
+.dc-ref > .md-pre code { white-space: pre-wrap; }
+.dc-body > .o-btn { align-self: flex-start; }
+
+.dc-msgs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--gap-2); }
+.dc-msg { display: flex; flex-direction: column; gap: var(--gap-1); }
+.dc-who { font-size: 12px; font-weight: 600; color: var(--text-dim); }
+
+.dc-field { display: flex; flex-direction: column; gap: var(--gap-2); }
+.dc-input {
+  width: 100%;
+  min-height: 72px;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: var(--gap-2);
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+.dc-input:focus { outline: none; border-color: var(--accent); }
+.dc-input::placeholder { color: var(--text-dim); }
+
+.dc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gap-2); }
+.dc-actions .o-kbd { padding: 0 var(--gap-1); background: transparent; color: inherit; opacity: 0.7; }
+.dc-spacer { flex: 1; }
+.dc-hint { margin-right: auto; font-size: 12px; color: var(--text-dim); }
+.dc-note { margin: 0; font-size: 12px; color: var(--text-dim); }
+.dc-card > .work-error { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 420px) {
+  .dc-spacer { flex-basis: 100%; height: 0; }
+  .dc-hint { flex-basis: 100%; }
+}
+
+.dc-toast {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-2);
+  padding: var(--gap-2) var(--gap-3);
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg-elev);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+}
+.dc-secs { font-size: 12px; color: var(--text-dim); font-variant-numeric: tabular-nums; }
+.dc-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: dc-drain linear forwards;
+}
+@keyframes dc-drain { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) { .dc-bar { animation: none; } }
 
 /* Project drafts (project-draft-panels.js): story map, changes, checklist. Neutral by default;
    warn marks only what is the user's move — an upstream change to read, a blocker to clear. */

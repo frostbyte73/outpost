@@ -8,6 +8,7 @@ import { diagram } from './finding.js';
 import { escapeHtml } from '../../util.js';
 import { apiUrl } from '../../net/backend.js';
 import { bindMockups, changesHtml, checklistHtml, triggersHtml, mockupsHtml, storyMapHtml } from './project-draft-panels.js';
+import { mountDecisionCard, toggleWhole } from './decision-card.js';
 
 // UI mode, not job state: which tab is open and the last refusal both outlive the repaint a
 // draft or a refetch triggers.
@@ -102,8 +103,12 @@ export function authorDraftPaneHtml(view, ids) {
       ${view.summary ? `<span class="ad-summary">${escapeHtml(view.summary)}</span>` : ''}
     </div>
     ${view.version == null ? '<div class="ad-empty">Claude posts a draft here once it has one. Reply in the conversation meanwhile.</div>' : ''}
-    ${strip}
-    ${panels}
+    ${ids.settled || view.version == null ? '' : `<div class="dc-mount"></div>
+      <button type="button" class="o-chip ad-whole-toggle" data-ad-whole aria-expanded="false" hidden><span>Whole draft</span></button>`}
+    <div class="ad-draft">
+      ${strip}
+      ${panels}
+    </div>
     <div class="ad-foot">
       ${refusal ? `<span class="work-error" role="alert">${escapeHtml(refusal)}</span>` : ''}
       ${approveHtml(view, ids)}
@@ -155,6 +160,12 @@ export function bindAuthorDraftPane(root, jobId, stepId) {
     b.addEventListener('click', (e) => { e.stopPropagation(); selectTab(pane, k, b.getAttribute('data-ad-tab')); });
   });
   bindMockups(pane);
+  const mount = pane.querySelector('.dc-mount');
+  if (mount) mountDecisionCard(mount, { jobId, stepId });
+  pane.querySelector('[data-ad-whole]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleWhole(jobId, stepId);
+  });
   pane.querySelector('[data-author-draft="approve"]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     void approve(pane, e.currentTarget, jobId, stepId);

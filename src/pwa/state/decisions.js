@@ -91,8 +91,8 @@ function createDecisionsStore(backend) {
   if (jobs) ingest(jobs.get());
   const unsub = jobs?.subscribe(ingest);
 
-  function markPending(jobId, itemId, verdict, version) {
-    store.set((s) => ({ ...s, pending: new Map(s.pending).set(itemId, { jobId, verdict, version, at: Date.now() }) }));
+  function markPending(jobId, itemId, verdict, version, queued = false) {
+    store.set((s) => ({ ...s, pending: new Map(s.pending).set(itemId, { jobId, verdict, version, queued, at: Date.now() }) }));
   }
 
   function clearPending(itemId) {
@@ -124,8 +124,9 @@ function createDecisionsStore(backend) {
       return item;
     },
     // The response carries raw store rows, so the pending verdict stays until decisions_changed confirms it
-    async decide(jobId, stepId, item, body) {
-      if (body.verdict !== 'ask') markPending(jobId, item.id, body.verdict, item.version);
+    // `busy` is the author's state at the click, which is what decides whether a Reject waits
+    async decide(jobId, stepId, item, body, { busy = false } = {}) {
+      if (body.verdict !== 'ask') markPending(jobId, item.id, body.verdict, item.version, busy && body.verdict === 'reject');
       try {
         return await api.decideItem(jobId, stepId, item.id, body);
       } catch (e) {

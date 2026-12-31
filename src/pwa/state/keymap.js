@@ -62,7 +62,7 @@ function conflictFor(combo, id) {
 function validate(id, combo) {
   const surface = SURFACE_BY_ID[id];
   // Only surfaces whose handler ignores keys while typing may take a bare key.
-  if (surface !== 'diff' && surface !== 'cockpit' && !hasModifier(combo)) return { ok: false, reason: 'modifier' };
+  if (!['diff', 'cockpit', 'decision'].includes(surface) && !hasModifier(combo)) return { ok: false, reason: 'modifier' };
   if (isReserved(combo)) return { ok: false, reason: 'reserved' };
   const conflictId = conflictFor(combo, id);
   if (conflictId) return { ok: false, reason: 'conflict', conflictId };

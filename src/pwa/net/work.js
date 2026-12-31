@@ -21,6 +21,7 @@ const stepPath = (id, stepId) => `${jobPath(id)}/steps/${encodeURIComponent(step
 const draftPath = (id, stepId, draftId) => `${stepPath(id, stepId)}/drafts/${encodeURIComponent(draftId)}`;
 // A plan's decisions belong to the job, not a step
 const decisionPath = (id, stepId, itemId) => `${stepId ? stepPath(id, stepId) : jobPath(id)}/decisions/${encodeURIComponent(itemId)}`;
+const sequencePath = (id, stepId, seqId) => `${stepId ? stepPath(id, stepId) : jobPath(id)}/decision-sequences/${encodeURIComponent(seqId)}`;
 
 // Without a backend, every call targets whichever backend is active when it's made.
 export function createWorkApi(backend) {
@@ -35,6 +36,9 @@ export function createWorkApi(backend) {
     getPrPatches(id, stepId)         { return req(`${stepPath(id, stepId)}/pr-patches`); },
     getDecisionItem(id, stepId, itemId)    { return req(decisionPath(id, stepId, itemId)); },
     decideItem(id, stepId, itemId, body)   { return req(decisionPath(id, stepId, itemId), { method: 'POST', body: JSON.stringify(body) }); },
+    getDecisionThread(id, stepId, itemId)  { return req(`${decisionPath(id, stepId, itemId)}/thread`); },
+    // Decline the whole draft, or undo that decline: `{ verdict: 'decline' | 'undo', version, reason? }`
+    decideSequence(id, stepId, seqId, body) { return req(sequencePath(id, stepId, seqId), { method: 'POST', body: JSON.stringify(body) }); },
     createJob(body)                  { return req('/jobs', { method: 'POST', body: JSON.stringify(body) }); },
     setJobRuntime(id, runtime)       { return req(`${jobPath(id)}/runtime`, { method: 'PUT', body: JSON.stringify({ runtime }) }); },
     promoteFromSession(sessionId)    { return req(`/jobs/from-session/${encodeURIComponent(sessionId)}`, { method: 'POST', body: '{}' }); },

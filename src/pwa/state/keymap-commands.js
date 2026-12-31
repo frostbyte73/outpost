@@ -45,6 +45,10 @@ export const KEYMAP_COMMANDS = [
   { id: 'cockpit.collapse', surface: 'cockpit', label: 'Collapse', description: 'Leave the message box, or collapse the open row.', defaultBinding: 'escape' },
   { id: 'cockpit.nextNeedsYou', surface: 'cockpit', label: 'Next that needs you', description: 'Jump to the next row waiting on you.', defaultBinding: 'n' },
   { id: 'cockpit.pin', surface: 'cockpit', label: 'Pin / unpin', description: 'Pin the highlighted row, or unpin it.', defaultBinding: 'p' },
+  { id: 'decision.accept', surface: 'decision', label: 'Accept decision', description: 'Accept the decision the card shows.', defaultBinding: 'a' },
+  { id: 'decision.reject', surface: 'decision', label: 'Reject decision', description: 'Open the reason box to reject the decision.', defaultBinding: 'x' },
+  { id: 'decision.ask', surface: 'decision', label: 'Ask about decision', description: 'Open the box to ask about the decision.', defaultBinding: 'q' },
+  { id: 'decision.undo', surface: 'decision', label: 'Undo', description: 'Undo the last accept or decline within 5 s.', defaultBinding: 'u' },
 ];
 
 export const DEFAULT_BINDINGS = Object.fromEntries(

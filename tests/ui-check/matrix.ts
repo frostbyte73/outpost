@@ -2,22 +2,26 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
-import { chromium, type Browser, type Page, type Route, type WebSocketRoute } from '@playwright/test';
+import { chromium, type Browser, type BrowserContext, type Page, type Route, type WebSocketRoute } from '@playwright/test';
 import { resolveOutputPath, writePngAtomic } from '../../src/permissions/screenshot/capture.mjs';
 import { startDaemon, type DaemonHandle } from '../e2e/harness/daemon.js';
 import { click, DESKTOP_SURFACES, FIRST_ROW, HarnessError, MOBILE_TABS, overflowScan } from './rendered.js';
-import { seedOpts } from './seed.js';
+import { DECISION_JOB, DECISION_STATES, DECISION_THREAD, decisionSnapshot, seedOpts, type DecisionState } from './seed.js';
 
 const STATES = ['empty', 'loading', 'error', 'long-text'] as const;
 const VIEWPORTS = [{ width: 375, height: 812 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }];
 const SCHEMES = ['light', 'dark'] as const;
-const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--peer | --peer-offline] [--json]';
+const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--peer | --peer-offline] [--decisions] [--json]';
 
-type State = (typeof STATES)[number];
+type State = (typeof STATES)[number] | DecisionState;
 // `open`: a selector clicked after navigation, for an overlay only reachable from inside a surface.
 // `peer`: register a second seeded daemon as another backend, so the workspace rail and switcher render.
 // `peerOffline`: boot into the peer's workspace, then drop its sockets so it goes read-only.
-type Args = { surface: string; detail: boolean; open: string; json: boolean; peer: boolean; peerOffline: boolean };
+// `decisions`: Tracked's conversational step with a decision sequence, in DECISION_STATES instead of STATES.
+type Args = { surface: string; detail: boolean; open: string; json: boolean; peer: boolean; peerOffline: boolean; decisions: boolean };
+
+const statesFor = (args: Args): readonly State[] => (args.decisions ? DECISION_STATES : STATES);
+const isDecisionState = (s: State): s is DecisionState => (DECISION_STATES as readonly string[]).includes(s);
 type Scheme = (typeof SCHEMES)[number];
 type Raw = { rule: string; locator: string; detail: string };
 
@@ -48,6 +52,7 @@ function parseArgs(argv: string[]): Args {
   let json = false;
   let peer = false;
   let peerOffline = false;
+  let decisions = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--surface') surface = argv[++i] ?? '';
@@ -56,11 +61,13 @@ function parseArgs(argv: string[]): Args {
     else if (a === '--json') json = true;
     else if (a === '--peer') peer = true;
     else if (a === '--peer-offline') { peer = true; peerOffline = true; }
+    else if (a === '--decisions') decisions = true;
     else throw new UsageError(`unknown argument ${a}`);
   }
   if (!DESKTOP_SURFACES.includes(surface)) throw new UsageError(surface ? `unknown surface ${surface}` : '--surface is required');
   if (argv.includes('--open') && (!open || open.startsWith('--'))) throw new UsageError('--open needs a selector');
-  return { surface, detail, open, json, peer, peerOffline };
+  if (decisions && surface !== 'tracked') throw new UsageError('--decisions needs --surface tracked');
+  return { surface, detail: detail || decisions, open, json, peer, peerOffline, decisions };
 }
 
 // Runs in the page. Line boxes, not the bounding box: a wrapped inline's bounding box covers its neighbours.
@@ -113,7 +120,48 @@ function fontScan(): { used: string[]; allowed: string[] } {
   return { used: [...used].sort(), allowed: [...new Set(allowed)] };
 }
 
-async function navigate(page: Page, surface: string, detail: boolean): Promise<string | undefined> {
+// The sequence rides the job snapshot, so it's added to the daemon's own job list rather than seeded in its store
+async function routeDecisions(context: BrowserContext, state: DecisionState): Promise<void> {
+  const add = (j: { id?: string } | undefined) => (j?.id === DECISION_JOB ? { ...j, decisions: decisionSnapshot(state) } : j);
+  await context.route(/\/api\/work\/jobs(\/[\w.-]+)?(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    const res = await route.fetch();
+    const body = await res.json();
+    await route.fulfill({ response: res, json: Array.isArray(body?.jobs) ? { ...body, jobs: body.jobs.map(add) } : { ...body, job: add(body?.job) } });
+  });
+  await context.route('**/decisions/*/thread', (route) => route.fulfill({ json: { itemId: 'd3', messages: DECISION_THREAD } }));
+  const items = decisionSnapshot(state).sequences[0]!.items;
+  await context.route(/\/decisions\/[\w-]+$/, (route) => {
+    if (route.request().method() === 'POST') return route.fulfill({ json: {} });
+    const item = items.find((i) => route.request().url().endsWith(`/decisions/${i.id}`));
+    return item ? route.fulfill({ json: { item } }) : route.fallback();
+  });
+}
+
+// What each decision state does once the card is on screen
+async function decisionInteraction(page: Page, state: DecisionState): Promise<string | undefined> {
+  const card = page.locator('.dc-card').locator('visible=true').first();
+  try {
+    await card.waitFor({ timeout: 5000 });
+  } catch {
+    return 'no decision card';
+  }
+  if (state === 'accepted') {
+    await card.focus();
+    await page.keyboard.press('a');
+    await page.locator('.dc-toast').first().waitFor({ timeout: 3000 }).catch(() => {});
+  } else if (state === 'reject-open') {
+    await card.locator('[data-dc="reject"]').click();
+    await page.keyboard.type('Tablets come out at the reservoir sites.');
+  } else if (state === 'ask') {
+    await page.locator('.dc-msg').first().waitFor({ timeout: 3000 }).catch(() => {});
+  }
+  // At 375 the card starts below the fold; wider, scrolling would tuck its head under the sticky job header
+  await card.evaluate((el) => { if (el.getBoundingClientRect().top > innerHeight * 0.6) el.scrollIntoView({ block: 'start' }); });
+  return undefined;
+}
+
+async function navigate(page: Page, surface: string, detail: boolean, decisions = false): Promise<string | undefined> {
   const mobile = (await page.locator('.m-tab').count()) > 0;
   if (mobile) {
     if (MOBILE_TABS.includes(surface)) await click(page, `.m-tab[data-tab="${surface}"]`);
@@ -126,7 +174,9 @@ async function navigate(page: Page, surface: string, detail: boolean): Promise<s
   }
   if (!detail) return undefined;
   // Mobile lists aren't inside .o-frame-list; :visible skips the More screen's rows left in the DOM.
-  const row = page.locator(mobile ? '.o-row:visible, .settings-nav-item:visible' : FIRST_ROW).first();
+  const row = decisions
+    ? page.locator(`[data-job-id="${DECISION_JOB}"]`).locator('visible=true').first()
+    : page.locator(mobile ? '.o-row:visible, .settings-nav-item:visible' : FIRST_ROW).first();
   if (!(await row.count())) return 'no row for --detail';
   await row.click();
   return undefined;
@@ -178,6 +228,7 @@ async function captureCell(
     await context.route('**/api/**', (route) => route.fulfill({ status: 500, body: 'error' }));
     await context.routeWebSocket(/.*/, (ws) => ws.close());
   }
+  if (isDecisionState(state)) await routeDecisions(context, state);
   const page = await context.newPage();
   const consoleErrors: string[] = [];
   page.on('console', (m) => {
@@ -189,7 +240,8 @@ async function captureCell(
   try {
     if (!settlesOffline) await setDaemonMode(baseUrl, scheme);
     await page.goto(baseUrl, { waitUntil: settlesOffline ? 'domcontentloaded' : 'networkidle' });
-    cell.error = await navigate(page, args.surface, args.detail);
+    cell.error = await navigate(page, args.surface, args.detail, args.decisions);
+    if (isDecisionState(state) && !cell.error) cell.error = await decisionInteraction(page, state);
     if (args.open && !cell.error) {
       // The detail pane paints its transcript after the row click resolves, so wait for the target rather than count it.
       const target = page.locator(args.open).locator('visible=true').first();
@@ -246,7 +298,7 @@ async function stopDaemon(daemon: DaemonHandle | undefined): Promise<void> {
 }
 
 async function captureState(browser: Browser, dir: string, args: Args, state: State): Promise<Cell[]> {
-  const variant = state === 'empty' ? 'empty' : state === 'long-text' ? 'long-text' : 'default';
+  const variant = isDecisionState(state) ? 'decisions' : state === 'empty' ? 'empty' : state === 'long-text' ? 'long-text' : 'default';
   const seed = seedOpts(variant);
   const peerSeed = args.peer ? seedOpts(variant) : undefined;
   let daemon: DaemonHandle | undefined;
@@ -281,9 +333,9 @@ function gitHead(): string {
   }
 }
 
-function markdown(m: { surface: string; detail: boolean; open: string; head: string; worktree: string; cells: Cell[] }): string {
+function markdown(m: { surface: string; detail: boolean; open: string; head: string; worktree: string; cells: Cell[]; states: readonly State[] }): string {
   const out = [`# ui:matrix — ${m.surface}${m.detail ? ' detail' : ''}${m.open ? ` open ${m.open}` : ''}`, '', `worktree ${m.worktree} · head ${m.head} · ${new Date().toISOString()}`];
-  for (const state of STATES) {
+  for (const state of m.states) {
     out.push('', `## ${state}`, '');
     for (const c of m.cells.filter((x) => x.state === state)) {
       out.push(c.shot ? `![${c.id} — ${c.state} ${c.width} ${c.scheme}](/api/screenshots/${c.shot})` : `\`${c.id}\`: ${c.error}`);
@@ -322,13 +374,14 @@ async function main(): Promise<number> {
   }
   const cells: Cell[] = [];
   try {
-    for (const state of STATES) cells.push(...await captureState(browser, dir, args, state));
+    for (const state of statesFor(args)) cells.push(...await captureState(browser, dir, args, state));
   } finally {
     await browser.close();
   }
   const manifest = { surface: args.surface, detail: args.detail, open: args.open, head: gitHead(), worktree: process.cwd(), cells };
+  const md = markdown({ ...manifest, states: statesFor(args) });
   // One capture serves both readers: the manifest for code.review-visual, the markdown for the gate.
-  console.log(args.json ? JSON.stringify({ ...manifest, markdown: markdown(manifest) }, null, 2) : markdown(manifest));
+  console.log(args.json ? JSON.stringify({ ...manifest, markdown: md }, null, 2) : md);
   return cells.every((c) => c.shot) ? 0 : 1;
 }
 

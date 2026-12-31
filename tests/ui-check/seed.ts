@@ -7,7 +7,12 @@ import type { StartDaemonOpts } from '../e2e/harness/daemon.js';
 
 const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'e2e', 'fixtures');
 
-export type SeedVariant = 'default' | 'empty' | 'long-text';
+export type SeedVariant = 'default' | 'empty' | 'long-text' | 'decisions';
+
+export const DECISION_JOB = 'uic-job-dec';
+export const DECISION_STEP = 'uic-step-dec';
+export const DECISION_STATES = ['opened', 'accepted', 'reject-open', 'ask', 'reopened', 'staged'] as const;
+export type DecisionState = (typeof DECISION_STATES)[number];
 
 // Long enough to wrap twice at 1440, with one unbroken token that can only ellipsize or overflow.
 const LONG_TITLE = 'Stop the mergeable flag flapping between UNKNOWN and MERGEABLE while CI reruns after a force-push, and keep the cockpit row from reordering every time the watcher polls the pull request again';
@@ -62,7 +67,7 @@ export function seedOpts(variant: SeedVariant = 'default'): { opts: StartDaemonO
     opts: {
       fixturePath: join(FIXTURES, 'simple-text-response.jsonl'),
       initialProjects: [{ cwd: repo, sessions: [{ id: '77777777-7777-7777-7777-777777777777', jsonl }] }],
-      initialJobs: [job],
+      initialJobs: variant === 'decisions' ? [job, decisionJob(repo, now)] : [job],
       localhostOnly: true,
       extraEnv: { HOME: home },
     },
@@ -72,6 +77,86 @@ export function seedOpts(variant: SeedVariant = 'default'): { opts: StartDaemonO
     },
   };
 }
+
+const BRIEF_MD = `# Field notes
+
+## Audience
+
+Volunteer surveyors logging bird counts on a phone, often offline, one hand on binoculars.
+
+## Appetite
+
+Two weeks. Counting and sync only; no maps.
+`;
+
+function decisionJob(repo: string, now: number) {
+  const draft = {
+    summary: 'Brief and features for Field notes',
+    files: [
+      { path: 'docs/projects/field-notes/brief.md', content: BRIEF_MD },
+      { path: 'docs/projects/field-notes/features.json', content: JSON.stringify({ features: [{ id: 'F1', category: 'core', description: 'Log a count offline', steps: ['open', 'tap +', 'sync later'] }] }) },
+    ],
+  };
+  return {
+    id: DECISION_JOB, source: 'manual', title: 'Plan Field notes', description: '', state: 'executing',
+    steps: [{
+      id: DECISION_STEP, type: 'action', action: 'project.plan', title: 'Plan the project', description: '',
+      goal: 'g', inputs: {}, state: 'waiting', workspace: { kind: 'readonly', repoCwd: repo },
+      sessionId: '77777777-7777-7777-7777-777777777777', conversational: true,
+      authorDraft: { version: 2, output: JSON.stringify(draft), at: now },
+      createdAt: now, updatedAt: now,
+    }],
+    createdAt: now, updatedAt: now,
+  };
+}
+
+const DECISIONS = [
+  { title: 'Offline first, sync when a signal returns', choice: 'Store every count on the phone and sync in the background once online.',
+    alternatives: [{ option: 'Online only', whyNot: 'Surveyors are out of signal for most of a count.' }, { option: 'Manual export', whyNot: 'Counts get lost between the field and the desk.' }],
+    reasoning: 'The brief puts surveyors offline with one free hand, so nothing can wait on the network.' },
+  { title: 'Phone first, one-handed', choice: 'Design every screen for one thumb on a 375 px phone.',
+    alternatives: [{ option: 'Tablet layout', whyNot: 'Nobody carries one into a hide.' }],
+    reasoning: 'The audience holds binoculars in the other hand.' },
+  { title: 'Counts are tallies, not forms', choice: 'Tapping a species adds one; a long press opens the count to correct it.',
+    alternatives: [{ option: 'A form per sighting', whyNot: 'Too slow while a flock is in view.' }, { option: 'Voice entry', whyNot: 'Disturbs the birds and fails in wind.' }],
+    reasoning: 'A survey is hundreds of quick increments; correction is rare and can cost a second gesture.' },
+  { title: 'No maps in the first release', choice: 'Record the site by name and leave maps out.',
+    noAlternative: 'The brief sets a two-week appetite and names maps as a no-go.',
+    reasoning: 'Maps are the riskiest part of the stack and nothing in the first milestone needs them.' },
+  { title: 'Species list ships with the app', choice: 'Bundle the regional checklist and update it with each release.',
+    alternatives: [{ option: 'Fetch it on first launch', whyNot: 'First launch is often already in the field.' }],
+    reasoning: 'Offline first applies to reference data too.' },
+  { title: 'Conflicts keep both counts', choice: 'When two phones edit one count, keep both and ask at the desk.',
+    alternatives: [{ option: 'Last write wins', whyNot: 'Silently drops a surveyor’s tally.' }],
+    reasoning: 'Lost counts are the failure the brief is about.' },
+];
+
+// A six-decision project.plan sequence at decision 3, varied per state
+export function decisionSnapshot(state: DecisionState) {
+  const items = DECISIONS.map((d, i) => ({
+    id: `d${i + 1}`, authorId: `dec-${i + 1}`, position: i + 1, version: 1, draftVersion: 2,
+    ...d, dependsOn: i === 2 ? ['dec-2'] : [], renderAs: 'text',
+    state: i < 2 ? 'accepted' : 'open',
+    refs: i === 2 ? [{ ref: 'docs/projects/field-notes/brief.md#audience', path: 'docs/projects/field-notes/brief.md', line: 3, text: BRIEF_MD.split('\n').slice(2, 6).join('\n') }]
+      : [{ ref: 'docs/projects/field-notes/brief.md#audience', path: 'docs/projects/field-notes/brief.md', line: 3 }],
+  })) as Record<string, unknown>[];
+  if (state === 'ask') items[2]!.lastMessageAt = Date.now() - 60_000;
+  if (state === 'reopened') {
+    Object.assign(items[1]!, { state: 'rejected', stateReason: 'Tablets do come out at the reservoir sites.' });
+    Object.assign(items[2]!, { state: 'reopened', stateReason: 'Reopened: it depends on decision 2, which you rejected.', mark: { kind: 'reopened', dependsOnPosition: 2 } });
+    Object.assign(items[4]!, { state: 'reopened', stateReason: 'Changed without notice', mark: { kind: 'changed' } });
+  }
+  const sequence = {
+    id: 'uic-seq-1', draftKind: 'author_draft', draftRef: `${DECISION_JOB}:${DECISION_STEP}`, stepId: DECISION_STEP, version: 2,
+    stage: state === 'staged', busy: false, selfApproving: false, declined: false, currentItemId: 'd3', items,
+  };
+  return { asOf: Date.now(), sequences: [sequence] };
+}
+
+export const DECISION_THREAD = [
+  { id: 'm1', itemId: 'd3', role: 'you', text: 'Does a long press work with gloves on?', at: Date.now() - 120_000, status: 'sent' },
+  { id: 'm2', itemId: 'd3', role: 'author', text: 'Mostly not with thick gloves. A small −1 under each tally would cover that without a second gesture.', at: Date.now() - 60_000 },
+];
 
 const PLAN_MD = `# Watcher plan
 
