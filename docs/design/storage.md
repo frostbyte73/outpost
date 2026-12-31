@@ -1,6 +1,6 @@
 # Storage: typed SQLite tables behind one synchronous store
 
-Every durable record has moved out of JSON files under `~/.outpost/` and into `outpost.db`, apart from the three in D14. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), the runtime permission groups, allowlists and approval modes (D11), the integration stores (D12), and pending approvals (D13) have moved, each behind its existing interface.
+Every durable record has moved out of JSON files under `~/.outpost/` and into `outpost.db`, apart from the three in D14. The decision and its alternatives are in [ADR 0007](../projects/project-actions/decisions/0007-typed-sqlite-store.md); this file is how the code holds it. Preferences, session-seen, jobs (D5), session metadata and interactive sessions (D6), schedules with their in-flight edits (D7), the action catalog's history (D8), the ledgers (D9), denials with the project registry (D10), the runtime permission groups, allowlists and approval modes (D11), the integration stores (D12), and pending approvals (D13) have moved, each behind its existing interface. Decision sequences (D15) were never files.
 
 ## D1. Typed tables over one `DatabaseSync`, not the `Backend`
 
@@ -166,6 +166,16 @@ Three other records are still files:
 - `acp-agents.json`, the configured ACP agents. `POST`/`DELETE /api/runtimes/acp` rewrite it through `addAcpAgent`/`removeAcpAgent`, and the daemon reads it at boot. It is also meant to be fixable by hand, which a table would make harder. Its readers and writers are free functions taking a path, so moving it means passing a db to them and their callers, besides a migration and a `LegacyImport`.
 
 All three are listed in [deferred.md](deferred.md).
+
+## D15. Decision sequences
+
+`DecisionStore` (`src/decisions/store.ts`) holds a draft decided one decision at a time, over `0016_decisions.sql`:
+
+- `decision_sequence`: one row per decided draft, keyed by job, step, draft kind and `draft_ref` (the caller's stable name for the draft: a write-draft id, a gate's name, `author-draft`, `plan`). A resubmit revises the newest unresolved row for that key, bumping `version` and appending to `version_events`; once a row is resolved, the next submit starts a new one.
+- `decision_item`: one row per decision, upserted on `(sequence_id, author_id)`, so an item keeps its id across versions and `was_choice` records the choice it replaced. Items a resubmit leaves out are untouched; whether they are dropped or reopened is the caller's call.
+- `decision_verdict` (every verdict, undo included) and `decision_message` (an item's Ask thread) are append-only.
+
+There is no `job_id` foreign key: `node:sqlite` enforces foreign keys, so `JobQueue.delete` would fail on a job with a sequence. The store keeps no cache, since every read is an indexed point query, and has no `LegacyImport`, since there was never a file.
 
 ## Adding a store
 
