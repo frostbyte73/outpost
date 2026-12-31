@@ -777,7 +777,11 @@ export function mountSessionView(mount, sessionId, meta = {}) {
         const newH = entry.contentRect.height;
         const delta = newH - lastH;
         lastH = newH;
-        if (delta > 0) dom.transcript.scrollTop += delta;
+        if (delta <= 0) continue;
+        // A body the cockpit builds off-DOM measures its composer at 0, so insertion reads
+        // as growth; a raw scrollTop write there looked like the user scrolling up.
+        const t = dom.transcript;
+        scrollTranscriptTo(t, getIntent(sessionId).stickyBottom ? t.scrollHeight : t.scrollTop + delta);
       }
     });
     resizeObserver.observe(dom.composerWrap);
