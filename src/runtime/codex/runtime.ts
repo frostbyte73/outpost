@@ -14,6 +14,7 @@ import { PRETOOL_HOOK_COMMAND } from './pretool-hook.js';
 import { codexConfigArgs, REQUIRED_OFF_FEATURES } from './thread-config.js';
 import { codexCanonicalTool } from './tools.js';
 import { expandActionTurn } from '../action-turn.js';
+import { baseSessionEnv } from '../session-env.js';
 import { isHandoffSeed } from '../../session/handoff-seed.js';
 import type { JsonlTranscripts } from '../jsonl-transcripts.js';
 import type { McpServerConfig } from '../../integrations/mcp-config.js';
@@ -116,13 +117,13 @@ export class CodexRuntime implements AgentRuntime {
       bin: this.opts.bin!,
       args: ['app-server', ...config.args],
       env: {
-        ...process.env,
+        ...baseSessionEnv(process.env),
+        ...env,
         ...config.env,
         ...(this.opts.hookSocket
           ? { OUTPOST_HOOK_SOCK: this.opts.hookSocket, OUTPOST_HOOK_LAUNCH: launchCredential ?? '' }
           : { DAEMON_AUTH: this.opts.daemonAuthSecret, OUTPOST_HOOK_PORT: String(this.opts.hookPort), OUTPOST_HOOK_SOCK: '', OUTPOST_HOOK_LAUNCH: '' }),
         OUTPOST_HOOK_CURL_TIMEOUT_S: String(this.hookTimeoutSec - 30),
-        ...env,
       },
       cwd,
       ...handlers,

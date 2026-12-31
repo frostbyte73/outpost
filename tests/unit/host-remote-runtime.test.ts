@@ -106,6 +106,28 @@ describe('a session run in the host, driven by the daemon', () => {
 
   const lastSeq = () => db.get<{ last_seq: number }>('SELECT last_seq FROM host_event_cursors WHERE session_id = ?', ['s1'])?.last_seq;
 
+  it("forwards the daemon's env without the gate and hook keys it inherited, but keeps the ones the daemon set for the session", async () => {
+    vi.stubEnv('DAEMON_AUTH', 'inherited');
+    vi.stubEnv('OUTPOST_HOOK_SOCK', '/parent/hook.sock');
+    vi.stubEnv('OPENCODE_CONFIG_CONTENT', '{}');
+    vi.stubEnv('OUTPOST_MCP_HEADER_0', 'parent-token');
+    vi.stubEnv('OUTPOST_API_URL', 'http://127.0.0.1:9');
+    try {
+      remote.wrap(local).start(
+        { sessionId: 's1', mode: 'new', cwd: dir, env: { DAEMON_AUTH: 'deliberate', OUTPOST_ENVELOPE: '/e.json' }, isAction: false },
+        { onEvent: () => {}, onError: () => {}, onExit: () => {} },
+      );
+      await vi.waitFor(() => expect(started).toHaveLength(1));
+      const env = started[0]!.opts.env;
+      expect(env).toMatchObject({ DAEMON_AUTH: 'deliberate', OUTPOST_ENVELOPE: '/e.json', OUTPOST_API_URL: 'http://127.0.0.1:9', PATH: process.env.PATH });
+      expect(env).not.toHaveProperty('OUTPOST_HOOK_SOCK');
+      expect(env).not.toHaveProperty('OPENCODE_CONFIG_CONTENT');
+      expect(env).not.toHaveProperty('OUTPOST_MCP_HEADER_0');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('delivers a turn queued across a reconnect exactly once, and the host drops a resent turn_id', async () => {
     const { session, rec } = await start();
     const sent = vi.spyOn(client, 'send');

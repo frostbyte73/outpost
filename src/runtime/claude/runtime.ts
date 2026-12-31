@@ -9,6 +9,7 @@ import { deliverActionsAsSkills } from './skills.js';
 import { readProjectContextWindow } from './config.js';
 import { hasClaudeUserRecord } from './transcript-parse.js';
 import { isHandoffSeed } from '../../session/handoff-seed.js';
+import { baseSessionEnv } from '../session-env.js';
 import type {
   AgentRuntime, RuntimeCapabilities, RuntimeHost, RuntimeSession, StartCallbacks, StartOpts, TranscriptReader, TurnInput,
 } from '../types.js';
@@ -114,11 +115,11 @@ export class ClaudeRuntime implements AgentRuntime {
       options: {
         cwd: s.cwd,
         env: {
-          ...process.env,
+          ...baseSessionEnv(process.env),
+          ...s.env,
           DAEMON_AUTH: this.opts.daemonAuthSecret,
           DAEMON_HOST: this.opts.daemonHost,
           OUTPOST_HOOK_PORT: String(this.opts.hookPort),
-          ...s.env,
         },
         ...(s.mode === 'resume' ? { resume: nativeId } : { sessionId: nativeId }),
         ...(s.model ? { model: s.model } : {}),

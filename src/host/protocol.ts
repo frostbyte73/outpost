@@ -8,7 +8,7 @@ export const PROTOCOL = 3;
 // The daemon also speaks N-1, so a host started before an upgrade keeps its sessions
 export const PROTOCOLS = [PROTOCOL, PROTOCOL - 1];
 // Bump on any host change that needs a restart
-export const HOST_VERSION = '2';
+export const HOST_VERSION = '3';
 export const MAX_FRAME = 16 * 1024 * 1024;
 
 // What a daemon boot hands every runtime it builds; a host outlives boots, so each spawn carries them.

@@ -1,11 +1,10 @@
 import { transportOf, type McpServerConfig } from '../../integrations/mcp-config.js';
 import type { HookTrust } from './hook-trust.js';
+import { MCP_HEADER_ENV_PREFIX } from '../session-env.js';
 import { PRETOOL_HOOK_COMMAND } from './pretool-hook.js';
 
 // Each must read back disabled from experimentalFeature/list, or the session is refused.
 export const REQUIRED_OFF_FEATURES = ['unified_exec_tty', 'multi_agent'] as const;
-
-const MCP_HEADER_ENV_PREFIX = 'OUTPOST_MCP_HEADER_';
 
 export interface CodexConfigOpts {
   hookTimeoutSec: number;

@@ -4,6 +4,7 @@ import type { AcpAgentConfig } from './config.js';
 import { mapAcpUpdate, mergeToolCall, toolItem, type AcpSessionUpdate } from './events.js';
 import { gateCallsFor, permissionReply, type AcpPermissionOption, type AcpToolCall, type GateCall, type PermissionReply } from './permission.js';
 import { expandActionTurn } from '../action-turn.js';
+import { baseSessionEnv } from '../session-env.js';
 import type { JsonlTranscripts } from '../jsonl-transcripts.js';
 import type { McpServerConfig } from '../../integrations/mcp-config.js';
 import type {
@@ -147,7 +148,7 @@ export class AcpSession implements RuntimeSession {
       this.conn = new AcpConnection({
         command: this.o.bin!,
         args: this.o.agent.args,
-        env: { ...process.env, ...this.o.agent.env, ...this.policy.env, ...this.s.env },
+        env: { ...baseSessionEnv(process.env), ...this.s.env, ...this.o.agent.env, ...this.policy.env },
         cwd: this.s.cwd,
         onNotification: (m, p) => this.onNotification(m, p),
         onRequest: async (m, p) => {

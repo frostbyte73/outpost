@@ -5,6 +5,7 @@ import {
 import type { ApprovalQueue } from '../permissions/approvals.js';
 import { AcpRuntime } from '../runtime/acp/runtime.js';
 import { expandActionTurn } from '../runtime/action-turn.js';
+import { baseSessionEnv } from '../runtime/session-env.js';
 import type {
   AgentRuntime, FirstTurnSeed, GateDecision, GateRequest, RuntimeHost, RuntimeId, RuntimeSession, StartCallbacks, StartOpts, TurnInput,
 } from '../runtime/types.js';
@@ -114,8 +115,8 @@ export class RemoteRuntimes implements HostHandler {
         ...(opts.launchCredential ? { launch_credential: opts.launchCredential } : {}),
         mode: opts.mode,
         cwd: opts.cwd,
-        // The host's own env lacks what the daemon loaded from .env and exported for sessions (OUTPOST_API_URL, PATH)
-        env: { ...process.env as Record<string, string>, ...opts.env },
+        // The host lacks the OUTPOST_API_URL/PATH the daemon exports and any .env change since it started; only the inherited copy is filtered, never opts.env
+        env: { ...baseSessionEnv(process.env), ...opts.env },
         ...(opts.model ? { model: opts.model } : {}),
         ...(opts.appendSystemPrompt ? { append_system_prompt: opts.appendSystemPrompt } : {}),
         ...(opts.permissionMode ? { permission_mode: opts.permissionMode } : {}),
