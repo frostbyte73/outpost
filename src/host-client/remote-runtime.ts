@@ -29,15 +29,13 @@ const RETIRED: Record<Exclude<GateCloseReason, 'stopped'>, string> = {
   expired: 'Approval timed out — permission expired',
   interrupted: 'Not run: interrupted',
 };
-// They ask through a daemon hook call, which a detach answers with a deny; the host closes their gates with it
-const HOOK_RUNTIMES: ReadonlySet<string> = new Set(['codex', 'cursor']);
 // The card closes this far ahead of the host's deadline, so an Approve never lands on a gate the host already denied
 export const CARD_LEAD_MS = 1_000;
 // A replay can still carry a decided gate until the host's deadline; past it the entry can go
 const DECIDED_GRACE_MS = 5_000;
 
 // Kept from the gate's first frame until the host closes it, it leaves a replay, or its deadline passes, so a replay resends the decision rather than deciding again
-interface DaemonGate { frame: GateFrame; hook: boolean; decision?: GateDecision; timer: NodeJS.Timeout }
+interface DaemonGate { frame: GateFrame; decision?: GateDecision; timer: NodeJS.Timeout }
 
 // Runs every session in the session host; each callback and gate it sends back is answered here, by the daemon
 export class RemoteRuntimes implements HostHandler {
@@ -174,11 +172,6 @@ export class RemoteRuntimes implements HostHandler {
   onDetach(): void {
     // A replay cut short is sent again in full on the next attach
     this.replayedGates = [];
-    for (const [id, g] of this.gates) {
-      if (!g.hook) continue;
-      this.dropGate(id);
-      if (!g.decision) this.retireCard(g.frame.req, RETIRED.interrupted);
-    }
     for (const s of [...this.sessions.values()]) s.detached();
   }
 
@@ -230,8 +223,7 @@ export class RemoteRuntimes implements HostHandler {
       this.retireCard(f.req, RETIRED.expired);
       return this.sendDecide(f.gate_id, { allow: false, reason: RETIRED.expired });
     }
-    const s = this.sessions.get(f.req.sessionId) ?? this.aliases.get(f.req.sessionId);
-    const g: DaemonGate = { frame: f, hook: !!s && HOOK_RUNTIMES.has(s.runtime), timer: setTimeout(() => this.expireCard(f.gate_id), cardMs) };
+    const g: DaemonGate = { frame: f, timer: setTimeout(() => this.expireCard(f.gate_id), cardMs) };
     g.timer.unref();
     this.gates.set(f.gate_id, g);
     const decision = await this.decide({ ...f.req, expiresAt: Date.parse(f.expires_at) - CARD_LEAD_MS });

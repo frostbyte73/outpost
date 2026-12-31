@@ -4,6 +4,7 @@ import { createServer, type Server, type Socket } from 'node:net';
 import { isRuntimeId } from '../runtime/types.js';
 import { startMcpEndpoint } from './mcp-endpoint.js';
 import { Outbox } from './outbox.js';
+import { hostPaths } from './paths.js';
 import { encodeFrame, frameStream, PROTOCOL, type HostFrame, type SpawnFrame, type TurnFrame } from './protocol.js';
 import { Relay } from './relay.js';
 import { HostRuntimes } from './runtimes.js';
@@ -35,7 +36,8 @@ export async function hostServices(
   const mcp = await startMcpEndpoint({
     owner: (c) => sessions!.ownerForCredential(c), call: (o, t, a) => relay!.mcpCall(o, t, a), warn,
   });
-  sessions = new HostSessions(outbox, new HostRuntimes(runtimeDir, () => relay!, mcp.url), warn, () => relay!);
+  const runtimes = new HostRuntimes(runtimeDir, () => relay!, mcp.url, hostPaths(runtimeDir).hookSockPath);
+  sessions = new HostSessions(outbox, runtimes, warn, () => relay!);
   relay = new Relay(outbox, (id) => sessions!.owner(id), warn, (id) => sessions!.gateBudgetMs(id));
   // A timer doesn't advance while the machine sleeps, so the wall clock is checked too
   setInterval(() => relay!.sweep(), 10_000).unref();
@@ -58,17 +60,12 @@ export function listen(d: ListenerDeps): Server {
       attached = undefined;
       d.outbox.detach();
       d.relay.failPending();
-      d.sessions.closeHookGates();
       log('host_detached');
     });
     frameStream(socket, (raw) => {
       const f = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
       if (authed) {
-        // A reply to a call this daemon made is dropped once another daemon has taken over
-        const reply = (r: HostFrame) => {
-          if (attached === socket) send(r);
-        };
-        handle(d, send, reply, f).catch((e: Error) => log('frame_failed', { t: f.t, error: e.message }));
+        handle(d, send, f).catch((e: Error) => log('frame_failed', { t: f.t, error: e.message }));
         return;
       }
       if (f.t !== 'auth' || !secretMatches(d.secret, f.secret)) {
@@ -82,7 +79,6 @@ export function listen(d: ListenerDeps): Server {
       attached?.destroy();
       // Empty on a plain attach; on a takeover the displaced daemon's close handler skips this, so its open calls fail here
       d.relay.failPending();
-      d.sessions.closeHookGates();
       attached = socket;
       d.outbox.attach(send);
       send({ t: 'hello', host_version: d.version, protocol: PROTOCOL, sessions: d.sessions.liveIds() });
@@ -104,7 +100,6 @@ const seedOk = (v: unknown) => optional(v, (x) => obj(x) && typeof x.token === '
 async function handle(
   d: ListenerDeps,
   send: (f: HostFrame) => void,
-  reply: (f: HostFrame) => void,
   f: Record<string, unknown>,
 ): Promise<void> {
   const t = typeof f.t === 'string' ? f.t.slice(0, 64) : '';
@@ -112,7 +107,7 @@ async function handle(
   const noSession = (ok: boolean) => {
     if (!ok) send({ t: 'error', code: 'no_session', ref: f.session_id as string });
   };
-  if (t !== 'rpc_result' && t !== 'mcp_result' && t !== 'hook' && t !== 'decide' && !str(f.session_id)) return malformed();
+  if (t !== 'rpc_result' && t !== 'mcp_result' && t !== 'decide' && !str(f.session_id)) return malformed();
   switch (t) {
     case 'spawn':
       if (!validSpawn(f)) return malformed();
@@ -140,11 +135,6 @@ async function handle(
       if (!str(f.gate_id) || typeof f.allow !== 'boolean' || !optStr(f.reason)) return malformed();
       if (!d.relay.decide(f.gate_id, f.allow, f.reason as string | undefined)) send({ t: 'error', code: 'gate_not_open', ref: f.gate_id });
       return;
-    case 'hook': {
-      if (!str(f.call_id) || (f.runtime !== 'codex' && f.runtime !== 'cursor') || !str(f.daemon_auth) || typeof f.body !== 'string') return malformed();
-      const body = await d.sessions.hook(f.runtime, f.daemon_auth, str(f.session_id) ? f.session_id : undefined, f.body);
-      return reply({ t: 'hook_result', call_id: f.call_id, body });
-    }
     default:
       return malformed();
   }

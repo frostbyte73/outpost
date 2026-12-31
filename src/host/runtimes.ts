@@ -11,36 +11,34 @@ import { cursorVersion, resolveCursorBin } from '../runtime/cursor/bin.js';
 import { CursorRuntime } from '../runtime/cursor/runtime.js';
 import { JsonlTranscripts } from '../runtime/jsonl-transcripts.js';
 import type { AgentRuntime, RuntimeHost, RuntimeId } from '../runtime/types.js';
-import type { BootValues, HookRuntime } from './protocol.js';
+import type { BootValues } from './protocol.js';
 
 // Spawn frames carry the stored native id and the host always saves new ones as entries, so the store is never read here.
 const NO_NATIVE_IDS = { read: () => null, write: () => {} };
 // Turn text arrives already expanded: only the daemon holds the action registry.
 const NO_ACTION_BODY = () => undefined;
 
-// Runtimes as src/daemon.ts builds them, one per runtime and daemon boot, so a boot's sessions share an instance its hooks can reach.
+// Runtimes as src/daemon.ts builds them, one per runtime and daemon boot, so a boot's sessions share an instance.
 export class HostRuntimes {
-  private readonly cache = new Map<string, { rt: AgentRuntime; daemonAuth: string }>();
+  private readonly cache = new Map<string, AgentRuntime>();
   // `--version` blocks for up to 10s, so each binary is probed once per host rather than once per daemon boot
   private readonly bins = new Map<string, string | null>();
 
-  constructor(private readonly runtimeDir: string, private readonly host: () => RuntimeHost, private readonly mcpUrl: string) {}
+  constructor(
+    private readonly runtimeDir: string,
+    private readonly host: () => RuntimeHost,
+    private readonly mcpUrl: string,
+    private readonly hookSock: string,
+  ) {}
 
   get(id: RuntimeId, boot: BootValues, acpAgent?: AcpAgentConfig): AgentRuntime {
     const key = JSON.stringify([id, boot, acpAgent ?? null]);
-    let hit = this.cache.get(key);
-    if (!hit) {
-      hit = { rt: this.build(id, boot, acpAgent), daemonAuth: boot.daemon_auth };
-      this.cache.set(key, hit);
+    let rt = this.cache.get(key);
+    if (!rt) {
+      rt = this.build(id, boot, acpAgent);
+      this.cache.set(key, rt);
     }
-    return hit.rt;
-  }
-
-  forHook(runtime: HookRuntime, daemonAuth: string): CodexRuntime | CursorRuntime | undefined {
-    for (const { rt, daemonAuth: auth } of this.cache.values()) {
-      if (auth === daemonAuth && rt.id === runtime && (rt instanceof CodexRuntime || rt instanceof CursorRuntime)) return rt;
-    }
-    return undefined;
+    return rt;
   }
 
   private build(id: RuntimeId, boot: BootValues, acpAgent?: AcpAgentConfig): AgentRuntime {
@@ -54,6 +52,7 @@ export class HostRuntimes {
       approvalTimeoutMs: boot.approval_timeout_ms,
       daemonAuthSecret: boot.daemon_auth,
       hookPort: boot.hook_port,
+      hookSocket: this.hookSock,
       nativeIds: NO_NATIVE_IDS,
       actionBody: NO_ACTION_BODY,
     };

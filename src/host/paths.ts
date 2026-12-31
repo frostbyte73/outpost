@@ -8,6 +8,7 @@ export interface HostPaths {
   stateDir: string;
   sockPath: string;
   secretPath: string;
+  hookSockPath: string;
 }
 
 const SECRET = /^[0-9a-f]{64}$/;
@@ -15,7 +16,10 @@ const SECRET = /^[0-9a-f]{64}$/;
 // Same default as src/config.ts, which the host must not import
 export function hostPaths(runtimeDir = process.env.OUTPOST_RUNTIME_DIR ?? join(homedir(), '.outpost')): HostPaths {
   const stateDir = join(runtimeDir, 'state');
-  return { runtimeDir, stateDir, sockPath: join(stateDir, 'host.sock'), secretPath: join(stateDir, 'host.secret') };
+  return {
+    runtimeDir, stateDir,
+    sockPath: join(stateDir, 'host.sock'), secretPath: join(stateDir, 'host.secret'), hookSockPath: join(stateDir, 'hook.sock'),
+  };
 }
 
 export function ensureSecret(p: HostPaths): string {
@@ -39,6 +43,6 @@ export function ensureSecret(p: HostPaths): string {
   return read();
 }
 
-export function removeSocket(p: HostPaths): void {
-  rmSync(p.sockPath, { force: true });
+export function removeSocket(path: string): void {
+  rmSync(path, { force: true });
 }

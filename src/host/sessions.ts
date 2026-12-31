@@ -1,8 +1,9 @@
 import { timingSafeEqual } from 'node:crypto';
 import { cursorDeny } from '../runtime/cursor/hooks.js';
-import { CodexRuntime } from '../runtime/codex/runtime.js';
+import type { CodexRuntime } from '../runtime/codex/runtime.js';
+import type { CursorRuntime } from '../runtime/cursor/runtime.js';
 import { openNdjsonLog, type NdjsonLog } from '../runtime/event-ndjson.js';
-import type { FirstTurnSeed, RuntimeId, RuntimeSession, StartOpts } from '../runtime/types.js';
+import type { AgentRuntime, FirstTurnSeed, RuntimeId, RuntimeSession, StartOpts } from '../runtime/types.js';
 import type { Outbox } from './outbox.js';
 import type { HookRuntime, OutEntry, SpawnFrame, TurnFrame } from './protocol.js';
 import type { Relay } from './relay.js';
@@ -10,6 +11,7 @@ import type { HostRuntimes } from './runtimes.js';
 
 interface Entry {
   session?: RuntimeSession;
+  rt?: AgentRuntime;
   // False once a respawn of the same id replaced this one: its callbacks stop counting
   current: boolean;
   // Exited, stopped or failed to spawn: gone to every frame, but its own late callbacks still append until its buffer is acked away
@@ -64,11 +66,6 @@ export class HostSessions {
     return undefined;
   }
 
-  // Codex and Cursor ask through the daemon's hook call, which the daemon answers with a deny when it detaches
-  closeHookGates(): void {
-    for (const [id, e] of this.table) if (e.runtime === 'codex' || e.runtime === 'cursor') this.relay().closeSessionGates(id, 'interrupted');
-  }
-
   liveIds(): string[] {
     return [...this.table].filter(([, e]) => this.isLive(e)).map(([id]) => id);
   }
@@ -91,6 +88,7 @@ export class HostSessions {
     try {
       if (f.log_dir) e.log = openNdjsonLog(f.log_dir, id);
       const rt = this.runtimes.get(f.runtime, f.boot, f.acp_agent);
+      e.rt = rt;
       if (!rt.available) throw new Error(`Runtime ${f.runtime} is unavailable`);
       const s = f.start;
       const opts: StartOpts = {
@@ -198,11 +196,15 @@ export class HostSessions {
     return !!e;
   }
 
-  async hook(runtime: HookRuntime, daemonAuth: string, sessionId: string | undefined, body: string): Promise<string> {
-    const rt = this.runtimes.forHook(runtime, daemonAuth);
-    if (!rt) return hookDeny(runtime, `Outpost has no ${runtime === 'codex' ? 'Codex' : 'Cursor'} session for this hook.`);
+  // The launch credential names the session, so Cursor's session comes from it rather than a header
+  async hook(runtime: HookRuntime, credential: string, body: string): Promise<string | undefined> {
+    const id = this.ownerForCredential(credential);
+    const e = id ? this.table.get(id) : undefined;
+    if (!id || !e?.rt || e.runtime !== runtime) return undefined;
     try {
-      return rt instanceof CodexRuntime ? await rt.handlePreToolUse(body) : await rt.handleHook(body, sessionId);
+      return runtime === 'codex'
+        ? await (e.rt as CodexRuntime).handlePreToolUse(body)
+        : await (e.rt as CursorRuntime).handleHook(body, id);
     } catch (err) {
       this.warn('hook_failed', { runtime, error: (err as Error).message });
       return hookDeny(runtime, 'Outpost could not read this hook call.');

@@ -17,6 +17,8 @@ export interface CursorRuntimeOpts {
   approvalTimeoutMs: number;
   daemonAuthSecret: string;
   hookPort: number;
+  // The session host's hook socket; agents then reach it, not the daemon port
+  hookSocket?: string;
   runtimeDir: string;
   transcripts: JsonlTranscripts;
   nativeIds: AcpRuntimeOpts['nativeIds'];
@@ -150,8 +152,9 @@ export class CursorRuntime implements AgentRuntime {
     };
     return {
       env: {
-        DAEMON_AUTH: this.opts.daemonAuthSecret,
-        OUTPOST_HOOK_PORT: String(this.opts.hookPort),
+        ...(this.opts.hookSocket
+          ? { OUTPOST_HOOK_SOCK: this.opts.hookSocket, OUTPOST_HOOK_LAUNCH: s.launchCredential ?? '' }
+          : { DAEMON_AUTH: this.opts.daemonAuthSecret, OUTPOST_HOOK_PORT: String(this.opts.hookPort), OUTPOST_HOOK_SOCK: '', OUTPOST_HOOK_LAUNCH: '' }),
         OUTPOST_HOOK_CURL_TIMEOUT_S: String(this.hookTimeoutSec - 30),
         OUTPOST_CURSOR_SESSION: s.sessionId,
         CURSOR_DATA_DIR: dataDir,

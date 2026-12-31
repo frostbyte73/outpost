@@ -8,9 +8,16 @@ export function cursorDeny(reason: string): string {
 }
 
 // No `'` (it sits in sh -c '…'), and no `//` or `/*`: hooks.json is parsed as JSONC, and a stripped "comment" loads no hooks at all.
-export const CURSOR_HOOK_SCRIPT = `if [ -z "\${DAEMON_AUTH:-}" ] || [ -z "\${OUTPOST_HOOK_PORT:-}" ]; then exit 1; fi
-out=$(curl -sS -o - -w "\\n%{http_code}" --max-time "\${OUTPOST_HOOK_CURL_TIMEOUT_S:-600}" -H "x-daemon-auth: $DAEMON_AUTH" -H "x-outpost-session: \${OUTPOST_CURSOR_SESSION:-}" -H "content-type: application/json" --data-binary @- "127.0.0.1:$OUTPOST_HOOK_PORT/hook/cursor" 2>/dev/null)
-if [ $? -ne 0 ]; then exit 1; fi
+export const CURSOR_HOOK_SCRIPT = `if [ -n "\${OUTPOST_HOOK_SOCK:-}" ]; then
+  if [ -z "\${OUTPOST_HOOK_LAUNCH:-}" ]; then exit 1; fi
+  out=$(curl -sS -o - -w "\\n%{http_code}" --max-time "\${OUTPOST_HOOK_CURL_TIMEOUT_S:-600}" --unix-socket "$OUTPOST_HOOK_SOCK" -H "x-outpost-launch: $OUTPOST_HOOK_LAUNCH" -H "content-type: application/json" --data-binary @- "localhost/hook/cursor" 2>/dev/null)
+  rc=$?
+else
+  if [ -z "\${DAEMON_AUTH:-}" ] || [ -z "\${OUTPOST_HOOK_PORT:-}" ]; then exit 1; fi
+  out=$(curl -sS -o - -w "\\n%{http_code}" --max-time "\${OUTPOST_HOOK_CURL_TIMEOUT_S:-600}" -H "x-daemon-auth: $DAEMON_AUTH" -H "x-outpost-session: \${OUTPOST_CURSOR_SESSION:-}" -H "content-type: application/json" --data-binary @- "127.0.0.1:$OUTPOST_HOOK_PORT/hook/cursor" 2>/dev/null)
+  rc=$?
+fi
+if [ $rc -ne 0 ]; then exit 1; fi
 code=\${out##*
 }
 body=\${out%
@@ -63,11 +70,12 @@ export function hooksIntact(dataDir: string, cwd: string, text: string): boolean
   return hookFilePaths(dataDir, cwd).every((p) => existsSync(p) && readFileSync(p, 'utf8') === text);
 }
 
-// A file whose every hook runs our command is ours, from an earlier launch with a different timeout.
+// A file whose every hook runs an Outpost hook command is ours, from an earlier launch with a different timeout or command.
 function isOurs(text: string): boolean {
+  const outpostCommand = (c: unknown) => typeof c === 'string' && c.startsWith("sh -c '") && c.includes('/hook/cursor');
   try {
     const hooks = Object.values((JSON.parse(text) as { hooks?: Record<string, { command?: string }[]> }).hooks ?? {}).flat();
-    return hooks.length > 0 && hooks.every((h) => h.command === CURSOR_HOOK_COMMAND);
+    return hooks.length > 0 && hooks.every((h) => outpostCommand(h.command));
   } catch {
     return false;
   }
