@@ -53,8 +53,8 @@ export type GuardResult = { refusal: string } | { done(approved: boolean): void 
 
 export type DecisionGuard = (q: GuardQuery) => GuardResult;
 
-// Off until the PWA's decision card ships: before then nothing can send a verdict, so refusing would wedge every draft with decisions[]
-export const ENFORCE_DECISIONS = false;
+// Only kinds whose surface mounts the decision card: without it nothing can send a verdict, so refusing would wedge every draft with decisions[]
+export const ENFORCED_KINDS: ReadonlySet<DraftKind> = new Set<DraftKind>(['author_draft']);
 
 const OK: Outcome = { ok: true };
 
@@ -236,7 +236,7 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
 
 // Approve routes refuse until every decision is accepted, then finish the draft with the pre-approvals and acks only they carry
 export function createDecisionGuard(
-  deps: Pick<DraftDeps, 'jobQueue' | 'store'>, adapters: DraftAdapters, opts: { enforce: boolean; inFlight: Set<string> },
+  deps: Pick<DraftDeps, 'jobQueue' | 'store'>, adapters: DraftAdapters, opts: { enforce: ReadonlySet<DraftKind>; inFlight: Set<string> },
 ): DecisionGuard {
   const pass: GuardResult = { done: () => {} };
   return (q) => {
@@ -250,7 +250,7 @@ export function createDecisionGuard(
     if (busy) return { refusal: busy };
     if (deps.store.declined(seq.id)) return { refusal: 'Undo the Decline first' };
     if (deps.store.nextQueued(seq.id)) return { refusal: 'a verdict is still on its way to the author' };
-    if (!isComplete(seq)) return opts.enforce ? { refusal: DECIDE_FIRST } : pass;
+    if (!isComplete(seq)) return opts.enforce.has(seq.draftKind) ? { refusal: DECIDE_FIRST } : pass;
     // A complete sequence is the applier's to approve too: hold its lock, and resolve it once the route has approved
     opts.inFlight.add(seq.id);
     return {

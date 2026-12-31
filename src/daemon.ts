@@ -34,7 +34,7 @@ import { LaunchGovernor } from './work/launch-governor.js';
 import { createOutpostDispatch } from './work/outpost-mcp.js';
 import { createDecisionIntake } from './decisions/intake.js';
 import { DecisionStore } from './decisions/store.js';
-import { createDecisionGuard, createDraftAdapters, ENFORCE_DECISIONS } from './decisions/drafts.js';
+import { createDecisionGuard, createDraftAdapters, ENFORCED_KINDS } from './decisions/drafts.js';
 import { createDecisionApplier } from './decisions/apply.js';
 import { createDecisionBroadcaster } from './decisions/snapshot.js';
 import { registerDecisionRoutes } from './routes/decisions.js';
@@ -1047,7 +1047,7 @@ async function main() {
   decisionStore.onChange = decisionBroadcast.changed;
   const decisionsFor = decisionBroadcast.snapshot;
   const decisionsInFlight = new Set<string>();
-  const decisionGuard = createDecisionGuard(draftDeps, draftAdapters, { enforce: ENFORCE_DECISIONS, inFlight: decisionsInFlight });
+  const decisionGuard = createDecisionGuard(draftDeps, draftAdapters, { enforce: ENFORCED_KINDS, inFlight: decisionsInFlight });
   const decisionApplier = createDecisionApplier({
     store: decisionStore, adapters: draftAdapters, sendSessionTurn, inFlight: decisionsInFlight, log: (l) => console.log(l),
   });

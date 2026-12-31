@@ -6,13 +6,18 @@ import { createWorkApi } from '../net/work.js';
 // Each job's live decision sequences, plus the verdicts given here that the daemon hasn't confirmed yet
 
 const STALE_PENDING_MS = 30_000;
+// A client clock that steps (sleep, NTP) leaves older samples wrong
+const SKEW_WINDOW_MS = 5 * 60_000;
 
-// An item missing from a snapshot hasn't confirmed anything, so its verdict waits out STALE_PENDING_MS
-const settles = (p, item) =>
-  !!item && (item.version !== p.version
-    || (p.verdict === 'accept' && (item.state === 'accepted' || item.state === 'reworded'))
+// A snapshot taken after the verdict committed has the server's word on the item, whatever it shows
+const settles = (p, item, asOf) => (p.committedAt !== undefined && asOf > p.committedAt)
+  || (!!item && (item.version !== p.version || (seesPrev(p, asOf) && (
+    (p.verdict === 'accept' && (item.state === 'accepted' || item.state === 'reworded'))
     || (p.verdict === 'reject' && item.state === 'rejected')
-    || (p.verdict === 'undo' && item.state !== 'accepted'));
+    || (p.verdict === 'undo' && item.state !== 'accepted')))));
+
+// An item's state confirms a verdict only once the snapshot postdates the verdict it replaced
+const seesPrev = (p, asOf) => !p.prev || asOf > (p.prev.committedAt ?? Infinity);
 
 const presentKeys = (byJob) => new Set([...byJob.values()].flat().flatMap((q) => q.items.map((i) => `${i.id}@${i.version}`)));
 
@@ -20,12 +25,18 @@ function createDecisionsStore(backend) {
   const store = createStore({ byJob: new Map(), asOfByJob: new Map(), receivedAt: new Map(), pending: new Map(), details: new Map(), skewMs: 0 });
   const api = createWorkApi(backend);
   const jobs = work.forBackend(backend.id);
+  const skewSamples = [];
+  const chains = new Map();
 
-  // Older snapshots are dropped; only live WS frames set the skew
+  // Skew is the max of recent live samples: transit delay only ever makes a sample read low
   function applySnapshot(jobId, { asOf, sequences }, live = false) {
     store.set((s) => {
-      if (asOf < (s.asOfByJob.get(jobId) ?? 0)) return s;
+      if (asOf <= (s.asOfByJob.get(jobId) ?? 0)) return s;
       const now = Date.now();
+      if (live) {
+        skewSamples.push({ skew: asOf - now, at: now });
+        while (skewSamples.length > 8 || skewSamples[0].at < now - SKEW_WINDOW_MS) skewSamples.shift();
+      }
       const byJob = new Map(s.byJob);
       const receivedAt = new Map(s.receivedAt);
       if (sequences.length) {
@@ -37,12 +48,12 @@ function createDecisionsStore(backend) {
       }
       const items = new Map(sequences.flatMap((q) => q.items.map((i) => [i.id, i])));
       const pending = new Map([...s.pending].filter(([id, p]) =>
-        now - p.at < STALE_PENDING_MS && (p.jobId !== jobId || !settles(p, items.get(id)))));
+        now - p.at < STALE_PENDING_MS && (p.jobId !== jobId || !settles(p, items.get(id), asOf))));
       const present = presentKeys(byJob);
       const details = new Map([...s.details].filter(([key]) => present.has(key)));
       return {
         ...s, byJob, asOfByJob: new Map(s.asOfByJob).set(jobId, asOf), receivedAt,
-        pending, details, skewMs: live ? asOf - now : s.skewMs,
+        pending, details, skewMs: live ? Math.max(...skewSamples.map((x) => x.skew)) : s.skewMs,
       };
     });
   }
@@ -92,14 +103,36 @@ function createDecisionsStore(backend) {
   const unsub = jobs?.subscribe(ingest);
 
   function markPending(jobId, itemId, verdict, version, queued = false) {
-    store.set((s) => ({ ...s, pending: new Map(s.pending).set(itemId, { jobId, verdict, version, queued, at: Date.now() }) }));
+    let entry;
+    store.set((s) => {
+      entry = { jobId, verdict, version, queued, at: Date.now(), prev: s.pending.get(itemId) };
+      return { ...s, pending: new Map(s.pending).set(itemId, entry) };
+    });
+    return entry;
   }
 
-  function clearPending(itemId) {
+  // Back to what was shown before a failed verdict
+  function restore(itemId, entry) {
     store.set((s) => {
-      if (!s.pending.has(itemId)) return s;
+      if (s.pending.get(itemId) !== entry) return s;
+      const asOf = s.asOfByJob.get(entry.jobId) ?? 0;
+      let p = entry.prev;
+      while (p && (p.failed || (p.committedAt !== undefined && asOf > p.committedAt))) p = p.prev;
       const pending = new Map(s.pending);
-      pending.delete(itemId);
+      if (p) pending.set(itemId, p);
+      else pending.delete(itemId);
+      return { ...s, pending };
+    });
+  }
+
+  // The snapshot already held may postdate the commit, and no later one need come
+  function commit(itemId, entry, at) {
+    if (typeof at !== 'number') return;
+    entry.committedAt = at;
+    store.set((s) => {
+      if (s.pending.get(itemId) !== entry) return s;
+      const pending = new Map(s.pending);
+      if ((s.asOfByJob.get(entry.jobId) ?? 0) > at) pending.delete(itemId);
       return { ...s, pending };
     });
   }
@@ -116,23 +149,38 @@ function createDecisionsStore(backend) {
     applySnapshot,
     forget,
     markPending,
-    clearPending,
     setDetail,
     async loadDetail(jobId, stepId, itemId) {
       const { item } = await api.getDecisionItem(jobId, stepId, itemId);
       setDetail(item);
       return item;
     },
-    // The response carries raw store rows, so the pending verdict stays until decisions_changed confirms it
-    // `busy` is the author's state at the click, which is what decides whether a Reject waits
-    async decide(jobId, stepId, item, body, { busy = false } = {}) {
-      if (body.verdict !== 'ask') markPending(jobId, item.id, body.verdict, item.version, busy && body.verdict === 'reject');
-      try {
-        return await api.decideItem(jobId, stepId, item.id, body);
-      } catch (e) {
-        clearPending(item.id);
-        throw e;
-      }
+    // One item's verdicts go out in click order, so an Undo can't overtake its Accept; `busy` decides whether a Reject waits
+    decide(jobId, stepId, item, body, { busy = false } = {}) {
+      if (body.verdict === 'ask') return api.decideItem(jobId, stepId, item.id, body);
+      const entry = markPending(jobId, item.id, body.verdict, item.version, busy && body.verdict === 'reject');
+      const before = chains.get(item.id);
+      const run = (async () => {
+        await before?.catch(() => {});
+        // Nothing to undo when the accept it follows never landed
+        if (body.verdict === 'undo' && entry.prev?.failed) {
+          entry.failed = true;
+          restore(item.id, entry);
+          return undefined;
+        }
+        try {
+          const res = await api.decideItem(jobId, stepId, item.id, body);
+          commit(item.id, entry, res?.at);
+          return res;
+        } catch (e) {
+          entry.failed = true;
+          restore(item.id, entry);
+          throw e;
+        }
+      })();
+      chains.set(item.id, run);
+      run.catch(() => {}).finally(() => { if (chains.get(item.id) === run) chains.delete(item.id); });
+      return run;
     },
     dispose: () => unsub?.(),
   };

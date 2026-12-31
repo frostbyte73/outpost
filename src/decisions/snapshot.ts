@@ -143,11 +143,14 @@ function cutBytes(s: string, max: number): string {
 export function createDecisionBroadcaster(deps: SnapshotDeps & { notify(msg: unknown): void }):
   { snapshot(jobId: string): JobDecisions | undefined; changed(jobId: string): void; forget(jobId: string): void } {
   const timers = new Map<string, NodeJS.Timeout>();
+  const lastAsOf = new Map<string, number>();
   // Jobs last reported with sequences, which are the only ones an empty snapshot has anything to clear on
   const shown = new Set<string>();
   // Any read may add to `shown`, only the broadcast removes: an HTTP read must not swallow the broadcast that clears cards
   const snapshot = (jobId: string): JobDecisions | undefined => {
-    const asOf = Date.now();
+    // Per job, so a list snapshotting every job in one pass keeps asOf on the clock that stamps verdict.at
+    const asOf = Math.max(Date.now(), (lastAsOf.get(jobId) ?? 0) + 1);
+    lastAsOf.set(jobId, asOf);
     const sequences = safeViews(deps, jobId);
     if (sequences?.length) shown.add(jobId);
     return sequences && { asOf, sequences };
@@ -171,6 +174,7 @@ export function createDecisionBroadcaster(deps: SnapshotDeps & { notify(msg: unk
       clearTimeout(timers.get(jobId));
       timers.delete(jobId);
       shown.delete(jobId);
+      lastAsOf.delete(jobId);
     },
   };
 }

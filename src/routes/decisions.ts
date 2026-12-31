@@ -133,7 +133,8 @@ async function applyVerdict(deps: DecisionRoutesDeps, seq: SequenceWithItems, it
   }
   const sequence = deps.store.sequence(seq.id)!;
   const queued = turn && deps.store.verdict(decided.verdict.id)?.sentAt === undefined;
-  return isComplete(sequence) ? { sequence, queued, applyAt: deps.store.lastEventAt(sequence) + UNDO_MS } : { sequence, queued };
+  const at = decided.verdict.at;
+  return isComplete(sequence) ? { sequence, queued, at, applyAt: deps.store.lastEventAt(sequence) + UNDO_MS } : { sequence, queued, at };
 }
 
 // A Decline lands after its undo window, through the sweep, so a restart inside the window still applies it

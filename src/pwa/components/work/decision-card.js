@@ -25,7 +25,7 @@ const FIELDS = {
 };
 
 const ui = (k) => {
-  if (!uiState.has(k)) uiState.set(k, { afterId: undefined, field: null, fieldItem: null, text: {}, whole: false, refusal: null, refusalKey: null, busy: false, focus: null });
+  if (!uiState.has(k)) uiState.set(k, { afterId: undefined, field: null, fieldItem: null, text: {}, whole: false, refusal: null, refusalKey: null, busy: 0, accepting: null, focus: null });
   return uiState.get(k);
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -146,13 +146,13 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
     }, 1000);
   }
 
-  // One verdict at a time; a pane rebuilt meanwhile is a new mount, so the outcome paints whichever is live
-  async function run(item, fn, afterId) {
+  // One verdict at a time, bar an overtaking Undo; a pane rebuilt meanwhile is a new mount, so the outcome paints whichever is live
+  async function run(item, fn, afterId, { overtake = false } = {}) {
     const u = ui(k);
-    if (u.busy) return;
+    if (u.busy && !overtake) return;
     const before = u.afterId;
     if (afterId !== undefined) u.afterId = afterId;
-    u.busy = true; u.refusal = null;
+    u.busy++; u.refusal = null;
     try {
       await fn();
     } catch (err) {
@@ -160,7 +160,7 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
       u.refusal = err?.reason || err?.message || 'That didn’t go through';
       u.refusalKey = item ? itemKey(item) : 'sequence';
     }
-    u.busy = false;
+    u.busy--;
     repaintLive();
   }
 
@@ -170,8 +170,16 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
     accept() {
       const item = view?.item;
       if (!item || !isDecidable(item) || !view.canDecide) return;
-      ui(k).focus = 'card';
-      void run(item, () => verdict(item, { verdict: 'accept', shownAt: shownAt.get(itemKey(item)), pressedAt: stamp() }), item.id);
+      const u = ui(k);
+      u.focus = 'card';
+      void run(item, async () => {
+        u.accepting = item.id;
+        try {
+          await verdict(item, { verdict: 'accept', shownAt: shownAt.get(itemKey(item)), pressedAt: stamp() });
+        } finally {
+          if (u.accepting === item.id) u.accepting = null;
+        }
+      }, item.id);
     },
     reject() { openField('reject'); },
     ask() { openField('ask'); },
@@ -183,8 +191,10 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
         const live = seq.items.filter((i) => i.state !== 'dropped');
         const at = live.findIndex((i) => i.id === view.undo.itemId);
         if (at < 0) return;
+        // Past its own in-flight Accept only, which the store sends first; any other run could refuse it or move the card
+        const overtake = ui(k).busy === 1 && ui(k).accepting === live[at].id;
         // The card shows the first open decision after afterId, so point it just before the one reopened
-        void run(null, () => verdict(live[at], { verdict: 'undo' }), live.at(at - 1).id);
+        void run(null, () => verdict(live[at], { verdict: 'undo' }), live.at(at - 1).id, { overtake });
       }
     },
     cancel() {
