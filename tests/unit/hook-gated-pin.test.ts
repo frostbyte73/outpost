@@ -271,6 +271,27 @@ describe('hook — gated calls require a pin', () => {
     expect(gatedDenials).toHaveLength(1);
   });
 
+  it('denies an uncovered external write as before, never opening a request a broker could grant', async () => {
+    const opened: unknown[] = [];
+    const recorded: unknown[] = [];
+    const denials: unknown[] = [];
+    const r = await run({
+      hookInput: { tool_name: 'Bash', tool_input: { command: 'gh pr comment 12 --body hi' }, session_id: 's1' },
+      allowlist: { allows: () => false } as never,
+      gatedForAction: () => ({ alwaysAllow: [], alwaysAllowPathPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowBashPatterns: [] }),
+      onActionDenial: (d: unknown) => denials.push(d),
+      requestPermission: {
+        open: async (req: unknown) => { opened.push(req); return { allow: true }; },
+        recordExternalWrite: (req: unknown) => { recorded.push(req); },
+      },
+    });
+    expect(r.hookSpecificOutput.permissionDecision).toBe('deny');
+    expect(r.hookSpecificOutput.permissionDecisionReason).toBe('Not in action `code.fix-ci` allowlist — review the suggestion in the PWA.');
+    expect(opened).toHaveLength(0);
+    expect(recorded).toHaveLength(1);
+    expect(denials).toHaveLength(1);
+  });
+
   // MINOR 7: gated matching also reaches MCP tools via rulesAllow's mcp-pattern branch,
   // and gatedMatch special-cases a whole-tool `Bash` grant as gating everything under it.
   it('gates an MCP tool call matched by a gated mcp pattern', async () => {

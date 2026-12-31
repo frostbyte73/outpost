@@ -10,6 +10,8 @@ import {
   PermissionConfigStore, allowlistImport, approvalModesImport, permissionGroupsImport,
 } from './storage/permission-config-store.js';
 import { ApprovalQueue, restoredDecisionTurn } from './permissions/approvals.js';
+import { PermissionRequests } from './permissions/permission-requests.js';
+import { PermissionRequestsStore } from './storage/permission-requests-store.js';
 import { SessionStore } from './session/session-store.js';
 import { SessionMetaStore, sessionMetaImport } from './session/session-meta-store.js';
 import { SessionManager } from './session/session-manager.js';
@@ -56,7 +58,7 @@ import { InteractiveStore, interactiveImport } from './session/interactive-store
 import { ActionRegistry } from './actions/index.js';
 import { actionDirFor } from './actions/registry.js';
 import type { PermissionGroupMap } from './actions/types.js';
-import { createRuntimeHost, pushConversationalNeedsYou, summarizeToolInput } from './runtime/daemon-host.js';
+import { createRuntimeHost, denyingResolver, pushConversationalNeedsYou, summarizeToolInput } from './runtime/daemon-host.js';
 import type { RuntimeHost, StatuslineUsage } from './runtime/types.js';
 import { type ApprovalMode, ApprovalModeStore } from './permissions/approval-mode.js';
 import { RecurrenceTracker } from './storage/recurrence-tracker.js';
@@ -405,7 +407,8 @@ async function main() {
     preapprovedFor: (sessionId) => engine.preapprovedRulesFor(sessionId),
   });
   // A card, restored ones included, must close before the host denies its gate, or an Approve could grant a call the host already timed out
-  const queue = new ApprovalQueue({ timeoutMs: config.sessionHost ? APPROVAL_TIMEOUT_MS - CARD_LEAD_MS : APPROVAL_TIMEOUT_MS, db: store.db });
+  const gateBudgetMs = config.sessionHost ? APPROVAL_TIMEOUT_MS - CARD_LEAD_MS : APPROVAL_TIMEOUT_MS;
+  const queue = new ApprovalQueue({ timeoutMs: gateBudgetMs, db: store.db });
   const modes = new ApprovalModeStore(permissionConfig);
   const recurrence = new RecurrenceTracker();
 
@@ -879,6 +882,12 @@ async function main() {
   }) => void = () => { /* wired later */ };
   let onScheduleProposal: (p: { sessionId: string; name: string; summary: string; trigger: Trigger; what: What }) => void = () => { /* wired later */ };
 
+  const permissionRequests = new PermissionRequests({
+    store: new PermissionRequestsStore(store.db),
+    timeoutMs: gateBudgetMs,
+    resolver: denyingResolver((denial) => recordActionDenial(denial)),
+    recordDenial: (req, ctx) => recordActionDenial({ actionName: ctx.action, sessionId: req.sessionId, toolName: req.rawName, toolInput: req.input }),
+  });
   runtimeHost = createRuntimeHost({
     engine, manager, allowlist, queue, modes, actionRegistry, worktreeManager, interactive,
     recurrence, stopTracker, pushSender, runBlobs, actionRunLedger, runsCapture,
@@ -887,6 +896,7 @@ async function main() {
     cwdForSession, findSessionTitle, notifyAll, endTurn, noteAuthFailure,
     // Reassigned once the action-edit handlers exist further down main().
     recordActionDenial: (denial) => recordActionDenial(denial),
+    permissionRequests,
   });
   const { checkWorkLaunch, outpostDispatch } = createOutpostDispatch({
     engine, manager, jobQueue, journalStore, pushSender,

@@ -1,4 +1,5 @@
-import { gateToolCall, onToolFailed, type GateDeps } from '../permissions/gate.js';
+import { actionMissReason, gateToolCall, onToolFailed, type GateDeps } from '../permissions/gate.js';
+import type { PermissionRequests, PermissionResolver, RequestContext } from '../permissions/permission-requests.js';
 import { readInputKey, recordableRead } from '../permissions/read-recording.js';
 import { AUTH_STOP_ERRORS } from '../work/job-liveness.js';
 import type { Allowlist } from '../permissions/allowlist.js';
@@ -39,6 +40,7 @@ export interface RuntimeHostDeps {
   findSessionTitle: (sessionId: string) => string | undefined;
   notifyAll: (message: unknown) => void;
   recordActionDenial: NonNullable<GateDeps['onActionDenial']>;
+  permissionRequests: PermissionRequests;
   endTurn: (sessionId: string) => void;
   noteAuthFailure: (sessionId: string, message: string) => void;
 }
@@ -46,6 +48,8 @@ export interface RuntimeHostDeps {
 // The daemon's answers to everything a runtime reports: tool gating, turn ends, usage.
 export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
   const { engine, manager, allowlist, pushSender } = d;
+  const withStep = (sessionId: string, ctx: RequestContext): RequestContext =>
+    ({ ...ctx, stepId: engine.interactiveTarget(sessionId)?.stepId });
 
   const gateDeps: GateDeps = {
     allowlist,
@@ -99,6 +103,10 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
       });
     },
     onActionDenial: (denial) => d.recordActionDenial(denial),
+    requestPermission: {
+      open: (req, ctx) => d.permissionRequests.open(req, withStep(req.sessionId, ctx)),
+      recordExternalWrite: (req, ctx, reason) => d.permissionRequests.recordExternalWrite(req, withStep(req.sessionId, ctx), reason),
+    },
   };
 
   return {
@@ -221,6 +229,14 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
       if (typeof sl.cost?.total_cost_usd === 'number') d.actionRunLedger.noteSessionCost(sessionId, sl.cost.total_cost_usd);
       if (typeof sl.model?.id === 'string' && sl.model.id) d.actionRunLedger.noteSessionModel(sessionId, sl.model.id);
     },
+  };
+}
+
+// Today's verdict on every action allowlist miss: record the denial for the improvement loop, then deny.
+export function denyingResolver(record: RuntimeHostDeps['recordActionDenial']): PermissionResolver {
+  return async (r) => {
+    record({ actionName: r.action, sessionId: r.sessionId, toolName: r.tool, toolInput: r.input });
+    return { allow: false, source: 'policy', reason: actionMissReason(r.action) };
   };
 }
 

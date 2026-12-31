@@ -67,8 +67,8 @@ describe('hook — the same session once handed back', () => {
   it('denies a miss and records it against the action', async () => {
     const denials: unknown[] = [];
     const r = await run({
+      hookInput: { tool_name: 'Bash', tool_input: { command: 'make build' }, session_id: 's1' },
       interactiveFor: () => false,
-      gatedForAction: () => ({ ...PUSH, alwaysAllowBashPatterns: [] }),
       onActionDenial: (d: unknown) => denials.push(d),
     });
     expect(r.hookSpecificOutput.permissionDecision).toBe('deny');

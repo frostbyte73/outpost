@@ -63,6 +63,7 @@ src/
   permissions/           # hook plumbing + gates
     gate.ts                # gateToolCall: the per-call decision every runtime's tool calls reach
     hook-server.ts, approval-mode.ts, approvals.ts
+    permission-requests.ts # an action allowlist miss as a durable request the gate awaits; adopted on replay
     allowlist.ts           # scopes + rules; shell-{split,safety}.ts are its bash lexer +
                            # argv/expansion bar, denial-suggestion.ts the rule offered on a miss
     file-flags.ts          # which flags name a FILE, and the /tmp shape one may name — the
@@ -96,6 +97,7 @@ src/
     stop-hook-tracker.ts, recurrence-tracker.ts, jobs-migrate.ts
     action-{revisions,edits}-store.ts  # SKILL.md version history + revert; durable half of the in-flight edit map
     action-runs-store.ts, denials-store.ts  # per-round run rows + every allowlist miss — the improvement loop's evidence
+    permission-requests-store.ts  # the permission_requests rows behind permissions/permission-requests.ts
   actions/               # registry + types; install.ts, scorecard.ts, improvement-pack.ts, proposal-intake.ts, skill-diff.ts
   steps/                 # step handlers: action.ts, orchestrated{,-policy,-inbox}.ts
     visual-loop.ts         # the visual lens's score ledger: best pass, when the loop ends, whether the best was kept

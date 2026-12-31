@@ -2,8 +2,10 @@ import { gatedMatch, type Allowlist } from './allowlist.js';
 import type { ApprovalQueue, PendingApproval } from './approvals.js';
 import { ApprovalModeStore, PLAN_MODE_ALWAYS, isPlanModeReadableMcpTool } from './approval-mode.js';
 import type { ActionAllowlist } from '../actions/types.js';
+import type { PermissionRequests } from './permission-requests.js';
+import { classifyBashCommand, classifyTool } from './tool-classify.js';
 import { verifyFileDigests } from '../work/write-draft.js';
-import { isMcpTool } from '../runtime/tools.js';
+import { canonicalToolName, isMcpTool } from '../runtime/tools.js';
 import type { GateDecision, GateRequest } from '../runtime/types.js';
 
 export interface GateDeps {
@@ -55,6 +57,8 @@ export interface GateDeps {
     toolName: string;
     toolInput: unknown;
   }) => void;
+  // An action allowlist miss becomes a durable request the gate awaits; absent, the miss denies at once.
+  requestPermission?: Pick<PermissionRequests, 'open' | 'recordExternalWrite'>;
 }
 
 const ALLOW: GateDecision = { allow: true };
@@ -116,7 +120,7 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
   const {
     allowlist, queue, modes, cwdForSession, worktreePathForSession, actionForSession,
     gatedForAction, pinFor, onPinConsumed, draftStateFor, onGatedDenial, onNotify, onActionDenial,
-    interactiveFor,
+    interactiveFor, requestPermission,
   } = deps;
   const { sessionId, tool, input } = req;
   const mode = modes.get(sessionId);
@@ -204,8 +208,13 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
       return ALLOW;
     }
     if (allowlist.allows(tool, input, projectCwd, action, worktreePath, sessionId)) return ALLOW;
+    const reason = actionMissReason(action);
+    const write = externalWrite(tool, input);
+    // A write no push rule covers never becomes a request a broker could grant; it is denied as before.
+    if (write) requestPermission?.recordExternalWrite(req, { action, cwd: projectCwd }, `${write}. ${reason}`);
+    else if (requestPermission) return requestPermission.open(req, { action, cwd: projectCwd });
     onActionDenial?.({ actionName: action, sessionId, toolName: req.rawName, toolInput: input });
-    return deny(`Not in action \`${action}\` allowlist — review the suggestion in the PWA.`);
+    return deny(reason);
   }
 
   // Ask / accept-edits (interactive sessions): consult allowlist; on miss, enqueue for
@@ -230,6 +239,18 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
   if (pending) onNotify(pending);
   const decision = await decisionPromise;
   return decision.allow ? ALLOW : { allow: false, ...(decision.reason ? { reason: decision.reason } : {}) };
+}
+
+export const actionMissReason = (action: string): string =>
+  `Not in action \`${action}\` allowlist — review the suggestion in the PWA.`;
+
+// The classifier's reason when the call is deterministically an external write.
+function externalWrite(tool: string, input: unknown): string | undefined {
+  const command = (input as { command?: unknown } | null)?.command;
+  const verdict = canonicalToolName(tool) === 'shell'
+    ? (typeof command === 'string' ? classifyBashCommand(command) : undefined)
+    : classifyTool(tool);
+  return verdict?.effect === 'external-write' ? verdict.reason : undefined;
 }
 
 // Not on an interrupt: whether the write landed is unknown, and a release could let it run twice.
