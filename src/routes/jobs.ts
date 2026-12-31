@@ -35,6 +35,7 @@ export interface JobsRoutesDeps {
   interactive: InteractiveStore;
   runtimes?: RuntimeRegistry;
   decisionGuard?: DecisionGuard;
+  decisionsFor?: (jobId: string) => unknown;
 }
 
 const DEFAULT_EVENT_LIMIT = 500;
@@ -131,11 +132,11 @@ async function handleStepResume(engine: WorkEngine, jobQueue: JobQueue, req: Inc
 }
 
 export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
-  const { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, interactive, runtimes, decisionGuard } = deps;
+  const { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, interactive, runtimes, decisionGuard, decisionsFor } = deps;
 
   const serialize = (j: JobRecord) =>
     serializeJob(j, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job),
-      (id) => interactive.isInteractive(id), (id) => engine.hasProjectSteps(id));
+      (id) => interactive.isInteractive(id), (id) => engine.hasProjectSteps(id), decisionsFor);
 
   const engagedRoute = engagedRouter(server, engine);
 

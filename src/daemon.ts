@@ -36,6 +36,7 @@ import { createDecisionIntake } from './decisions/intake.js';
 import { DecisionStore } from './decisions/store.js';
 import { createDecisionGuard, createDraftAdapters, ENFORCE_DECISIONS } from './decisions/drafts.js';
 import { createDecisionApplier } from './decisions/apply.js';
+import { createDecisionBroadcaster } from './decisions/snapshot.js';
 import { registerDecisionRoutes } from './routes/decisions.js';
 import type { JobRecord } from './work/work-types.js';
 import { ensureActionsInstalled, bundledRepoDir } from './actions/install.js';
@@ -1042,6 +1043,9 @@ async function main() {
   };
   const draftDeps = { jobQueue, store: decisionStore, engine, sendSessionTurn };
   const draftAdapters = createDraftAdapters(draftDeps);
+  const decisionBroadcast = createDecisionBroadcaster({ store: decisionStore, adapters: draftAdapters, notify: notifyAll });
+  decisionStore.onChange = decisionBroadcast.changed;
+  const decisionsFor = decisionBroadcast.snapshot;
   const decisionsInFlight = new Set<string>();
   const decisionGuard = createDecisionGuard(draftDeps, draftAdapters, { enforce: ENFORCE_DECISIONS, inFlight: decisionsInFlight });
   const decisionApplier = createDecisionApplier({
@@ -1054,7 +1058,7 @@ async function main() {
     void decisionApplier.sweep();
     decisionSweeps = setInterval(() => void decisionApplier.sweep(), 1000).unref();
   };
-  registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes, decisionGuard });
+  registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes, decisionGuard, decisionsFor });
   registerAuthorDraftRoutes(server, { jobQueue, engine, decisionGuard });
   registerDecisionRoutes(server, {
     store: decisionStore, adapters: draftAdapters, engine, inFlight: decisionsInFlight, ready: () => decisionSweeps !== undefined,
@@ -1523,6 +1527,7 @@ async function main() {
   jobQueue.subscribe((ev) => {
     if (ev.kind === 'upsert') {
       notifyAll({ type: 'work_job_changed', jobId: ev.jobId, job: serializeJob(ev.job, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job), (id) => interactive.isInteractive(id), (id) => engine.hasProjectSteps(id)) });
+      decisionBroadcast.changed(ev.jobId);
       const terminal = ev.job.state === 'done' || ev.job.state === 'failed' || ev.job.state === 'abandoned';
       // A schedule-spawned code.* job (createSpawnDeps.createJob) is a JobRecord like any
       // other — tag it with schedule context so it lands in the ledger as kind:'sched'
@@ -1538,6 +1543,7 @@ async function main() {
       }
     } else {
       notifyAll({ type: 'work_job_changed', jobId: ev.jobId, job: null });
+      decisionBroadcast.forget(ev.jobId);
     }
   });
 

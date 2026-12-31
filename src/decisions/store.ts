@@ -62,6 +62,8 @@ export interface DecisionVerdict {
   pressedAt?: number;
   at: number;
   sentAt?: number;
+  // The item's state when this verdict was given, which an undo of it restores
+  priorState?: ItemState;
 }
 
 export interface DecisionMessage { id: string; itemId: string; role: MessageRole; text: string; verdictId?: string; at: number }
@@ -106,7 +108,16 @@ const DECLINED = (seq: string) => `COALESCE((SELECT d.verdict FROM decision_verd
 const DECLINE_STANDS = 'Undo the Decline first';
 
 export class DecisionStore {
+  // Told after every write that touches a sequence, outside its transaction
+  onChange?: (jobId: string) => void;
+
   constructor(private readonly db: OutpostDb) {}
+
+  private changed(sequenceId: string | undefined): void {
+    const row = sequenceId === undefined ? undefined : this.db.get<{ job_id: string }>('SELECT job_id FROM decision_sequence WHERE id = ?', [sequenceId]);
+    if (!row) return;
+    try { this.onChange?.(row.job_id); } catch { /* a listener never fails the write it heard about */ }
+  }
 
   // A resubmit revises the newest unresolved sequence for the draft; items it omits stay as they were unless listed in dropped
   save(input: DraftKey & { draftVersion?: number; stage?: boolean; items: SavedItem[]; dropped?: string[] }, now = Date.now()): SequenceWithItems {
@@ -138,7 +149,9 @@ export class DecisionStore {
           [seqId, authorId]);
       }
     });
-    return this.current(input)!;
+    const saved = this.current(input)!;
+    this.changed(saved.id);
+    return saved;
   }
 
   current(key: DraftKey): SequenceWithItems | undefined {
@@ -193,13 +206,20 @@ export class DecisionStore {
       );
     });
     if (refusal) return { ok: false, reason: refusal };
+    this.changed(sequenceId);
     const verdict = toVerdict(this.db.get<Row>('SELECT * FROM decision_verdict WHERE id = ?', [id])!);
     return { ok: true, verdict, sequence: this.withItems(this.db.get<Row>('SELECT * FROM decision_sequence WHERE id = ?', [sequenceId])!) };
   }
 
   // Takes back a verdict whose turn couldn't be sent, so the item reads as it did before and can be decided again
   retract(itemId: string, note: string, now = Date.now()): void {
-    this.db.write((tx) => undoLast(tx, itemId, randomUUID(), itemNow(tx, itemId), 'session', now, note));
+    let sequenceId = '';
+    this.db.write((tx) => {
+      const cur = itemNow(tx, itemId);
+      sequenceId = cur.sequence_id;
+      undoLast(tx, itemId, randomUUID(), cur, 'session', now, note);
+    });
+    this.changed(sequenceId);
   }
 
   // All non-dropped items accepted, a user accept at this version and after the newest Ask, and past the undo window
@@ -234,12 +254,16 @@ export class DecisionStore {
       tx.run('UPDATE decision_sequence SET resolved_at = ? WHERE id = ?', [now, String(cur.id)]);
       resolved = true;
     });
-    return resolved ? this.current(key) : undefined;
+    if (!resolved) return undefined;
+    const seq = this.current(key)!;
+    this.changed(seq.id);
+    return seq;
   }
 
   recordVerdict(v: NewVerdict, now = Date.now()): DecisionVerdict {
     const id = randomUUID();
     this.db.write((tx) => insertVerdict(tx, id, v, now));
+    this.changed(v.sequenceId);
     return toVerdict(this.db.get<Row>('SELECT * FROM decision_verdict WHERE id = ?', [id])!);
   }
 
@@ -247,6 +271,7 @@ export class DecisionStore {
     const id = randomUUID();
     this.db.write((tx) => tx.run('INSERT INTO decision_message (id, item_id, role, text, verdict_id, at) VALUES (?, ?, ?, ?, ?, ?)',
       [id, m.itemId, m.role, m.text, m.verdictId ?? null, now]));
+    this.changed(this.db.get<{ sequence_id: string }>('SELECT sequence_id FROM decision_item WHERE id = ?', [m.itemId])?.sequence_id);
     return toMessage(this.db.get<Row>('SELECT * FROM decision_message WHERE id = ?', [id])!);
   }
 
@@ -270,21 +295,39 @@ export class DecisionStore {
 
   markSent(verdictId: string, now = Date.now()): void {
     this.db.write((tx) => tx.run('UPDATE decision_verdict SET sent_at = ? WHERE id = ? AND sent_at IS NULL', [now, verdictId]));
+    this.changed(this.verdict(verdictId)?.sequenceId);
   }
 
   // An Ask whose turn couldn't be sent never reached anyone, so it goes rather than staying behind as a question nobody saw
   dropAsk(verdictId: string): void {
+    const sequenceId = this.verdict(verdictId)?.sequenceId;
     this.db.write((tx) => {
       tx.run('DELETE FROM decision_message WHERE verdict_id = ?', [verdictId]);
       tx.run("DELETE FROM decision_verdict WHERE id = ? AND verdict = 'ask' AND sent_at IS NULL", [verdictId]);
     });
+    this.changed(sequenceId);
   }
 
   // The oldest Reject or Ask still waiting for its author to be idle; none goes out while a Decline stands
   nextQueued(sequenceId: string): QueuedVerdict | undefined {
-    if (this.declined(sequenceId)) return undefined;
-    const row = this.db.all<UnsentRow>(`${UNSENT} AND v.sequence_id = ? ORDER BY v.at, v.rowid`, [sequenceId]).find((r) => this.isLive(r));
-    return row && { id: row.id, verdict: row.verdict, note: row.note ?? '', itemId: row.item_id };
+    return this.queued(sequenceId)[0];
+  }
+
+  queued(sequenceId: string): QueuedVerdict[] {
+    if (this.declined(sequenceId)) return [];
+    return this.db.all<UnsentRow>(`${UNSENT} AND v.sequence_id = ? ORDER BY v.at, v.rowid`, [sequenceId]).filter((r) => this.isLive(r))
+      .map((row) => ({ id: row.id, verdict: row.verdict, note: row.note ?? '', itemId: row.item_id }));
+  }
+
+  openForJob(jobId: string): SequenceWithItems[] {
+    return this.db.all<Row>('SELECT * FROM decision_sequence WHERE job_id = ? AND resolved_at IS NULL ORDER BY rowid', [jobId]).map((r) => this.withItems(r));
+  }
+
+  lastMessageAt(sequenceId: string): Map<string, number> {
+    const rows = this.db.all<{ item_id: string; at: number }>(
+      'SELECT m.item_id, MAX(m.at) AS at FROM decision_message m JOIN decision_item i ON i.id = m.item_id WHERE i.sequence_id = ? GROUP BY m.item_id',
+      [sequenceId]);
+    return new Map(rows.map((r) => [r.item_id, Number(r.at)]));
   }
 
   declined(sequenceId: string): boolean {
@@ -349,6 +392,7 @@ export class DecisionStore {
   // A Decline given on a version the draft has since moved past isn't the user's verdict on the new one
   dropDecline(sequenceId: string, note: string, now = Date.now()): void {
     this.db.write((tx) => insertVerdict(tx, randomUUID(), { sequenceId, verdict: 'undo', note, by: 'session' }, now));
+    this.changed(sequenceId);
   }
 
   // Each of your messages says whether its turn went out, still waits for the author, or never will
@@ -384,6 +428,7 @@ export class DecisionStore {
       insertVerdict(tx, id, { sequenceId, verdict: r.verdict, note: r.note }, now);
     });
     if (refusal) return { ok: false, reason: refusal };
+    this.changed(sequenceId);
     return { ok: true, verdict: this.verdict(id)!, sequence: this.sequence(sequenceId)! };
   }
 }
@@ -444,10 +489,13 @@ function verdictRefusal(tx: OutpostDb, cur: ItemNow, v: VerdictInput, now: numbe
   return cur.state === 'accepted' && last?.verdict === 'accept' && now - Number(last.at) <= UNDO_MS ? undefined : 'too late to undo';
 }
 
-// The newest verdict no later undo took back: each undo cancels the newest verdict still standing before it. An Ask changes no state
-function standingVerdict(tx: OutpostDb, itemId: string): Row | undefined {
+const standingVerdict = (tx: OutpostDb, itemId: string): Row | undefined =>
+  standingOf(tx.all<Row>("SELECT * FROM decision_verdict WHERE item_id = ? AND verdict <> 'ask' ORDER BY at DESC, rowid DESC", [itemId]));
+
+// The newest verdict no later undo took back, from an item's non-Ask verdicts newest first: each undo cancels the newest still standing before it
+export function standingOf<R extends { verdict?: unknown }>(rows: R[]): R | undefined {
   let cancelled = 0;
-  for (const row of tx.all<Row>("SELECT * FROM decision_verdict WHERE item_id = ? AND verdict <> 'ask' ORDER BY at DESC, rowid DESC", [itemId])) {
+  for (const row of rows) {
     if (row.verdict === 'undo') cancelled++;
     else if (cancelled > 0) cancelled--;
     else return row;
@@ -520,7 +568,7 @@ function toVerdict(r: Row): DecisionVerdict {
   return {
     id: String(r.id), sequenceId: String(r.sequence_id), itemId: opt(r.item_id), verdict: r.verdict as Verdict, note: opt(r.note),
     itemVersion: opt(r.item_version), sequenceVersion: Number(r.sequence_version), by: r.by as DecidedBy,
-    shownAt: opt(r.shown_at), pressedAt: opt(r.pressed_at), at: Number(r.at), sentAt: opt(r.sent_at),
+    shownAt: opt(r.shown_at), pressedAt: opt(r.pressed_at), at: Number(r.at), sentAt: opt(r.sent_at), priorState: opt(r.prior_state),
   };
 }
 

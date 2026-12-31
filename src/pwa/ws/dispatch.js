@@ -28,6 +28,7 @@ import {
 import { usage } from '../state/usage.js';
 import { baseModelId } from '../utils/context-usage.js';
 import { work } from '../state/work.js';
+import { decisions } from '../state/decisions.js';
 import { sessionActivity } from '../state/session-activity.js';
 import { settings } from '../state/settings.js';
 import { workspace } from '../state/workspace.js';
@@ -86,7 +87,7 @@ export function dispatchSession(msg, sid) {
 // Messages whose stores are per backend; every other type is applied only from the active backend.
 const BACKEND_SCOPED = new Set([
   'notifications_snapshot', 'approval_pending', 'approval_resolved',
-  'work_job_changed', 'work_launch_changed', 'session_activity', 'sessions_changed',
+  'work_job_changed', 'work_launch_changed', 'session_activity', 'sessions_changed', 'decisions_changed',
   'run_appended', 'schedules_changed', 'schedule_run_changed', 'schedule_draft_ready', 'schedule_draft_failed',
   'actions_changed', 'action_edit_activity', 'action_run_settled', 'action_revised',
   'claude_auth_failed', 'user_prs_changed', 'update_status', 'daemon_account_usage',
@@ -476,6 +477,11 @@ const broadcastHandlers = {
     // Tracked-job surfaces (Tracked list/detail) already react to work.applyWsEvent
     // via their own store subscription — no forced re-render needed here.
     work.forBackend(backendId)?.applyWsEvent({ jobId: msg.jobId, job: msg.job });
+    if (msg.job === null) decisions.forBackend(backendId)?.forget(msg.jobId);
+  },
+
+  decisions_changed(msg, backendId) {
+    decisions.forBackend(backendId)?.applySnapshot(msg.jobId, { asOf: msg.asOf, sequences: msg.sequences ?? [] }, true);
   },
 
   session_activity(msg, backendId) {

@@ -14,6 +14,7 @@ function initialState() {
     error: null,
     filter: 'all',
     lastFetchedAt: 0,
+    listRequestedAt: 0,
     lastLinearSyncAt: null,
     // The governor's app-wide queue (LaunchQueueSummary) — rides GET /api/work/jobs.
     launchQueue: null,
@@ -75,12 +76,16 @@ function createWorkStore(backend) {
 
     async loadAll() {
       store.set((s) => ({ ...s, loading: true, error: null }));
+      const requestedAt = performance.now();
       try {
         const data = await api.listJobs();
         const jobs = Array.isArray(data?.jobs) ? data.jobs : [];
         const lastLinearSyncAt = typeof data?.lastLinearSyncAt === 'number' ? data.lastLinearSyncAt : null;
         const launchQueue = data?.launchQueue ?? null;
-        store.set((s) => ({ ...s, jobs, byId: indexJobs(jobs), loading: false, lastFetchedAt: Date.now(), lastLinearSyncAt, launchQueue }));
+        // An overlapping older request that resolves last would roll the list back
+        store.set((s) => (requestedAt < s.listRequestedAt
+          ? { ...s, loading: false }
+          : { ...s, jobs, byId: indexJobs(jobs), listRequestedAt: requestedAt, loading: false, lastFetchedAt: Date.now(), lastLinearSyncAt, launchQueue }));
       } catch (e) {
         store.set((s) => ({ ...s, loading: false, error: e.message }));
       }

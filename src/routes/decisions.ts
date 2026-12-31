@@ -3,6 +3,7 @@ import type { Server } from '../server.js';
 import type { WorkEngine } from '../work/engine.js';
 import { answering, binds, isComplete, sendNext, type DraftAdapters } from '../decisions/drafts.js';
 import { UNDO_MS, type DecisionItem, type DecisionStore, type SequenceWithItems, type UserVerdict } from '../decisions/store.js';
+import { itemContext, itemView } from '../decisions/snapshot.js';
 import { engagedRouter, readJsonObject } from './util.js';
 
 export interface DecisionRoutesDeps {
@@ -32,9 +33,18 @@ export function registerDecisionRoutes(server: Server, deps: DecisionRoutesDeps)
   route('POST', '/api/work/jobs/:id/decisions/:itemId', (req, res) => handleVerdict(deps, req, res));
   route('POST', '/api/work/jobs/:id/steps/:stepId/decision-sequences/:sequenceId', (req, res) => handleSequenceVerdict(deps, req, res));
   route('POST', '/api/work/jobs/:id/decision-sequences/:sequenceId', (req, res) => handleSequenceVerdict(deps, req, res));
-  // Reading a thread isn't taking part in the step, so it doesn't mark the job engaged
+  // Reading a thread or a decision isn't taking part in the step, so neither marks the job engaged
   server.route('GET', '/api/work/jobs/:id/steps/:stepId/decisions/:itemId/thread', async (req, res) => handleThread(deps, req, res));
   server.route('GET', '/api/work/jobs/:id/decisions/:itemId/thread', async (req, res) => handleThread(deps, req, res));
+  server.route('GET', '/api/work/jobs/:id/steps/:stepId/decisions/:itemId', async (req, res) => handleItem(deps, req, res));
+  server.route('GET', '/api/work/jobs/:id/decisions/:itemId', async (req, res) => handleItem(deps, req, res));
+}
+
+// The whole passage, which the job snapshot cuts to 8 KB and sends for the current decision only
+function handleItem(deps: DecisionRoutesDeps, req: IncomingMessage, res: ServerResponse): void {
+  const found = findItem(deps, req);
+  if (!found) { refuse(res, { status: 404, text: 'not found' }); return; }
+  respond(res, { item: itemView(found.item, itemContext(deps.store, found.sequence), 'full') });
 }
 
 function findItem(deps: DecisionRoutesDeps, req: IncomingMessage) {
