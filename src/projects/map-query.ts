@@ -88,7 +88,7 @@ function concerns({ map, catalog }: QueryContext, state: string | undefined, due
     .filter((c) => !due || (c.state === 'deferred' && c.by === due));
 }
 
-function entityById(map: ProjectMap, id: string): { kind: Kind; entity: Entity } | undefined {
+export function entityById(map: ProjectMap, id: string): { kind: Kind; entity: Entity } | undefined {
   for (const key of COLLECTIONS) {
     const e = map[key].find((x) => x.id === id);
     if (e) return { kind: KIND_BY_KEY[key], entity: e };
