@@ -110,6 +110,55 @@ describe('WorkEngine — sessions an API error stopped', () => {
   });
 });
 
+describe('WorkEngine — a step the session host lost', () => {
+  it('resumes every step the loss failed on its own session, with the interrupted round, once', async () => {
+    const { engine, queue, resumed, jobId, stepId } = makeEngine();
+    const siblingId = engine.addStepManually(jobId, {
+      type: 'orchestrated', controller: 'code.orchestrate-pr', title: 'Other', description: 'd', goal: 'g',
+      workspace: { kind: 'writable', repoCwd: '/tmp', branch: 'feat/y' },
+    })!.id;
+    const queued = { id: 'i1', at: 1, kind: 'dispatch-done' as const, dispatchId: 'd1' };
+    queue.mutate(jobId, (j) => ({
+      ...j, steps: j.steps.map((s) => s.id === stepId
+        ? { ...s, pendingRound: { id: 'r1', action: 'code.implement', note: 'n' }, inbox: [queued] } as OrchestratedStep
+        : s.id === siblingId ? { ...s, sessionId: 'sess-2' } as OrchestratedStep : s),
+    }));
+    engine.rehydrateSessionBindings();
+    engine.onApiStop('sess-1', 'rate_limit');
+    engine.onStepFailed(jobId, stepId, 'host lost it', { journal: false, resumable: true });
+    engine.onStepFailed(jobId, siblingId, 'host lost it', { journal: false, resumable: true });
+    queue.mutate(jobId, (j) => ({ ...j, state: 'failed' }));
+
+    engine.onStepResume(jobId, stepId);
+    engine.onStepResume(jobId, stepId);
+    expect(engine.resumeStalls(jobId)).toBe(0);
+    await flush();
+
+    expect(resumed).toEqual([
+      expect.objectContaining({ sessionId: 'sess-1', content: '/code.implement' }),
+      expect.objectContaining({ sessionId: 'sess-2', content: '/code.orchestrate-pr' }),
+    ]);
+    const step = queue.get(jobId)!.steps.find((s) => s.id === stepId) as OrchestratedStep;
+    expect(step.inbox).toEqual([]);
+    expect(step.pendingRound?.delivered).toEqual([queued]);
+    expect(queue.get(jobId)!.steps.every((s) => !s.failure)).toBe(true);
+    expect(queue.get(jobId)!.state).toBe('executing');
+  });
+
+  it('refuses while another step holds a failure Resume cannot clear', async () => {
+    const { engine, queue, resumed, jobId, stepId } = makeEngine();
+    const otherId = engine.addStepManually(jobId, {
+      type: 'action', action: 'read.investigate', title: 'Investigate', description: 'd', goal: 'g', workspace: { kind: 'none' },
+    })!.id;
+    engine.onStepFailed(jobId, stepId, 'host lost it', { journal: false, resumable: true });
+    engine.onStepFailed(jobId, otherId, 'a real failure', { journal: false });
+    expect(() => engine.onStepResume(jobId, stepId)).toThrow('Retry the step that failed first (Investigate); then Resume.');
+    await flush();
+    expect(resumed).toEqual([]);
+    expect(queue.get(jobId)!.steps.find((s) => s.id === stepId)!.failure?.resumable).toBe(true);
+  });
+});
+
 // A paused queue holds the daemon's own starts. The planner's resume after a sign-in is one of
 // those; the user's Resume click is not.
 describe('WorkEngine — a stalled planner resumes through the launch governor', () => {

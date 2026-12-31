@@ -231,6 +231,19 @@ export interface OrchestratorEnvelope {
   recentLessons?: JournalEntry[];
 }
 
+// The latest of the job's open replan requests; any others still show in currentSteps.
+export function replanRequestView(j: JobRecord): OrchestratorEnvelope['replanRequest'] {
+  const asking = j.steps
+    .filter((s) => !s.cancelled && s.state === 'replan_requested' && s.replanRequest)
+    .sort((a, b) => b.replanRequest!.at - a.replanRequest!.at)[0];
+  if (!asking) return undefined;
+  const { reason, evidence, suggestion } = asking.replanRequest!;
+  return {
+    stepId: asking.id, action: asking.type === 'orchestrated' ? asking.controller : asking.action, reason,
+    ...(evidence ? { evidence } : {}), ...(suggestion ? { suggestion } : {}),
+  };
+}
+
 export interface StepEnvelopeBase {
   kind: 'step';
   jobId: string;

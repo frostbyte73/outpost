@@ -106,13 +106,22 @@ function descriptionFor(s) {
 // `sessionId` and cold-spawns against a freshly built envelope (onStepRetry in work/engine.ts),
 // so the next attempt has no transcript and no memory of the one you're correcting. What you
 // type here, and the failure it replaces, are the only things that cross that boundary. The
-// button stays live with the box empty: a bare retry is still one click.
-function retryComposerHtml() {
+// button stays live with the box empty: a bare retry is still one click. Resume, offered only
+// when the session host lost the session, continues that same session from its transcript.
+// Mirrors resumeLostSteps (work/restart-reconcile.ts), which refuses the rest with a 400.
+function canResume(job, s) {
+  const lost = (x) => !x.cancelled && x.failure?.resumable && x.sessionId;
+  return lost(s) && job.state !== 'abandoned' && job.state !== 'done'
+    && !job.steps.some((x) => !x.cancelled && x.failure && !lost(x));
+}
+
+function retryComposerHtml(job, s) {
   return `
     <div class="thread-composer retry-compose" data-composer="step-retry">
       <textarea class="thread-compose-input" rows="1" data-autogrow
         placeholder="What went wrong? The retry reads this (optional)."></textarea>
       <div class="thread-composer-row">
+        ${canResume(job, s) ? '<button class="o-btn" data-step-action="resume-step">Resume</button>' : ''}
         <button class="o-btn o-btn--danger" data-step-action="retry">Retry</button>
       </div>
     </div>`;
@@ -134,7 +143,7 @@ function attemptsHtml(s) {
 }
 
 function actionFor(job, s) {
-  if (s.failure) return retryComposerHtml();
+  if (s.failure) return retryComposerHtml(job, s);
   if (s.cancelled) return waitSessionButton(job, s);
   // An orchestrated step's affordances (gate, message, mark-resolved) all live in its
   // own card, which owns the wiring too.
@@ -400,6 +409,10 @@ export function wireTimelineStep(el, job, s) {
         const ta = el.querySelector('[data-composer="step-retry"] textarea');
         void work.retryStep(job.id, s.id, (ta?.value ?? '').trim() || undefined)
           .catch((err) => alert(`Retry failed: ${err?.message ?? err}`));
+      }
+      else if (kind === 'resume-step') {
+        void work.resumeStep(job.id, s.id)
+          .catch((err) => alert(`Resume failed: ${err?.message ?? err}`));
       }
       else if (kind === 'take-wheel' || kind === 'hand-back') {
         const sessionId = btn.getAttribute('data-wheel-session');

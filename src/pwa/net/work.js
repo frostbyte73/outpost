@@ -53,6 +53,7 @@ export function createWorkApi(backend) {
     resolveStep(id, stepId, payload) { return req(`${stepPath(id, stepId)}/resolve`, { method: 'POST', body: JSON.stringify(payload ?? {}) }); },
     approveAuthorDraft(id, stepId, version) { return req(`${stepPath(id, stepId)}/approve-draft`, { method: 'POST', body: JSON.stringify({ version }) }); },
     retryStep(id, stepId, note)      { return req(`${stepPath(id, stepId)}/retry`, { method: 'POST', body: JSON.stringify(note ? { note } : {}) }); },
+    resumeStep(id, stepId)           { return req(`${stepPath(id, stepId)}/resume`, { method: 'POST', body: '{}' }); },
     tickNow(id)                      { return req(`${jobPath(id)}/tick`, { method: 'POST', body: '{}' }); },
     rerunLatest(id)                  { return req(`${jobPath(id)}/rerun-latest`, { method: 'POST', body: '{}' }); },
     resumeStalled(id)                { return req(`${jobPath(id)}/resume-stalled`, { method: 'POST', body: '{}' }); },

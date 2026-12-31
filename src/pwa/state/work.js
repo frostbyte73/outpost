@@ -151,6 +151,7 @@ function createWorkStore(backend) {
       return res;
     },
     async retryStep(id, stepId, note) { return call(() => api.retryStep(id, stepId, note)); },
+    async resumeStep(id, stepId)   { return call(() => api.resumeStep(id, stepId)); },
     async rerunLatest(id)          { return call(() => api.rerunLatest(id)); },
     async resumeStalled(id)        { return call(() => api.resumeStalled(id)); },
     async runAllQueued()           { return call(() => api.runAllQueued()); },

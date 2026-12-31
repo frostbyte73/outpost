@@ -114,6 +114,17 @@ async function handleDraftDecision(
   }
 }
 
+async function handleStepResume(engine: WorkEngine, jobQueue: JobQueue, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const m = (req.url ?? '').match(/^\/api\/work\/jobs\/([\w-][\w.-]*)\/steps\/([\w-]+)\/resume$/);
+  if (!m) { res.statusCode = 404; res.end('not found'); return; }
+  if (!await readJsonObject(req, res, { allowEmpty: true })) return;
+  try { engine.onStepResume(m[1]!, m[2]!); }
+  catch (e) { res.statusCode = 400; res.end((e as Error).message); return; }
+  res.statusCode = 200;
+  res.setHeader('content-type', 'application/json');
+  res.end(JSON.stringify({ job: jobQueue.get(m[1]!) ?? null }));
+}
+
 export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
   const { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, interactive, runtimes } = deps;
 
@@ -634,6 +645,8 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ job: jobQueue.get(m[1]!) ?? null }));
   });
+
+  engagedRoute('POST', '/api/work/jobs/:id/steps/:stepId/resume', (req, res) => handleStepResume(engine, jobQueue, req, res));
 
   engagedRoute('POST', '/api/work/jobs/:id/steps/:stepId/message', async (req, res) => {
     const m = (req.url ?? '').match(/^\/api\/work\/jobs\/([\w-][\w.-]*)\/steps\/([\w-]+)\/message$/);

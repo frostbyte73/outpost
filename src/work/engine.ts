@@ -29,11 +29,11 @@ import type {
   WorkspaceRef,
   SessionStall,
 } from './work-types.js';
-import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, updateEnvelopeCatalog, repointEnvelopeJobFile, writeEnvelope, writeJobSnapshot, STEP_TYPE_CATALOG, type OrchestratorEnvelope, type ActionCatalogEntry, type CatalogScope } from './envelope.js';
+import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, replanRequestView, updateEnvelopeCatalog, repointEnvelopeJobFile, writeEnvelope, writeJobSnapshot, STEP_TYPE_CATALOG, type OrchestratorEnvelope, type ActionCatalogEntry, type CatalogScope } from './envelope.js';
 import { readonlyView, sessionWorkspaceError, workspaceError } from './workspace.js';
 import { waitSessionContext } from './wait-session-context.js';
 import {
-  ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, rehydrateSessionBindings as rehydrateBindings, stallIdleSessions as stallIdle,
+  ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, resumeLostSteps, rehydrateSessionBindings as rehydrateBindings, stallIdleSessions as stallIdle,
   type RestartHost, type SessionRole,
 } from './restart-reconcile.js';
 import { hasUserSession, type SessionReport } from './work-launch.js';
@@ -138,19 +138,6 @@ export function isReactiveAction(action: string): boolean {
 
 export function actionNameForStep(s: Step): string {
   return s.type === 'orchestrated' ? s.controller : s.action;
-}
-
-// The latest of the job's open replan requests; any others still show in currentSteps.
-function replanRequestView(j: JobRecord): OrchestratorEnvelope['replanRequest'] {
-  const asking = j.steps
-    .filter((s) => !s.cancelled && s.state === 'replan_requested' && s.replanRequest)
-    .sort((a, b) => b.replanRequest!.at - a.replanRequest!.at)[0];
-  if (!asking) return undefined;
-  const { reason, evidence, suggestion } = asking.replanRequest!;
-  return {
-    stepId: asking.id, action: actionNameForStep(asking), reason,
-    ...(evidence ? { evidence } : {}), ...(suggestion ? { suggestion } : {}),
-  };
 }
 
 // A step accepts plan-editor patches before it starts, and again once it has FAILED. `sessionId`
@@ -582,14 +569,19 @@ export class WorkEngine {
       { kind: 'session_resumed', who, body: [...new Set(picked.map((x) => x.error))].join(', ') },
     ));
     for (const st of picked) {
-      const s = st.stepId ? j.steps.find((x) => x.id === st.stepId) : undefined;
       const resumed = !st.stepId ? this.resumeOrchestratorSession(jobId, st.sessionId, who === 'user')
         : st.dispatchId ? this.dispatchResume(jobId, st.stepId, st.dispatchId)
-        : s?.type === 'orchestrated' ? this.resumeControllerRound(jobId, st.stepId, s.pendingRound?.action ?? s.boundAction, s.pendingRound?.note, s.pendingRound?.id, who === 'user')
-        : this.dispatchActionResume(jobId, st.stepId, who === 'user');
+        : this.resumeStepSession(jobId, st.stepId, who === 'user');
       void resumed.catch((e) => console.warn(`[work] resuming stalled session ${st.sessionId.slice(0, 8)} failed: ${(e as Error).message}`));
     }
     return picked.length;
+  }
+
+  private resumeStepSession(jobId: string, stepId: string, userInitiated: boolean): Promise<void> {
+    const s = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
+    return s?.type === 'orchestrated'
+      ? this.resumeControllerRound(jobId, stepId, s.pendingRound?.action ?? s.boundAction, s.pendingRound?.note, s.pendingRound?.id, userInitiated)
+      : this.dispatchActionResume(jobId, stepId, userInitiated);
   }
 
   // After a sign-in: every job's auth stalls resume on their own, which is what the sign-in
@@ -3339,6 +3331,19 @@ export class WorkEngine {
       kind: 'step_retried', who: 'user', stepId,
       body: trimmed ? `${this.stepLabel(jobId, stepId)} — ${trimmed}` : this.stepLabel(jobId, stepId),
     }));
+    void this.tickOne(jobId);
+  }
+
+  // The role binds before launch so a refused launch parks as a resumable stall, not an undriven step.
+  onStepResume(jobId: string, stepId: string): void {
+    const plan = resumeLostSteps(this.opts.queue.get(jobId), stepId, this.ctx.now(), randomUUID);
+    if (!plan) return;
+    this.mutate(jobId, () => this.appendEvent(plan.job, { kind: 'session_resumed', who: 'user', stepId, body: this.stepLabel(jobId, stepId) }));
+    for (const s of plan.steps) {
+      this.roleBySession.set(s.sessionId!, { role: 'step', jobId, stepId: s.id });
+      void this.resumeStepSession(jobId, s.id, true)
+        .catch((e) => this.onStepFailed(jobId, s.id, `resume failed: ${(e as Error).message}`, { journal: false }));
+    }
     void this.tickOne(jobId);
   }
 

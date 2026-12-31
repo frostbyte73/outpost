@@ -1,5 +1,5 @@
 import type { ActionStep, InboxItem, JobEvent, JobEventKind, JobRecord, PrFacts, Step } from './work-types.js';
-import { coalesceExternal } from '../steps/orchestrated-inbox.js';
+import { coalesceExternal, drainForDelivery } from '../steps/orchestrated-inbox.js';
 import { isTerminalStep } from '../steps/index.js';
 
 export const HOST_RESTART_STEP = 'Session host restarted, so this step stopped. Resume or Retry.';
@@ -58,6 +58,34 @@ export function reconcileBootState(h: RestartHost): void {
       }
     }
   }
+}
+
+const isLost = (s: Step) => !s.cancelled && !!s.failure?.resumable && !!s.sessionId;
+
+// The job after a Resume, or null when the step is already resuming. Every resumable-failed step
+// clears together, and any other failure refuses it: a failure left behind flips the job back to
+// failed, where nothing wakes the resumed steps.
+export function resumeLostSteps(j: JobRecord | undefined, stepId: string, now: number, newId: () => string): { job: JobRecord; steps: Step[] } | null {
+  const target = j?.steps.find((x) => x.id === stepId);
+  if (j && target && !target.failure && target.sessionId && !isTerminalStep(target)) return null;
+  if (!j || !target || !isLost(target) || j.state === 'abandoned' || j.state === 'done') throw new Error("This step can't be resumed; use Retry.");
+  const blocker = j.steps.find((s) => !s.cancelled && s.failure && !isLost(s));
+  if (blocker) throw new Error(`Retry the step that failed first (${blocker.title}); then Resume.`);
+  const lost = j.steps.filter(isLost);
+  const sessions = new Set(lost.map((s) => s.sessionId));
+  const steps = j.steps.map((s): Step => {
+    if (!lost.includes(s)) return s;
+    if (s.type !== 'orchestrated') return { ...s, failure: undefined, updatedAt: now };
+    const base = { ...s, failure: undefined, updatedAt: now, state: 'running' as const };
+    if (!s.inbox.length) return base;
+    const { step, items } = drainForDelivery(base);
+    const round = s.pendingRound ?? { id: newId(), action: s.boundAction ?? s.controller };
+    return { ...step, pendingRound: { ...round, delivered: [...(round.delivered ?? []), ...items] } };
+  });
+  return {
+    job: { ...j, steps, state: j.state === 'failed' ? 'executing' : j.state, stalls: j.stalls?.filter((st) => !sessions.has(st.sessionId)) },
+    steps: steps.filter((s) => sessions.has(s.sessionId)),
+  };
 }
 
 // A step still in its in-flight state with a sessionId set may be orphaned. Without the session
