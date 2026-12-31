@@ -1,7 +1,7 @@
 import { cursorDeny } from '../runtime/cursor/hooks.js';
 import { CodexRuntime } from '../runtime/codex/runtime.js';
 import { openNdjsonLog, type NdjsonLog } from '../runtime/event-ndjson.js';
-import type { FirstTurnSeed, RuntimeSession, StartOpts } from '../runtime/types.js';
+import type { FirstTurnSeed, RuntimeId, RuntimeSession, StartOpts } from '../runtime/types.js';
 import type { Outbox } from './outbox.js';
 import type { HookRuntime, OutEntry, SpawnFrame, TurnFrame } from './protocol.js';
 import type { Relay } from './relay.js';
@@ -15,6 +15,9 @@ interface Entry {
   ended: boolean;
   stopping: boolean;
   held: boolean;
+  runtime: RuntimeId;
+  // How long an open gate of this session waits, from the spawn's boot
+  budgetMs: number;
   turnIds: Set<string>;
   seed?: FirstTurnSeed;
   // The seed the runtime was last handed, which a segment request offers back as the one it has queued
@@ -47,6 +50,15 @@ export class HostSessions {
     this.dropIfAcked(id);
   }
 
+  gateBudgetMs(id: string): number | undefined {
+    return this.table.get(id)?.budgetMs;
+  }
+
+  // Codex and Cursor ask through the daemon's hook call, which the daemon answers with a deny when it detaches
+  closeHookGates(): void {
+    for (const [id, e] of this.table) if (e.runtime === 'codex' || e.runtime === 'cursor') this.relay().closeSessionGates(id, 'interrupted');
+  }
+
   liveIds(): string[] {
     return [...this.table].filter(([, e]) => this.isLive(e)).map(([id]) => id);
   }
@@ -57,7 +69,8 @@ export class HostSessions {
     const old = this.table.get(id);
     if (old) this.retire(id, old);
     const e: Entry = {
-      current: true, ended: false, stopping: false, held: false, turnIds: new Set(), ...(f.seed ? { seed: f.seed } : {}),
+      current: true, ended: false, stopping: false, held: false, runtime: f.runtime, budgetMs: f.boot.approval_timeout_ms, turnIds: new Set(),
+      ...(f.seed ? { seed: f.seed } : {}),
     };
     this.table.set(id, e);
     const emit = (entry: OutEntry) => {
@@ -147,14 +160,17 @@ export class HostSessions {
 
   interrupt(id: string): boolean {
     const e = this.live(id);
-    e?.session!.interrupt();
-    return !!e;
+    if (!e) return false;
+    this.relay().closeSessionGates(id, 'interrupted');
+    e.session!.interrupt();
+    return true;
   }
 
   async stop(id: string): Promise<boolean> {
     const e = this.live(id);
     if (!e) return false;
     e.stopping = true;
+    this.relay().closeSessionGates(id, 'stopped');
     try {
       await e.session!.kill();
     } finally {
@@ -198,6 +214,8 @@ export class HostSessions {
 
   private retire(id: string, e: Entry): void {
     e.current = false;
+    // Before the respawn's entry takes the id, so only this incarnation's gates are open under it
+    this.relay().closeSessionGates(id, 'stopped');
     e.log?.close();
     e.session?.kill().catch((err: Error) => this.warn('retired_kill_failed', { session_id: id, error: err.message }));
   }
@@ -206,6 +224,7 @@ export class HostSessions {
     // A retired entry still sits in the table while its kill runs, and must not end the buffer its replacement takes over
     if (!e.current || this.table.get(id) !== e) return;
     e.ended = true;
+    this.relay().closeSessionGates(id, 'stopped');
     this.outbox.end(id);
     this.dropIfAcked(id);
   }

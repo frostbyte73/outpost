@@ -26,7 +26,9 @@ export function hostServices(runtimeDir: string, warn: (event: string, fields: R
   const outbox = new Outbox(warn);
   let relay: Relay | undefined;
   const sessions = new HostSessions(outbox, new HostRuntimes(runtimeDir, () => relay!), warn, () => relay!);
-  relay = new Relay(outbox, (id) => sessions.owner(id), warn);
+  relay = new Relay(outbox, (id) => sessions.owner(id), warn, (id) => sessions.gateBudgetMs(id));
+  // A timer doesn't advance while the machine sleeps, so the wall clock is checked too
+  setInterval(() => relay!.sweep(), 10_000).unref();
   return { outbox, relay, sessions };
 }
 
@@ -44,9 +46,9 @@ export function listen(d: ListenerDeps): Server {
     socket.on('close', () => {
       if (attached !== socket) return;
       attached = undefined;
-      // Detach first, so a gate raised while failing the pending ones already sees no daemon
       d.outbox.detach();
       d.relay.failPending();
+      d.sessions.closeHookGates();
       log('host_detached');
     });
     frameStream(socket, (raw) => {
@@ -70,9 +72,11 @@ export function listen(d: ListenerDeps): Server {
       attached?.destroy();
       // Empty on a plain attach; on a takeover the displaced daemon's close handler skips this, so its open calls fail here
       d.relay.failPending();
+      d.sessions.closeHookGates();
       attached = socket;
       d.outbox.attach(send);
       send({ t: 'hello', host_version: d.version, protocol: PROTOCOL, sessions: d.sessions.liveIds() });
+      for (const g of d.relay.openGates()) send(g);
       for (const e of d.outbox.unacked()) send(e);
       send({ t: 'replay_done' });
       log('host_attached', { boot: f.boot });
@@ -97,7 +101,7 @@ async function handle(
   const noSession = (ok: boolean) => {
     if (!ok) send({ t: 'error', code: 'no_session', ref: f.session_id as string });
   };
-  if (t !== 'rpc_result' && t !== 'hook' && !str(f.session_id)) return malformed();
+  if (t !== 'rpc_result' && t !== 'hook' && t !== 'decide' && !str(f.session_id)) return malformed();
   switch (t) {
     case 'spawn':
       if (!validSpawn(f)) return malformed();
@@ -118,6 +122,10 @@ async function handle(
     case 'rpc_result':
       if (!str(f.call_id)) return malformed();
       return d.relay.answer(f.call_id, f.result);
+    case 'decide':
+      if (!str(f.gate_id) || typeof f.allow !== 'boolean' || !optStr(f.reason)) return malformed();
+      if (!d.relay.decide(f.gate_id, f.allow, f.reason as string | undefined)) send({ t: 'error', code: 'gate_not_open', ref: f.gate_id });
+      return;
     case 'hook': {
       if (!str(f.call_id) || (f.runtime !== 'codex' && f.runtime !== 'cursor') || !str(f.daemon_auth) || typeof f.body !== 'string') return malformed();
       const body = await d.sessions.hook(f.runtime, f.daemon_auth, str(f.session_id) ? f.session_id : undefined, f.body);

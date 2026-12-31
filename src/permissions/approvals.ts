@@ -129,6 +129,23 @@ export class ApprovalQueue {
     }
   }
 
+  // A replayed gate answering a restored card: the decision now reaches the live call, so no grant and no retry turn
+  adopt(sessionId: string, toolUseId: string): Promise<Decision> | undefined {
+    const p = this.find(sessionId, toolUseId);
+    if (!p || p.resolve) return undefined;
+    delete p.request.restored;
+    return new Promise((resolve) => { p.resolve = resolve; });
+  }
+
+  retireCall(sessionId: string, toolUseId: string, reason: string): void {
+    const p = this.find(sessionId, toolUseId);
+    if (p) this.resolveInternal(p.request.id, { allow: false, reason }, false);
+  }
+
+  private find(sessionId: string, toolUseId: string): PendingInternal | undefined {
+    return [...this.pending.values()].find((p) => p.request.sessionId === sessionId && p.request.toolUseId === toolUseId);
+  }
+
   listPending(): PendingApproval[] {
     return [...this.pending.values()].map((p) => p.request);
   }

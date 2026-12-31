@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { FrameTooLarge, type BootValues, type EventFrame, type LiveFrame, type OutEntry, type ServerFrame, type SpawnFrame } from '../host/protocol.js';
+import {
+  FrameTooLarge, type BootValues, type EventFrame, type GateCloseReason, type GateFrame, type LiveFrame, type OutEntry, type ServerFrame, type SpawnFrame,
+} from '../host/protocol.js';
+import type { ApprovalQueue } from '../permissions/approvals.js';
 import { AcpRuntime } from '../runtime/acp/runtime.js';
 import { expandActionTurn } from '../runtime/action-turn.js';
 import type {
@@ -18,7 +21,23 @@ export interface RemoteDeps {
   nativeId: (sessionId: string) => string | null;
   boot: BootValues;
   logDir: string;
+  // Lazy: the daemon builds the queue after this
+  queue?: () => ApprovalQueue;
 }
+
+const RETIRED: Record<Exclude<GateCloseReason, 'stopped'>, string> = {
+  expired: 'Approval timed out — permission expired',
+  interrupted: 'Not run: interrupted',
+};
+// They ask through a daemon hook call, which a detach answers with a deny; the host closes their gates with it
+const HOOK_RUNTIMES: ReadonlySet<string> = new Set(['codex', 'cursor']);
+// The card closes this far ahead of the host's deadline, so an Approve never lands on a gate the host already denied
+export const CARD_LEAD_MS = 1_000;
+// A replay can still carry a decided gate until the host's deadline; past it the entry can go
+const DECIDED_GRACE_MS = 5_000;
+
+// Kept from the gate's first frame until the host closes it, it leaves a replay, or its deadline passes, so a replay resends the decision rather than deciding again
+interface DaemonGate { frame: GateFrame; hook: boolean; decision?: GateDecision; timer: NodeJS.Timeout }
 
 // Runs every session in the session host; each callback and gate it sends back is answered here, by the daemon
 export class RemoteRuntimes implements HostHandler {
@@ -29,6 +48,8 @@ export class RemoteRuntimes implements HostHandler {
   private queue: ServerFrame[] = [];
   private hostSessions = new Set<string>();
   private readonly dropped = new Set<string>();
+  private readonly gates = new Map<string, DaemonGate>();
+  private replayedGates: GateFrame[] = [];
 
   constructor(private readonly d: RemoteDeps) {
     d.client.bind(this);
@@ -86,7 +107,7 @@ export class RemoteRuntimes implements HostHandler {
       log_dir: this.d.logDir,
       ...(local instanceof AcpRuntime ? { acp_agent: local.opts.agent } : {}),
     };
-    const s = new RemoteSession(id, this, opts, cb, local.id !== 'claude', nativeId ?? opts.transcriptId);
+    const s = new RemoteSession(id, local.id, this, opts, cb, local.id !== 'claude', nativeId ?? opts.transcriptId);
     if (!this.sendSpawn(spawn, s)) {
       this.queue.push(spawn);
       this.d.client.kick();
@@ -137,10 +158,33 @@ export class RemoteRuntimes implements HostHandler {
       const s = this.sessions.get(f.session_id);
       if (s && !this.sendSpawn(f, s)) this.queue.push(f);
     }
+    const replayed = this.replayedGates;
+    this.replayedGates = [];
+    const open = new Set(replayed.map((f) => f.gate_id));
+    // A decision for a gate the host no longer has
+    for (const [id, g] of this.gates) if (g.decision && !open.has(id)) this.dropGate(id);
+    // A gate of a session stopped above goes unanswered: the stop closes it
+    for (const f of replayed) if (this.sessions.has(f.req.sessionId) || this.aliases.has(f.req.sessionId)) void this.gate(f);
   }
 
   onDetach(): void {
+    // A replay cut short is sent again in full on the next attach
+    this.replayedGates = [];
+    for (const [id, g] of this.gates) {
+      if (!g.hook) continue;
+      this.dropGate(id);
+      if (!g.decision) this.retireCard(g.frame.req, RETIRED.interrupted);
+    }
     for (const s of [...this.sessions.values()]) s.detached();
+  }
+
+  onGateClosed(gateId: string, reason: GateCloseReason | 'not_open'): void {
+    const g = this.gates.get(gateId);
+    this.dropGate(gateId);
+    if (reason === 'not_open') return void console.warn(`[host-client] gate ${gateId.slice(0, 8)} was no longer open in the host`);
+    // A stopped session's card stays: a step session's is retired with the step, an interactive one's lapses on the queue timer, and across a restart a restored card keeps its grant
+    if (!g || reason === 'stopped') return;
+    this.retireCard(g.frame.req, RETIRED[reason]);
   }
 
   onEntry(f: EventFrame): void {
@@ -152,8 +196,12 @@ export class RemoteRuntimes implements HostHandler {
     console.warn(`[host-client] dropping entries for unowned session ${f.session_id.slice(0, 8)}`);
   }
 
-  async onLive(f: Exclude<LiveFrame, { t: 'hook_result' }>): Promise<void> {
-    if (f.t === 'gate') return this.d.client.answer(f.call_id, await this.decide(f.req));
+  async onLive(f: Extract<LiveFrame, { t: 'gate' | 'segment' }>): Promise<void> {
+    if (f.t === 'gate') {
+      // Before replay_done nothing says which sessions this daemon keeps
+      if (!this.d.client.isAttached) return void this.replayedGates.push(f);
+      return this.gate(f);
+    }
     try {
       const s = this.sessions.get(f.session_id);
       if (!s?.opts.newTranscriptSegment) throw new Error('no live session for this segment');
@@ -165,13 +213,63 @@ export class RemoteRuntimes implements HostHandler {
     }
   }
 
+  private async gate(f: GateFrame): Promise<void> {
+    this.pruneDecided();
+    const known = this.gates.get(f.gate_id);
+    if (known) {
+      if (known.decision) this.sendDecide(f.gate_id, known.decision);
+      return;
+    }
+    const cardMs = Date.parse(f.expires_at) - CARD_LEAD_MS - Date.now();
+    // Replayed too late to be answered: a card now would only lapse
+    if (cardMs <= 0) {
+      this.retireCard(f.req, RETIRED.expired);
+      return this.sendDecide(f.gate_id, { allow: false, reason: RETIRED.expired });
+    }
+    const s = this.sessions.get(f.req.sessionId) ?? this.aliases.get(f.req.sessionId);
+    const g: DaemonGate = { frame: f, hook: !!s && HOOK_RUNTIMES.has(s.runtime), timer: setTimeout(() => this.expireCard(f.gate_id), cardMs) };
+    g.timer.unref();
+    this.gates.set(f.gate_id, g);
+    const decision = await this.decide(f.req);
+    // Closed while it was being decided: the host has already answered the call
+    if (this.gates.get(f.gate_id) !== g) return;
+    g.decision = decision;
+    this.sendDecide(f.gate_id, decision);
+  }
+
+  private sendDecide(gateId: string, d: GateDecision): void {
+    this.d.client.send({ t: 'decide', gate_id: gateId, allow: d.allow, ...(!d.allow && d.reason ? { reason: d.reason } : {}) });
+  }
+
+  private expireCard(gateId: string): void {
+    const g = this.gates.get(gateId);
+    if (g && !g.decision) this.retireCard(g.frame.req, RETIRED.expired);
+  }
+
+  private retireCard(req: GateRequest, reason: string): void {
+    if (req.toolUseId) this.d.queue?.().retireCall(req.sessionId, req.toolUseId, reason);
+  }
+
+  private dropGate(gateId: string): void {
+    clearTimeout(this.gates.get(gateId)?.timer);
+    this.gates.delete(gateId);
+  }
+
+  private pruneDecided(now = Date.now()): void {
+    for (const [id, g] of this.gates) if (g.decision && Date.parse(g.frame.expires_at) + DECIDED_GRACE_MS < now) this.dropGate(id);
+  }
+
   private async decide(req: GateRequest): Promise<GateDecision> {
     const s = this.sessions.get(req.sessionId) ?? this.aliases.get(req.sessionId);
     if (!s) return { allow: false, reason: 'Outpost has no live session for this call' };
     if (s.toolsHeld()) return { allow: false, reason: 'Runtime switch in progress' };
     s.gating++;
     try {
-      return await this.d.host().gateToolCall(req);
+      // A card restored after a restart is answered through this gate instead of raising a second one
+      const adopted = req.toolUseId ? this.d.queue?.().adopt(req.sessionId, req.toolUseId) : undefined;
+      if (!adopted) return await this.d.host().gateToolCall(req);
+      const d = await adopted;
+      return d.allow ? { allow: true } : { allow: false, ...(d.reason ? { reason: d.reason } : {}) };
     } catch (e) {
       return { allow: false, reason: `Outpost could not decide this call: ${(e as Error).message}` };
     } finally {
@@ -224,6 +322,7 @@ class RemoteSession implements RuntimeSession {
 
   constructor(
     readonly id: string,
+    readonly runtime: string,
     private readonly r: RemoteRuntimes,
     readonly opts: StartOpts,
     private readonly cb: StartCallbacks,

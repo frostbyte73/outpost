@@ -19,6 +19,8 @@ export interface DaemonConfig {
   pushTtlSeconds: number;
   peerOrigins: string[];
   sessionHost: boolean;
+  // Under the session host, how long an open gate waits on the wall clock, daemon restarts included
+  gateTimeoutS: number;
 }
 
 // Exact origins only: the tailnet is the sole auth boundary.
@@ -80,6 +82,13 @@ function readPositiveInt(envName: string, defaultValue: number): number {
   return n;
 }
 
+// A card closes a second before its gate, so a tiny budget leaves no card at all; past ~24.8 days a setTimeout overflows and fires at once
+function readGateTimeoutS(): number {
+  const s = readPositiveInt('OUTPOST_GATE_TIMEOUT_S', 3600);
+  if (s < 60 || s > 86_400) throw new Error(`OUTPOST_GATE_TIMEOUT_S must be between 60 and 86400, got ${s}`);
+  return s;
+}
+
 export function loadConfig(): DaemonConfig {
   const runtimeDir = process.env.OUTPOST_RUNTIME_DIR ?? join(homedir(), '.outpost');
   return {
@@ -100,5 +109,6 @@ export function loadConfig(): DaemonConfig {
     pushTtlSeconds: readPositiveInt('OUTPOST_PUSH_TTL_SECONDS', 60),
     peerOrigins: parsePeerOrigins(process.env.OUTPOST_PEER_ORIGINS, (m) => console.warn(`[config] ${m}`)),
     sessionHost: ['1', 'true'].includes(process.env.OUTPOST_SESSION_HOST ?? ''),
+    gateTimeoutS: readGateTimeoutS(),
   };
 }

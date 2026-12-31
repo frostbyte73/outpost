@@ -4,7 +4,7 @@ import { createConnection, type Socket } from 'node:net';
 import type { OutpostDb } from '../db/store.js';
 import { hostPaths, type HostPaths } from '../host/paths.js';
 import {
-  encodeFrame, frameStream, PROTOCOL, type EventFrame, type HookRuntime, type HostFrame, type LiveFrame, type ServerFrame,
+  encodeFrame, frameStream, PROTOCOL, type EventFrame, type GateCloseReason, type HookRuntime, type HostFrame, type LiveFrame, type ServerFrame,
 } from '../host/protocol.js';
 import { hookDeny } from '../host/sessions.js';
 
@@ -20,7 +20,9 @@ export interface HostHandler {
   // Runs once every replayed event is committed and delivered, with send() already live
   onReplayDone(): void;
   onEntry(f: EventFrame): void;
-  onLive(f: Exclude<LiveFrame, { t: 'hook_result' }>): void;
+  onLive(f: Extract<LiveFrame, { t: 'gate' | 'segment' }>): void;
+  // `not_open`: the host answered a decide for a gate it no longer has
+  onGateClosed(gateId: string, reason: GateCloseReason | 'not_open'): void;
   onDetach(): void;
 }
 
@@ -206,6 +208,8 @@ export class HostClient {
         return;
       }
       if (f.t === 'gate' || f.t === 'segment') return this.handler?.onLive(f);
+      if (f.t === 'gate_expired') return this.handler?.onGateClosed(f.gate_id, f.reason);
+      if (f.t === 'error' && f.code === 'gate_not_open') return this.handler?.onGateClosed(f.ref, 'not_open');
       if (f.t === 'hook_result') {
         this.hooks.get(f.call_id)?.resolve(f.body);
         this.hooks.delete(f.call_id);

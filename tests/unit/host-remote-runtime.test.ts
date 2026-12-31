@@ -13,13 +13,14 @@ import type { ServerFrame } from '../../src/host/protocol.js';
 import { Relay } from '../../src/host/relay.js';
 import type { HostRuntimes } from '../../src/host/runtimes.js';
 import { HostSessions } from '../../src/host/sessions.js';
+import { ApprovalQueue } from '../../src/permissions/approvals.js';
 import type {
   AgentRuntime, CanonicalEvent, GateDecision, GateRequest, RuntimeHost, RuntimeSession, StartCallbacks, StartOpts,
 } from '../../src/runtime/types.js';
 
 interface Rec { opts: StartOpts; cb: StartCallbacks; turns: string[] }
 
-const boot = { daemon_auth: 'a', hook_port: 1, daemon_host: 'h', approval_timeout_ms: 1, claude_projects_root: '/p' };
+const boot = { daemon_auth: 'a', hook_port: 1, daemon_host: 'h', approval_timeout_ms: 60_000, claude_projects_root: '/p' };
 const req = (sessionId: string): GateRequest => ({ sessionId, tool: 'shell', rawName: 'Bash', input: { command: 'ls' } });
 const note = (taskId: string): CanonicalEvent => ({ type: 'task.notification', taskId });
 
@@ -35,6 +36,7 @@ describe('a session run in the host, driven by the daemon', () => {
   let gate: ReturnType<typeof vi.fn<(r: GateRequest) => Promise<GateDecision>>>;
   let client: HostClient;
   let remote: RemoteRuntimes;
+  let approvals: ApprovalQueue;
   let events: CanonicalEvent[];
 
   beforeEach(async () => {
@@ -55,7 +57,7 @@ describe('a session run in the host, driven by the daemon', () => {
     };
     outbox = new Outbox(() => {});
     sessions = new HostSessions(outbox, { get: () => fakeRt, forHook: () => undefined } as unknown as HostRuntimes, () => {}, () => relay);
-    relay = new Relay(outbox, (id) => sessions.owner(id), () => {});
+    relay = new Relay(outbox, (id) => sessions.owner(id), () => {}, (id) => sessions.gateBudgetMs(id));
     sockets = [];
     server = listen({ secret: 's3cret', version: '0.0.0', outbox, relay, sessions });
     server.on('connection', (s) => sockets.push(s));
@@ -67,7 +69,10 @@ describe('a session run in the host, driven by the daemon', () => {
       gateToolCall: gate, onToolFailed: () => {}, onToolCompleted: () => {}, onTurnEnded: () => {}, onTurnFailed: () => {}, onUsage: () => {},
     };
     client = new HostClient({ runtimeDir: dir, db, retryMs: 200, log: () => {} });
-    remote = new RemoteRuntimes({ client, host: () => fakeHost, actionBody: () => undefined, nativeId: () => null, boot, logDir: dir });
+    approvals = new ApprovalQueue({ timeoutMs: 60_000, db });
+    remote = new RemoteRuntimes({
+      client, host: () => fakeHost, actionBody: () => undefined, nativeId: () => null, boot, logDir: dir, queue: () => approvals,
+    });
     events = [];
     client.start();
     await vi.waitFor(() => expect(client.isAttached).toBe(true));
@@ -193,13 +198,40 @@ describe('a session run in the host, driven by the daemon', () => {
     await vi.waitFor(() => expect(fresh).toEqual([note('new')]));
   });
 
-  it('denies a gate pending when the daemon detaches, and one raised while detached', async () => {
+  it('holds a gate across a reconnect and decides it once, including one raised while detached', async () => {
     await start();
-    gate.mockImplementation(() => new Promise(() => {}));
+    let answer!: (d: GateDecision) => void;
+    gate.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
     const pending = relay.gateToolCall(req('s1'));
-    await vi.waitFor(() => expect(gate).toHaveBeenCalled());
+    await vi.waitFor(() => expect(gate).toHaveBeenCalledTimes(1));
     sockets.at(-1)!.destroy();
-    await expect(pending).resolves.toMatchObject({ allow: false });
-    await expect(relay.gateToolCall(req('s1'))).resolves.toMatchObject({ allow: false });
+    await vi.waitFor(() => expect(client.isAttached).toBe(false));
+    const raisedDetached = relay.gateToolCall(req('s1'));
+    await vi.waitFor(() => expect(client.isAttached).toBe(true));
+    await expect(raisedDetached).resolves.toEqual({ allow: true });
+    expect(gate).toHaveBeenCalledTimes(2);
+    answer({ allow: true });
+    await expect(pending).resolves.toEqual({ allow: true });
+    expect(gate).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers a restored card through the replayed gate, with no second card, grant or retry turn', async () => {
+    await start();
+    void new ApprovalQueue({ timeoutMs: 60_000, db }).enqueue({ sessionId: 's1', tool: 'shell', toolName: 'Bash', toolInput: { command: 'ls' }, toolUseId: 'tu1' });
+    approvals = new ApprovalQueue({ timeoutMs: 60_000, db });
+    const restoredTurn = vi.fn();
+    approvals.onRestoredDecision = restoredTurn;
+    const [card] = approvals.listPending();
+    expect(card).toMatchObject({ restored: true });
+
+    const decision = relay.gateToolCall({ ...req('s1'), toolUseId: 'tu1' });
+    await vi.waitFor(() => expect(approvals.listPending()[0]?.restored).toBeUndefined());
+    approvals.decide(card!.id, { allow: true });
+
+    await expect(decision).resolves.toEqual({ allow: true });
+    expect(gate).not.toHaveBeenCalled();
+    expect(approvals.listPending()).toEqual([]);
+    expect(db.all('SELECT id FROM approval_grants')).toEqual([]);
+    expect(restoredTurn).not.toHaveBeenCalled();
   });
 });

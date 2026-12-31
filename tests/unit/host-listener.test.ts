@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { hostServices, listen } from '../../src/host/listener.js';
-import { encodeFrame, FrameDecoder, type ServerFrame } from '../../src/host/protocol.js';
+import { encodeFrame, FrameDecoder, PROTOCOL, type ServerFrame } from '../../src/host/protocol.js';
 
-const auth: ServerFrame = { t: 'auth', secret: 's3cret', boot: 'b1', protocols: [1] };
+const auth: ServerFrame = { t: 'auth', secret: 's3cret', boot: 'b1', protocols: [PROTOCOL] };
 
 describe('host listener handshake', () => {
   let dir: string;
@@ -43,7 +43,7 @@ describe('host listener handshake', () => {
 
   it('answers a correct auth with hello then replay_done', async () => {
     const { frames } = await exchange(auth);
-    expect(frames).toEqual([{ t: 'hello', host_version: '0.0.0', protocol: 1, sessions: [] }, { t: 'replay_done' }]);
+    expect(frames).toEqual([{ t: 'hello', host_version: '0.0.0', protocol: PROTOCOL, sessions: [] }, { t: 'replay_done' }]);
   });
 
   it('closes a wrong secret without replying', async () => {

@@ -4,7 +4,7 @@ import type {
   CanonicalEvent, FirstTurnSeed, GateRequest, PermissionMode, RuntimeId, SessionModel, UsageUpdate,
 } from '../runtime/types.js';
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 export const MAX_FRAME = 16 * 1024 * 1024;
 
 // What a daemon boot hands every runtime it builds; a host outlives boots, so each spawn carries them.
@@ -61,6 +61,7 @@ export type ServerFrame =
   | { t: 'ack'; session_id: string; seq: number }
   | { t: 'tools_held'; session_id: string; held: boolean }
   | { t: 'rpc_result'; call_id: string; result: unknown }
+  | { t: 'decide'; gate_id: string; allow: boolean; reason?: string }
   | { t: 'hook'; call_id: string; runtime: HookRuntime; daemon_auth: string; session_id?: string; body: string };
 
 export type OutEntry =
@@ -82,16 +83,21 @@ export type OutEntry =
 
 export interface EventFrame { t: 'event'; session_id: string; seq: number; at: string; entry: OutEntry }
 
-// Answered only by an attached daemon; never buffered or replayed.
+// A gate is held open across detaches and re-sent on each attach until decided, closed or expired
+export interface GateFrame { t: 'gate'; gate_id: string; req: GateRequest; opened_at: string; expires_at: string }
+export type GateCloseReason = 'expired' | 'interrupted' | 'stopped';
+
+// Sent only to an attached daemon and never buffered; open gates are replayed from the relay instead.
 export type LiveFrame =
-  | { t: 'gate'; call_id: string; req: GateRequest }
+  | GateFrame
+  | { t: 'gate_expired'; gate_id: string; session_id: string; reason: GateCloseReason }
   | { t: 'segment'; call_id: string; session_id: string; queued_seed?: FirstTurnSeed }
   | { t: 'hook_result'; call_id: string; body: string };
 
 export type HelloFrame = { t: 'hello'; host_version: string; protocol: number; sessions: string[] };
 export type ErrorFrame =
   | { t: 'error'; code: 'protocol'; protocol: number }
-  | { t: 'error'; code: 'unknown_frame' | 'no_session'; ref: string };
+  | { t: 'error'; code: 'unknown_frame' | 'no_session' | 'gate_not_open'; ref: string };
 export type HostFrame = HelloFrame | { t: 'replay_done' } | ErrorFrame | EventFrame | LiveFrame;
 
 export class FrameTooLarge extends Error {}

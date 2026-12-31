@@ -70,7 +70,7 @@ import { StopHookTracker } from './storage/stop-hook-tracker.js';
 import { UsagePoller, type AccountUsageSnapshot } from './integrations/usage-poller.js';
 import { loadConfig } from './config.js';
 import { HostClient } from './host-client/client.js';
-import { RemoteRuntimes } from './host-client/remote-runtime.js';
+import { CARD_LEAD_MS, RemoteRuntimes } from './host-client/remote-runtime.js';
 import { loadEnvFile } from './env-file.js';
 import { bootStore, type BootedStore } from './db/lease.js';
 import { runImports } from './db/store.js';
@@ -154,8 +154,8 @@ const config = loadConfig();
 const RUNTIME_DIR = config.runtimeDir;
 mkdirSync(RUNTIME_DIR, { recursive: true });
 
-// PWA reads this via /api/info so the countdown UI matches the server's expiry deadline.
-const APPROVAL_TIMEOUT_MS = config.approvalTimeoutMs;
+// PWA reads this via /api/info so the countdown UI matches the server's expiry deadline. Under the host it is the gate budget the host enforces.
+const APPROVAL_TIMEOUT_MS = config.sessionHost ? config.gateTimeoutS * 1000 : config.approvalTimeoutMs;
 const RUNTIME_LOG_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
@@ -359,6 +359,7 @@ async function main() {
   const remote = hostClient && new RemoteRuntimes({
     client: hostClient, host: () => runtimeHost!, actionBody: (n) => actionRegistry.getAction(n)?.body, nativeId: nativeIds.read, logDir: runtimeLogDir,
     boot: { daemon_auth: secret, hook_port: HOOK_PORT, daemon_host: daemonHost, approval_timeout_ms: APPROVAL_TIMEOUT_MS, claude_projects_root: projectsRoot },
+    queue: () => queue,
   });
   const runtimes = new RuntimeRegistry(runtime, [codex, cursor, ...acpRuntimes], remote?.wrap);
   const deliverActions = (actionsDir: string) => runtime.deliverActions(actionsDir);
@@ -405,7 +406,8 @@ async function main() {
     store: permissionConfig, actionsStore, actionRegistry,
     preapprovedFor: (sessionId) => engine.preapprovedRulesFor(sessionId),
   });
-  const queue = new ApprovalQueue({ timeoutMs: APPROVAL_TIMEOUT_MS, db: store.db });
+  // A card, restored ones included, must close before the host denies its gate, or an Approve could grant a call the host already timed out
+  const queue = new ApprovalQueue({ timeoutMs: config.sessionHost ? APPROVAL_TIMEOUT_MS - CARD_LEAD_MS : APPROVAL_TIMEOUT_MS, db: store.db });
   const modes = new ApprovalModeStore(permissionConfig);
   const recurrence = new RecurrenceTracker();
 
