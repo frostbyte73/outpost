@@ -38,7 +38,9 @@ if [[ ! -x "$NODE_PATH" ]]; then
   echo "node not found on PATH. Install Node.js or set PATH to include it before running this script." >&2
   exit 1
 fi
-if [[ ! -f "$TSX_PATH" ]]; then
+# npm rewrites node_modules/.package-lock.json on every install, so a lockfile newer than it
+# means a pull added a dependency the daemon would crash-loop on.
+if [[ ! -f "$TSX_PATH" || "$PROJECT_ROOT/package-lock.json" -nt "$PROJECT_ROOT/node_modules/.package-lock.json" ]]; then
   echo "Installing dependencies..."
   npm install --prefix "$PROJECT_ROOT"
 fi
