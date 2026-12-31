@@ -3,7 +3,9 @@
 import type { ActionStep, Step, StepAttempt } from '../work/work-types.js';
 import { isTerminalStep } from './index.js';
 import { approveVersionRefusal, draftDiagramRefusal, parseAuthorDraft } from '../work/author-draft.js';
-import { parseProjectOutput, type DraftInput, type ProjectModelSpec } from '../projects/project-draft.js';
+import { folderPrefix, parseProjectOutput, type DraftInput, type ProjectModelSpec } from '../projects/project-draft.js';
+import { authorRefs, projectRefs, type DecisionArgs, type DecisionIntake, type Refs } from '../decisions/intake.js';
+import type { DraftKey } from '../decisions/store.js';
 import type { Trigger } from '../projects/triggers.js';
 import { approvedProjectOutput, buildProjectDraft, draftToRevise, projectTarget, type ProjectBase } from '../projects/project-step.js';
 
@@ -24,13 +26,16 @@ export interface ConversationalHost {
   selfApproveTriggers(jobId: string, stepId: string): Promise<Trigger[]>;
   // A step whose action may approve itself has resolved: the job's steer is spent either way.
   specSettled(jobId: string, stepId: string, selfApproved: boolean): void;
+  decisions?: DecisionIntake;
 }
+
+const authorKey = (jobId: string, stepId: string): DraftKey => ({ jobId, stepId, draftKind: 'author_draft', draftRef: 'author-draft' });
 
 // What submit_step_draft takes: a whole `output` for a plain conversational action, or a delta
 // (ops, files, removeFiles, summary) for a project-model one.
-export interface DraftSubmission extends DraftInput { output?: unknown }
+export interface DraftSubmission extends DraftInput, DecisionArgs { output?: unknown }
 
-export interface DraftReceipt { version: number; warnings?: string[]; ids?: Record<string, string>; files?: string[] }
+export interface DraftReceipt { version: number; warnings?: string[]; decisionWarnings?: string[]; ids?: Record<string, string>; files?: string[] }
 
 export type ApproveResult = { ok: true } | { ok: false; status: 404 | 409; reason: string };
 
@@ -174,6 +179,7 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
   let output: string;
   let files: Array<{ path: string; content: string }>;
   let receipt: Omit<DraftReceipt, 'version'> = {};
+  let refs: () => Refs;
   const revising = step.authorDraft?.version;
   if (spec) {
     if (sub.output !== undefined) throw new Error('this is a project step: send ops, files, removeFiles and summary, not output');
@@ -186,15 +192,22 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
     output = JSON.stringify(r.output);
     files = r.output.files;
     receipt = { warnings: r.output.warnings, ids: r.ids, files: files.map((f) => f.path) };
+    // The base is keyed inside the project folder; the draft's files carry the full path
+    const prefix = folderPrefix(target.slug);
+    const baseFiles = [...base.base].map(([path, content]) => ({ path: prefix + path, content }));
+    refs = () => projectRefs({ files: r.output.files, ops: Array.isArray(sub.ops) ? sub.ops : [], ids: r.ids, mapPath: `${prefix}map.json` }, baseFiles);
   } else {
     const parsed = parseAuthorDraft(step.action, sub.output);
     if (typeof parsed === 'string') throw new Error(parsed);
     output = sub.output as string;
     files = parsed.files;
+    refs = () => authorRefs(parsed.files);
   }
   const submitter = step.sessionId;
   const diagram = await draftDiagramRefusal(files);
   if (diagram) throw new Error(diagram);
+  // Before the mutation, so a refused draft leaves the previous version current
+  const taken = host.decisions?.take({ action: step.action, key: authorKey(jobId, stepId), args: sub, refs });
   let version = 0;
   let superseded = false;
   host.mutateStep(jobId, stepId, (s) => {
@@ -209,7 +222,8 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
   });
   if (superseded) throw new Error(spec ? 'another draft landed while this one was applied — resubmit against it' : 'this session no longer runs the step');
   if (!version) throw new Error('the step has already settled');
-  return { version, ...receipt };
+  const decisionWarnings = taken ? host.decisions!.save(taken, version).warnings : [];
+  return { version, ...receipt, ...(decisionWarnings.length ? { decisionWarnings } : {}) };
 }
 
 export function approveAuthorDraft(
@@ -230,6 +244,7 @@ export function approveAuthorDraft(
     output = approved.output;
   }
   host.resolve(jobId, stepId, output, opts.who ?? 'user');
+  host.decisions?.settle(authorKey(jobId, stepId));
   if (host.projectSpec(step.action)?.selfApprove) host.specSettled(jobId, stepId, !!opts.selfApproved);
   // The transcript stays as history; only the live session goes.
   if (step.sessionId) host.closeSession(step.sessionId);

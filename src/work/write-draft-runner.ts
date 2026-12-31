@@ -7,6 +7,8 @@ import { duplicatePrCreate, unkeptVisualLoop } from '../steps/orchestrated-polic
 import { anyPreapproved, effectivePreapprovals, type EffectivePreapprovals } from './preapprovals.js';
 import { classifyDraft, prNumberOf } from './preapproval-classify.js';
 import { draftEdit, factsFingerprint, type DraftVerdictDetail } from './draft-verdict.js';
+import { writeRefs, type DecisionArgs, type DecisionIntake } from '../decisions/intake.js';
+import type { DraftKey } from '../decisions/store.js';
 import {
   extractFileReferences, hashFileContents, sameRaiser, writeFileContents,
   type DraftRaisedBy, type PinnedCall, type WriteDraft,
@@ -44,7 +46,12 @@ export interface DraftHost {
   prReviewers?(repoCwd: string): string[];
   // Called before the verdict's own mutation, which is what the run ledger pairs it with.
   noteVerdict?(jobId: string, stepId: string, detail: DraftVerdictDetail): void;
+  decisions?: DecisionIntake;
 }
+
+// One sequence per raiser, as a redraft from the same raiser replaces its pending draft
+const draftKey = (jobId: string, stepId: string, r: DraftRaisedBy): DraftKey =>
+  ({ jobId, stepId, draftKind: 'write_draft', draftRef: `raiser:${r.kind === 'dispatch' ? r.dispatchId : r.kind}` });
 
 function prOf(s: Step | undefined) {
   return s?.type === 'orchestrated' ? s.pr : undefined;
@@ -79,7 +86,7 @@ function replaceDraft(step: Step, draftId: string, fn: (d: WriteDraft) => WriteD
 // can't currently accept one (already terminal, wrong dispatch state, ...) needs a real
 // failure back, not a silent no-op it can't distinguish from success — a call denied here
 // would otherwise hang waiting for a decision the daemon never parked.
-export type SubmitDraftResult = { ok: true; autoApproved?: boolean } | { ok: false; reason: string };
+export type SubmitDraftResult = { ok: true; autoApproved?: boolean; warnings?: string[] } | { ok: false; reason: string };
 
 // Same shape as SubmitDraftResult, same reason: the HTTP routes (accept/revise/deny) need to
 // tell a refused decision apart from a no-op success too, rather than answering 200 with
@@ -90,7 +97,7 @@ export type DraftDecisionResult = { ok: true } | { ok: false; reason: string; st
 
 export async function submitDraft(
   host: DraftHost, jobId: string, stepId: string,
-  incoming: Omit<WriteDraft, 'id' | 'requestedAt'>,
+  incoming: Omit<WriteDraft, 'id' | 'requestedAt'>, args: DecisionArgs = {},
 ): Promise<SubmitDraftResult> {
   const step = host.getStep(jobId, stepId);
   if (!step) return { ok: false, reason: `no step ${stepId} on job ${jobId}` };
@@ -140,6 +147,13 @@ export async function submitDraft(
     if (unkept) return { ok: false, reason: unkept };
   }
 
+  let taken;
+  try {
+    taken = host.decisions?.take({ action: incoming.action, key: draftKey(jobId, stepId, raisedBy), args, refs: () => writeRefs(incoming.calls) });
+  } catch (e) {
+    return { ok: false, reason: (e as Error).message };
+  }
+
   const draft: WriteDraft = {
     ...incoming, raisedBy, id: host.newId(), requestedAt: host.now(),
     draftedCalls: incoming.calls, factsAtDraft: factsFingerprint(prOf(step)),
@@ -166,8 +180,11 @@ export async function submitDraft(
   });
 
   host.appendStepEvent(jobId, stepId, 'session', `${incoming.action} — draft ready for your approval`);
-  if (await tryAutoApprove(host, jobId, stepId, draft.id)) return { ok: true, autoApproved: true };
-  return { ok: true };
+  // Saved before the auto-approve, whose acceptDraft settles it
+  const warnings = taken ? host.decisions!.save(taken).warnings : [];
+  const extra = warnings.length ? { warnings } : {};
+  if (await tryAutoApprove(host, jobId, stepId, draft.id)) return { ok: true, autoApproved: true, ...extra };
+  return { ok: true, ...extra };
 }
 
 // Controllers only: a dispatch is a read-only child, and no pre-approval covers an action step's writes.
@@ -420,6 +437,7 @@ export async function acceptDraft(
   host.appendStepEvent(jobId, stepId, opts.approvedBy ? 'system' : 'user', opts.event ?? (skippedCalls.length
     ? `approved ${pinned.length} of ${calls.length} calls; skipped ${describeCalls(skippedCalls)}`
     : 'approved the write payload'));
+  host.decisions?.settle(draftKey(jobId, stepId, draft.raisedBy));
   host.resumeRaiser(jobId, stepId, draft.raisedBy, draft.action);
   return { ok: true };
 }
@@ -478,6 +496,7 @@ function settleDraftUnrun(
   host.mutateStep(jobId, stepId, (s) => ({
     ...s, drafts: (s.drafts ?? []).filter((d) => d.id !== draft.id), updatedAt: host.now(),
   }));
+  host.decisions?.settle(draftKey(jobId, stepId, draft.raisedBy));
   host.appendStepEvent(jobId, stepId, 'user', record.event);
 
   if (draft.raisedBy.kind === 'dispatch') {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { JobQueue } from './work-queue.js';
 import type { DraftVerdictDetail } from './draft-verdict.js';
+import type { DecisionArgs, DecisionIntake } from '../decisions/intake.js';
 import type { SessionManager, SessionExit } from '../session/session-manager.js';
 import type { WorktreeManager, WorktreeRecord } from '../git/worktree-manager.js';
 import type { LinearWriter } from '../integrations/linear-writer.js';
@@ -46,7 +47,7 @@ import { handlerFor, initialStateForType, isTerminalStep } from '../steps/index.
 import { orchestratedHandler } from '../steps/orchestrated.js';
 import type { Action, HandlerCtx } from '../steps/types.js';
 import {
-  applyMove, deliverInbox, pushInbox, resolveGate,
+  applyMove, deliverInbox, pushInbox, resolveGate, takeGate,
   type NewItem, type OrchestratedHost, type ProgressPayload,
 } from './orchestrated-runner.js';
 import { deliverImmediate } from '../steps/orchestrated-inbox.js';
@@ -275,6 +276,7 @@ export interface WorkEngineOpts {
   onDraftVerdict?: (jobId: string, stepId: string, detail: DraftVerdictDetail) => void;
   // A session the engine is done with; closeSessions reports its whole batch before closing any of it.
   onSessionsRetired?: (sessionIds: string[]) => void;
+  decisions?: DecisionIntake;
 }
 
 export class WaitSessionError extends Error {
@@ -671,6 +673,7 @@ export class WorkEngine {
   }
 
   constructor(private readonly opts: WorkEngineOpts) {
+    this.conversationalHost.decisions = opts.decisions;
     this.ctx = {
       jobsDir: opts.jobsDir,
       newId: opts.newId ?? (() => randomUUID()),
@@ -1802,17 +1805,9 @@ export class WorkEngine {
       : undefined;
   }
 
-  onAuthorDraft(jobId: string, stepId: string, sub: DraftSubmission): Promise<DraftReceipt> {
-    return submitAuthorDraft(this.conversationalHost, jobId, stepId, sub);
-  }
-
-  approveAuthorDraft(jobId: string, stepId: string, version: number): ApproveResult {
-    return approveAuthorDraft(this.conversationalHost, jobId, stepId, version, { who: 'user' });
-  }
-
-  requestSelfApproval(jobId: string, stepId: string, version: number): Promise<SelfApprovalResult> {
-    return requestSelfApproval(this.conversationalHost, jobId, stepId, version);
-  }
+  onAuthorDraft(jobId: string, stepId: string, sub: DraftSubmission): Promise<DraftReceipt> { return submitAuthorDraft(this.conversationalHost, jobId, stepId, sub); }
+  approveAuthorDraft(jobId: string, stepId: string, version: number): ApproveResult { return approveAuthorDraft(this.conversationalHost, jobId, stepId, version, { who: 'user' }); }
+  requestSelfApproval(jobId: string, stepId: string, version: number): Promise<SelfApprovalResult> { return requestSelfApproval(this.conversationalHost, jobId, stepId, version); }
 
   // ─────────────────────────────────────────────────────────
   // meta.job — a step whose work is another job, created or linked when the step comes up.
@@ -2256,6 +2251,7 @@ export class WorkEngine {
       preapprovalDefaults: () => this.opts.preapprovalDefaults?.(),
       prReviewers: (cwd) => reviewersForCwd(this.opts.prReviewers?.() ?? [], cwd),
       noteVerdict: (jobId, stepId, detail) => this.opts.onDraftVerdict?.(jobId, stepId, detail),
+      decisions: this.opts.decisions,
       mergingFromBase: (stepId, base) => {
         const path = this.opts.worktreeManager.get(stepId)?.worktreePath;
         return path ? gitMergingFromBase(path, base) : Promise.resolve(false);
@@ -2331,8 +2327,8 @@ export class WorkEngine {
   // user's decision — acceptDraft/reviseDraft/denyDraft drive the next turn. Returns the
   // outcome (rather than swallowing it, as before) so the MCP handler can tell the calling
   // session its draft was refused instead of reporting success regardless.
-  onWriteDraftReady(jobId: string, stepId: string, draft: Omit<WriteDraft, 'id' | 'requestedAt'>): Promise<SubmitDraftResult> {
-    return submitDraft(this.draftHost(), jobId, stepId, draft);
+  onWriteDraftReady(jobId: string, stepId: string, draft: Omit<WriteDraft, 'id' | 'requestedAt'>, decisions?: DecisionArgs): Promise<SubmitDraftResult> {
+    return submitDraft(this.draftHost(), jobId, stepId, draft, decisions);
   }
 
   // The only caller is the submit_write_draft MCP handler, which has just a (jobId, stepId,
@@ -2792,6 +2788,7 @@ export class WorkEngine {
   private orchestratedHost(): OrchestratedHost {
     return {
       preapprovalsFor: (jobId, stepId) => this.preapprovalsFor(jobId, stepId),
+      decisions: this.opts.decisions,
       getStep: (jobId, stepId) => {
         const s = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
         return s?.type === 'orchestrated' ? s : undefined;
@@ -2849,7 +2846,7 @@ export class WorkEngine {
   // Each of these can park the step on a timed wait, or take it off one — re-sync the armed
   // wake after every move rather than trusting each branch to remember.
   // Synchronous unless this round owes a UI snapshot, so every other move lands before it returns.
-  onStepProgress(jobId: string, stepId: string, p: ProgressPayload): void | Promise<void> {
+  onStepProgress(jobId: string, stepId: string, p: ProgressPayload): string[] | undefined | Promise<string[] | undefined> {
     if (!this.jobAcceptsStepWork(jobId)) return;
     const step = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
     if (step?.type === 'orchestrated' && step.pendingRound && !step.pendingRound.delivery) {
@@ -2857,10 +2854,9 @@ export class WorkEngine {
     }
     const cwd = step?.type === 'orchestrated' ? this.uiSnapshotCwd(step) : undefined;
     const measure = step?.type === 'orchestrated' && startsReviewPass(step, p.next);
-    if (!cwd && !measure) {
-      this.applyProgress(jobId, stepId, p);
-      return;
-    }
+    if (!cwd && !measure) return this.applyProgress(jobId, stepId, p);
+    // A refused gate must not leave the snapshot below behind
+    if (p.next.kind === 'gate') takeGate(this.orchestratedHost(), jobId, stepId, p.next);
     let diffSize: Size | undefined;
     // Chained per step so each snapshot reads the ids the previous one allocated.
     const run = (this.uiSnapshotChain.get(stepId) ?? Promise.resolve())
@@ -2873,7 +2869,7 @@ export class WorkEngine {
     return run.then(() => {
       if (this.uiSnapshotChain.get(stepId) === link) this.uiSnapshotChain.delete(stepId);
       // The job can be abandoned while git runs; applyMove already ignores a settled step.
-      if (this.jobAcceptsStepWork(jobId)) this.applyProgress(jobId, stepId, p, diffSize);
+      return this.jobAcceptsStepWork(jobId) ? this.applyProgress(jobId, stepId, p, diffSize) : undefined;
     });
   }
 
@@ -2884,15 +2880,16 @@ export class WorkEngine {
     return changes && handWrittenSize(changes);
   }
 
-  private applyProgress(jobId: string, stepId: string, p: ProgressPayload, diffSize?: Size): void {
+  private applyProgress(jobId: string, stepId: string, p: ProgressPayload, diffSize?: Size): string[] | undefined {
     const before = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
-    applyMove(this.orchestratedHost(), jobId, stepId, p, diffSize);
+    const warnings = applyMove(this.orchestratedHost(), jobId, stepId, p, diffSize);
     this.syncOrchestratedWake(jobId, stepId);
     void this.refreshUnpushedWork(jobId, stepId);
     const estimate = before?.type === 'orchestrated' && before.controller === 'code.orchestrate-pr'
       && !before.artifacts?.implementation && p.artifacts?.implementation
       ? planSize(before.artifacts?.implPlan) : undefined;
     if (estimate) void this.journalEstimateMiss(jobId, stepId, estimate);
+    return warnings;
   }
 
   // The size check trusts the plan's own estimate, so a low one slips through. Measured once,

@@ -101,6 +101,7 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
         noteRoundOutput('submit_step_draft', a);
         const receipt = await engine.onAuthorDraft(a.jobId as string, a.stepId as string, {
           output: a.output, ops: a.ops, files: a.files, removeFiles: a.removeFiles, summary: a.summary,
+          decisions: a.decisions, changed: a.changed, reworded: a.reworded, stage: a.stage,
         });
         return { ok: true, ...receipt };
       },
@@ -153,13 +154,13 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
         const refusal = engine.interactiveRefusal(a.jobId as string, a.stepId as string);
         if (refusal) throw new Error(refusal);
         noteRoundOutput('submit_step_progress', a);
-        await engine.onStepProgress(a.jobId as string, a.stepId as string, {
+        const warnings = await engine.onStepProgress(a.jobId as string, a.stepId as string, {
           memo: a.memo as string | undefined,
           phase: a.phase as string | undefined,
           artifacts: a.artifacts as Record<string, string> | undefined,
           next: a.next as never,
         });
-        return { ok: true };
+        return { ok: true, ...(warnings?.length ? { warnings } : {}) };
       },
       submit_write_draft: async (a) => {
         const jobId = a.jobId as string;
@@ -190,15 +191,16 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
           summary: a.summary as string,
           ...(a.evidence ? { evidence: a.evidence as string } : {}),
           calls,
-        });
+        }, { decisions: a.decisions, changed: a.changed, reworded: a.reworded });
         const result = await manager.submitWork(sessionId, submit);
         // Fail the tool call, not just log it — the MCP protocol's own error channel (see
         // handleOne's catch in mcp-server.ts) is how the calling session learns its draft was
         // refused instead of hanging or writing blind on a phantom "ok".
         if (!result.ok) throw new Error(`submit_write_draft refused: ${result.reason}`);
+        const warned = result.warnings?.length ? { warnings: result.warnings } : {};
         if (result.autoApproved) {
           return {
-            ok: true, autoApproved: true,
+            ok: true, autoApproved: true, ...warned,
             note: 'Pre-approved by the user — stop this turn; you will be resumed in the commit phase to run it.',
           };
         }
@@ -219,7 +221,7 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
           tag: draftNotificationTag(jobId, stepId, raisedBy),
           data: { kind: 'draft', jobId, stepId },
         });
-        return { ok: true };
+        return { ok: true, ...warned };
       },
       render_mockup: async (a) => {
         checkWorkLaunch(caller, a.jobId as string, a.stepId as string);

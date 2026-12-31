@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from 'vitest';
 import { submitDraft, type DraftHost } from '../../src/work/write-draft-runner.js';
 import type { JobRecord, OrchestratedStep, Preapprovals, Step } from '../../src/work/work-types.js';
 import type { PinnedCall, WriteDraft } from '../../src/work/write-draft.js';
+import { openScratchDb } from '../../src/db/store.js';
+import { createDecisionIntake } from '../../src/decisions/intake.js';
+import { DecisionStore } from '../../src/decisions/store.js';
 
 // A pre-approval replaces the user's click, never the pin: the daemon calls acceptDraft itself
 // with the drafted calls, so everything below the decision is the same path a manual Accept takes.
@@ -96,6 +99,15 @@ describe('a covered draft', () => {
     expect(h.step().state).toBe('running');
     expect(h.resumeRaiser).toHaveBeenCalledOnce();
     expect(h.events.at(-1)).toBe('auto-approved (push, openPr): push, open PR');
+  });
+
+  it('leaves no decision sequence open', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const h = harness(step(), { push: true });
+    h.host.decisions = createDecisionIntake({ store, decisionOf: () => undefined });
+    const decisions = [{ id: 'push', title: 'Push', choice: 'c', reasoning: 'r', refs: ['call:1'], noAlternative: 'none' }];
+    expect(await submitDraft(h.host, 'j1', 's1', draft([push]), { decisions })).toEqual({ ok: true, autoApproved: true });
+    expect(store.current({ jobId: 'j1', stepId: 's1', draftKind: 'write_draft', draftRef: 'raiser:controller' })?.resolvedAt).toBeDefined();
   });
 
   it('honours a step override that turns a job setting off', async () => {

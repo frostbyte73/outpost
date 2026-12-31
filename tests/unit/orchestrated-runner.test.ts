@@ -6,6 +6,9 @@ import { MAX_CONSECUTIVE_SELF_ROUNDS } from '../../src/steps/orchestrated-policy
 import { EXTERNAL_QUIET_MS } from '../../src/steps/orchestrated-inbox.js';
 import type { InboxItem, OrchestratedStep } from '../../src/work/work-types.js';
 import { effectivePreapprovals } from '../../src/work/preapprovals.js';
+import { openScratchDb } from '../../src/db/store.js';
+import { createDecisionIntake, type DecisionIntake } from '../../src/decisions/intake.js';
+import { DecisionStore } from '../../src/decisions/store.js';
 
 function step(over: Partial<OrchestratedStep> = {}): OrchestratedStep {
   return {
@@ -16,7 +19,7 @@ function step(over: Partial<OrchestratedStep> = {}): OrchestratedStep {
   } as OrchestratedStep;
 }
 
-function host(initial: OrchestratedStep, working = false) {
+function host(initial: OrchestratedStep, working = false, decisions?: DecisionIntake) {
   let cur = initial;
   let ids = 0;
   let clock = 1000;
@@ -39,6 +42,7 @@ function host(initial: OrchestratedStep, working = false) {
     preapprovalsFor: () => effectivePreapprovals(),
     newId: () => `n${++ids}`,
     now: () => clock,
+    decisions,
   };
   return { h, get: () => cur, advance: (ms: number) => { clock += ms; } };
 }
@@ -413,6 +417,26 @@ describe('applyMove', () => {
     expect(get().memo).toBeUndefined();
     expect(get().waitingOn).toBeUndefined();
     expect(h.resumeController).not.toHaveBeenCalled();
+  });
+
+  it('records nothing for a refused gate, and starts a new sequence for the gate after an approval', () => {
+    const store = new DecisionStore(openScratchDb());
+    const { h, get } = host(step(), false, createDecisionIntake({ store, decisionOf: () => undefined }));
+    const key = { jobId: 'j1', stepId: 's1', draftKind: 'gate' as const, draftRef: 'gate' };
+    const decision = (ref: string) => [{ id: 'shape', title: 'Shape', choice: 'c', reasoning: 'r', refs: [ref], noAlternative: 'none' }];
+    const gate = (ref: string) => ({ kind: 'gate' as const, draft: '# Spec', question: 'Approve?', decisions: decision(ref) });
+
+    expect(() => applyMove(h, 'j1', 's1', { memo: 'm', next: gate('draft:#nope') })).toThrow();
+    expect([get().state, get().gate, get().memo]).toEqual(['running', undefined, undefined]);
+    expect(store.current(key)).toBeUndefined();
+
+    applyMove(h, 'j1', 's1', { next: gate('draft:') });
+    const first = store.current(key)!;
+    resolveGate(h, 'j1', 's1', true);
+    expect(store.current(key)?.resolvedAt).toBeDefined();
+    applyMove(h, 'j1', 's1', { next: gate('draft:') });
+    const second = store.current(key)!;
+    expect([second.version, second.resolvedAt, second.id === first.id]).toEqual([1, undefined, false]);
   });
 });
 

@@ -242,7 +242,8 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
       + 'project map) instead sends a delta on its previous draft: `ops` applied in order to map.json, `files` as whole-file '
       + 'writes of the prose files it owns, `removeFiles` for files it created and no longer wants, and `summary`. A delta is '
       + 'atomic — one refused op stores nothing. Returns the version, and for a project step the ids issued for each '
-      + 'tempId, the changed paths, and `warnings`: what still blocks Approve.',
+      + 'tempId, the changed paths, and `warnings`: what still blocks Approve. `decisionWarnings` are advisories on '
+      + 'decisions[] that block nothing.',
     inputSchema: {
       type: 'object',
       required: ['jobId', 'stepId'],

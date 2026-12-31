@@ -32,9 +32,9 @@ export const writeRefs = (calls: PinnedCall[]): Refs => ({ resolve: anyOf(callRe
 export const authorRefs = (files: DraftFile[]): Refs => ({ resolve: fileResolver(files) });
 
 // A project draft resolves against applyProjectDraft's output; extraFiles (the step's base) fill in paths the draft didn't write
-export function projectRefs(d: { files: DraftFile[]; ops: unknown[]; ids: Record<string, string> }, extraFiles: DraftFile[] = []): Refs {
+export function projectRefs(d: { files: DraftFile[]; ops: unknown[]; ids: Record<string, string>; mapPath: string }, extraFiles: DraftFile[] = []): Refs {
   const files = [...d.files, ...extraFiles.filter((f) => !d.files.some((g) => g.path === f.path))];
-  const mapText = files.find((f) => f.path === 'map.json' || f.path.endsWith('/map.json'))?.content;
+  const mapText = files.find((f) => f.path === d.mapPath)?.content;
   const parsed = mapText === undefined ? undefined : parseMap(mapText);
   return {
     resolve: anyOf(fileResolver(files), mapResolver(d.ops, d.ids, parsed && 'map' in parsed ? parsed.map : undefined), mockupResolver(files)),

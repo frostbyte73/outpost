@@ -6,6 +6,8 @@ import {
 import type { Dispatch, InboxItem, NextMove, OrchestratedStep, WatchedEvent } from './work-types.js';
 import type { EffectivePreapprovals } from './preapprovals.js';
 import type { Size } from '../steps/plan-size.js';
+import { gateRefs, type DecisionIntake } from '../decisions/intake.js';
+import type { DraftKey } from '../decisions/store.js';
 
 type UpdateRound = (step: OrchestratedStep) => OrchestratedStep;
 
@@ -30,6 +32,18 @@ export interface OrchestratedHost {
   preapprovalsFor(jobId: string, stepId: string): EffectivePreapprovals;
   newId(): string;
   now(): number;
+  decisions?: DecisionIntake;
+}
+
+const gateKey = (jobId: string, stepId: string): DraftKey => ({ jobId, stepId, draftKind: 'gate', draftRef: 'gate' });
+
+// Throws a gate's refusal and stores nothing, so a caller with its own side effects can check first
+export function takeGate(host: OrchestratedHost, jobId: string, stepId: string, move: Extract<NextMove, { kind: 'gate' }>) {
+  const s = host.getStep(jobId, stepId)!;
+  return host.decisions?.take({
+    action: s.boundAction ?? s.controller, key: gateKey(jobId, stepId),
+    args: { decisions: move.decisions, changed: move.changed, reworded: move.reworded }, refs: () => gateRefs(move.draft),
+  });
 }
 
 export interface ProgressPayload {
@@ -84,7 +98,7 @@ function isProductive(before: OrchestratedStep, p: ProgressPayload): boolean {
 // move that starts a review pass (git is async, and this runs synchronously).
 export function applyMove(
   host: OrchestratedHost, jobId: string, stepId: string, p: ProgressPayload, diffSize?: Size,
-): void {
+): string[] | undefined {
   const step = host.getStep(jobId, stepId);
   // A controller's turn can outlive the step: mark-resolved (or any other force-settle) can
   // land while a round is in flight, and its submit_step_progress call arrives after. Without
@@ -124,7 +138,7 @@ export function applyMove(
     return;
   }
 
-  runMove(host, jobId, stepId, verdict.move, productive, (s) => ({
+  return runMove(host, jobId, stepId, verdict.move, productive, (s) => ({
     ...recordProgress(s, p), roundsSpent: s.roundsSpent + 1, pendingRound: undefined, pendingPolicyStrike: false,
   }));
 }
@@ -151,7 +165,7 @@ function openGate(
   }));
 }
 
-function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: NextMove, productive: boolean, update: UpdateRound): void {
+function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: NextMove, productive: boolean, update: UpdateRound): string[] | undefined {
   switch (move.kind) {
     case 'self-round': {
       const step = host.getStep(jobId, stepId)!;
@@ -201,11 +215,14 @@ function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: Ne
       }));
       return;
 
-    case 'gate':
+    case 'gate': {
+      // Taken before openGate: a refused gate records nothing, not even this round's memo
+      const taken = takeGate(host, jobId, stepId, move);
       openGate(host, jobId, stepId, {
         draft: move.draft, question: move.question, ...(move.choices ? { choices: move.choices } : {}),
       }, update);
-      return;
+      return taken && host.decisions!.save(taken).warnings;
+    }
 
     case 'resolve':
       host.resolveStep(jobId, stepId, move.output, update);
@@ -248,6 +265,8 @@ export function resolveGate(
     ...(feedback ? { gateFeedback: [...(s.gateFeedback ?? []), feedback] } : {}),
     pendingRound: round,
   }));
+  // A decline leaves the sequence open for the redrafted gate to revise
+  if (approved || choice !== undefined) host.decisions?.settle(gateKey(jobId, stepId));
   host.resumeController(jobId, stepId, undefined, undefined, round.id);
 }
 

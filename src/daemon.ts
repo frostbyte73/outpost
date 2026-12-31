@@ -638,7 +638,12 @@ async function main() {
     setPaused: (paused) => { preferencesStore.merge({ launchQueuePaused: paused }); },
     onChange: () => notifyLaunchStatesChanged(),
   });
+  const decisions = createDecisionIntake({
+    store: new DecisionStore(store.db),
+    decisionOf: (name) => actionRegistry.getAction(name)?.frontmatter.outpost.decision,
+  });
   const engine = new WorkEngine({
+    decisions,
     queue: jobQueue,
     linearWriter,
     sessionManager: manager,
@@ -903,11 +908,7 @@ async function main() {
     permissionRequests,
   });
   const { checkWorkLaunch, outpostDispatch } = createOutpostDispatch({
-    engine, manager, jobQueue, journalStore, pushSender,
-    decisions: createDecisionIntake({
-      store: new DecisionStore(store.db),
-      decisionOf: (name) => actionRegistry.getAction(name)?.frontmatter.outpost.decision,
-    }),
+    engine, manager, jobQueue, journalStore, pushSender, decisions,
     noteRoundOutput: (tool, a) => noteRoundOutput(tool, a),
     renderMockup: (step, screen, opts) => renderStepMockup(step, screen, opts, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) }),
     renderTile: (a) => renderTile(a, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) }),

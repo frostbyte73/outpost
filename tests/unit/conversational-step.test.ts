@@ -8,6 +8,9 @@ import { JobQueue } from '../../src/work/work-queue.js';
 import { actionHandler } from '../../src/steps/action.js';
 import { OUTPOST_MCP_TOOLS } from '../../src/mcp-server.js';
 import type { ActionStep, JobRecord } from '../../src/work/work-types.js';
+import { openScratchDb } from '../../src/db/store.js';
+import { createDecisionIntake, sequenceRefusal, type DecisionIntake } from '../../src/decisions/intake.js';
+import { DecisionStore } from '../../src/decisions/store.js';
 
 const actionRegistry = {
   getAction(name: string) {
@@ -16,7 +19,7 @@ const actionRegistry = {
   listActions: () => [],
 } as never;
 
-function makeEngine(registry: unknown = actionRegistry) {
+function makeEngine(registry: unknown = actionRegistry, decisions?: DecisionIntake) {
   const dir = mkdtempSync(join(tmpdir(), 'conversational-step-'));
   const queue = new JobQueue(dir);
   const closed: string[] = [];
@@ -38,6 +41,7 @@ function makeEngine(registry: unknown = actionRegistry) {
     newId: (() => { let n = 0; return () => `id-${++n}`; })(),
     now: () => 1000,
     writeSystemPrompt: () => {},
+    decisions,
   });
   return { engine, queue, closed, spawned, setWorking: (v: boolean) => { working = v; } };
 }
@@ -81,6 +85,22 @@ describe('conversational drafts', () => {
     const second = draft('two');
     expect((await engine.onAuthorDraft(jobId, 's', { output: second })).version).toBe(2);
     expect(stepOf(queue, jobId).authorDraft).toEqual({ version: 2, output: second, at: 1000 });
+  });
+
+  it('refuses a sequence action\'s draft without decisions and keeps the previous version', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const intake = createDecisionIntake({ store, decisionOf: (a) => (a === 'project.shape' ? 'sequence' : undefined) });
+    const { engine, queue } = makeEngine(actionRegistry, intake);
+    const jobId = seed(queue, engine, shapeStep());
+    const first = draft('one');
+    const decisions = [{
+      id: 'scope', title: 'Scope', choice: 'One page', reasoning: 'r', refs: ['file:docs/projects/space-game/brief.md'],
+      alternatives: [{ option: 'Two pages', whyNot: 'too long' }],
+    }];
+    await engine.onAuthorDraft(jobId, 's', { output: first, decisions });
+    await expect(engine.onAuthorDraft(jobId, 's', { output: draft('two') })).rejects.toThrow(sequenceRefusal('project.shape'));
+    expect(stepOf(queue, jobId).authorDraft).toEqual({ version: 1, output: first, at: 1000 });
+    expect(store.current({ jobId, stepId: 's', draftKind: 'author_draft', draftRef: 'author-draft' })?.version).toBe(1);
   });
 
   it('bad diagram keeps the previous draft', async () => {

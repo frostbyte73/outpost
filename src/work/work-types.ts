@@ -267,7 +267,7 @@ export type NextMove =
   | { kind: 'self-round'; action?: string; note?: string }
   | { kind: 'dispatch'; dispatches: Array<{ action: string; brief: string; inputs?: Record<string, unknown>; workspace?: WorkspaceRef; retryOf?: string }> }
   | { kind: 'wait'; wait: WaitSpec }
-  | { kind: 'gate'; draft: string; question: string; choices?: string[] }
+  | { kind: 'gate'; draft: string; question: string; choices?: string[]; decisions?: unknown; changed?: unknown; reworded?: unknown }
   | { kind: 'resolve'; output: string }
   | { kind: 'fail'; reason: string }
   | { kind: 'replan'; reason: string; evidence?: string; suggestion?: string };
