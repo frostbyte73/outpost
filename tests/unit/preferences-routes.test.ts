@@ -70,3 +70,18 @@ describe('prReviewers', () => {
     expect(store.getPrReviewers()).toEqual([]);
   });
 });
+
+describe('planAutoApprove', () => {
+  it('stores booleans and reads an absent rule as off', async () => {
+    const { port, store } = await start();
+    expect(store.getPlanAutoApprove()).toEqual({ singlePr: false, prSplit: false });
+    expect(await patch(port, { planAutoApprove: { singlePr: true } })).toBe(200);
+    expect(store.getPlanAutoApprove()).toEqual({ singlePr: true, prSplit: false });
+  });
+
+  it.each([[{ singlePr: 'yes' }], [{ everything: true }], [[true]]])('refuses %j', async (value) => {
+    const { port, store } = await start();
+    expect(await patch(port, { planAutoApprove: value })).toBe(400);
+    expect(store.get()).toEqual({});
+  });
+});

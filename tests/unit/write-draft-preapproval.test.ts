@@ -169,3 +169,38 @@ describe('a pre-approved CI rerun', () => {
     expect(h.step().drafts![0]!.autoApproveMiss).toContain('HTTP 404');
   });
 });
+
+describe('a review step approving the PR it reviewed', () => {
+  const reviewStep = (over: Partial<OrchestratedStep> = {}) => step({
+    controller: 'code.orchestrate-review', boundAction: 'code.submit-pr-verdict',
+    workspace: { kind: 'readonly', repoCwd: '/tmp/repo', ref: 'refs/pull/42/head' }, baseBranch: undefined,
+    inputs: { prUrl: 'https://github.com/livekit/agents-js/pull/42' }, ...over,
+  });
+  const approve: PinnedCall = { id: 'c9', label: 'verdict', bash: 'gh pr review 42 --approve' };
+
+  function withReadiness(s: OrchestratedStep, pre: Preapprovals | undefined, blocker?: string) {
+    const h = harness(s, pre);
+    h.host.approveReadiness = async () => blocker;
+    return h;
+  }
+
+  it('is approved by the daemon when approvePr is on and the PR re-reads clean', async () => {
+    const h = withReadiness(reviewStep(), { approvePr: true });
+    expect(await submitDraft(h.host, 'j1', 's1', draft([approve], 'code.submit-pr-verdict'))).toEqual({ ok: true, autoApproved: true });
+    expect(h.step().drafts![0]!.approvedBy).toBe('preapproval');
+    expect(h.events.at(-1)).toBe('auto-approved (approvePr): verdict');
+  });
+
+  it('goes to the user with the re-read\'s reason', async () => {
+    const h = withReadiness(reviewStep(), { approvePr: true }, 'head moved to fffffff since the review of def4567');
+    await submitDraft(h.host, 'j1', 's1', draft([approve], 'code.submit-pr-verdict'));
+    expect(h.step().state).toBe('gate_pending_approval');
+    expect(h.step().drafts![0]!.autoApproveMiss).toContain('head moved');
+  });
+
+  it('stays gated without approvePr', async () => {
+    const h = withReadiness(reviewStep(), { push: true });
+    await submitDraft(h.host, 'j1', 's1', draft([approve], 'code.submit-pr-verdict'));
+    expect(h.step().state).toBe('gate_pending_approval');
+  });
+});

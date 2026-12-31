@@ -25,7 +25,9 @@ export function renderPreapprovalDefaults(mount) {
     'Writes every job may run without asking you first. A job, schedule or step that sets its own value overrides these, and changes reach jobs already running.',
   );
   const defaultsSection = block(body, 'Defaults', `<div data-role="form"></div>${DAEMON_NOTE_HTML}`);
+  const paintPlans = plansBlock(block(body, 'Plans', ''));
   const paints = [
+    paintPlans,
     editor(defaultsSection, {
       scope: `${SCOPE}\ndefaults`,
       current: () => daemonPrefs.get().preapprovalDefaults,
@@ -119,4 +121,29 @@ function editor(section, { scope, current, save, reset, isBuiltIn, presetPicker 
   });
 
   return paint;
+}
+
+const PLAN_RULES = [
+  ['singlePr', 'A plan that is one PR or one review', 'A job’s first plan, when it is a single PR or PR-review step. The step still asks before every write you haven’t pre-approved above.'],
+  ['prSplit', 'Splitting an oversized PR', 'An amendment that only cuts a PR step its plan round measured too big into smaller PR steps, leaving every other step as it was.'],
+];
+
+// Plan approvals the daemon may give itself; saved on each change, like the other toggles.
+function plansBlock(section) {
+  section.insertAdjacentHTML('beforeend', `
+    <p class="settings-note">Plans the daemon approves without asking you. A job set to “Pre-approved — run it” skips every plan click anyway.</p>
+    ${PLAN_RULES.map(([k, label, hint]) => `
+      <label class="settings-check"><input type="checkbox" data-plan="${k}" /><span>${escapeHtml(label)}</span></label>
+      <p class="settings-note">${escapeHtml(hint)}</p>`).join('')}
+    ${DAEMON_NOTE_HTML}`);
+  const boxes = [...section.querySelectorAll('input[data-plan]')];
+  section.addEventListener('change', (e) => {
+    if (!e.target.matches('input[data-plan]')) return;
+    void daemonPrefs.set('planAutoApprove', Object.fromEntries(boxes.map((b) => [b.dataset.plan, b.checked])));
+  });
+  return () => {
+    const p = daemonPrefs.get();
+    paintDaemonGate(section, p, boxes);
+    for (const b of boxes) b.checked = p.planAutoApprove?.[b.dataset.plan] === true;
+  };
 }

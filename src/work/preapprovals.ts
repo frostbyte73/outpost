@@ -9,17 +9,18 @@ export interface EffectivePreapprovals {
   merge: boolean;
   syncBase: boolean;
   rerunCi: boolean;
+  approvePr: boolean;
   requireApproval: boolean;
   landing: Landing;
 }
 
 export const GATED_PREAPPROVALS: EffectivePreapprovals = {
-  spec: 'gate', push: false, openPr: false, replies: false, merge: false, syncBase: false, rerunCi: false, requireApproval: true, landing: 'merged',
+  spec: 'gate', push: false, openPr: false, replies: false, merge: false, syncBase: false, rerunCi: false, approvePr: false, requireApproval: true, landing: 'merged',
 };
 
 const SPEC_ORDER: readonly SpecMode[] = ['gate', 'auto', 'skip'];
 const LANDING_ORDER: readonly Landing[] = ['merged', 'approved', 'direct'];
-const BOOL_KEYS = ['push', 'openPr', 'replies', 'merge', 'syncBase', 'rerunCi'] as const;
+const BOOL_KEYS = ['push', 'openPr', 'replies', 'merge', 'syncBase', 'rerunCi', 'approvePr'] as const;
 const KEYS: ReadonlyArray<keyof Preapprovals> = ['spec', ...BOOL_KEYS, 'requireApproval', 'landing'];
 
 function defined(p: Preapprovals | undefined): Preapprovals {

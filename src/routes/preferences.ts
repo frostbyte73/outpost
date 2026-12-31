@@ -43,6 +43,11 @@ export function registerPreferencesRoutes(server: Server, deps: PreferencesRoute
         return;
       }
     }
+    if (Object.prototype.hasOwnProperty.call(body, 'planAutoApprove') && !isPlanAutoApprove(body.planAutoApprove)) {
+      res.statusCode = 400;
+      res.end('planAutoApprove must be an object of booleans: singlePr, prSplit');
+      return;
+    }
     if (Object.prototype.hasOwnProperty.call(body, 'improverAutoApply') && typeof body.improverAutoApply !== 'boolean') {
       res.statusCode = 400;
       res.end('improverAutoApply must be a boolean');
@@ -64,6 +69,10 @@ export function registerPreferencesRoutes(server: Server, deps: PreferencesRoute
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify(merged));
   });
+}
+
+function isPlanAutoApprove(raw: unknown): boolean {
+  return isPlainObject(raw) && Object.entries(raw).every(([k, v]) => (k === 'singlePr' || k === 'prSplit') && typeof v === 'boolean');
 }
 
 function presetsError(raw: unknown): string | undefined {

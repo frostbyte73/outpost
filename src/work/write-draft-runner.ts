@@ -1,10 +1,10 @@
-import type { JobRecord, Preapprovals, Step } from './work-types.js';
+import type { JobRecord, OrchestratedStep, Preapprovals, Step } from './work-types.js';
 // A submit against a step that's already done is a stale or duplicate call; re-parking it
 // would resurrect a terminal step and re-ask the user about something already settled.
 import { isTerminalStep as isTerminal } from '../steps/index.js';
 import { confirmationsRequired } from '../permissions/dangerous-writes.js';
 import { duplicatePrCreate, unkeptVisualLoop } from '../steps/orchestrated-policy.js';
-import { anyPreapproved, effectivePreapprovals } from './preapprovals.js';
+import { anyPreapproved, effectivePreapprovals, type EffectivePreapprovals } from './preapprovals.js';
 import { classifyDraft, prNumberOf } from './preapproval-classify.js';
 import { draftEdit, factsFingerprint, type DraftVerdictDetail } from './draft-verdict.js';
 import {
@@ -38,6 +38,7 @@ export interface DraftHost {
   // Undefined means the PR is ready to merge; a string names the unmet condition.
   mergeReadiness?(jobId: string, stepId: string, prNumber: number, sha: string): Promise<string | undefined>;
   rerunReadiness?(jobId: string, stepId: string, runId: string): Promise<string | undefined>;
+  approveReadiness?(jobId: string, stepId: string, prNumber: number): Promise<string | undefined>;
   preapprovalDefaults?(): Preapprovals | undefined;
   mergingFromBase?(stepId: string, baseBranch: string): Promise<boolean>;
   prReviewers?(repoCwd: string): string[];
@@ -174,9 +175,12 @@ async function tryAutoApprove(host: DraftHost, jobId: string, stepId: string, dr
   const step = host.getStep(jobId, stepId);
   const draft = step?.drafts?.find((d) => d.id === draftId);
   if (step?.type !== 'orchestrated' || !draft || draft.raisedBy.kind !== 'controller') return false;
-  if (step.workspace.kind !== 'writable') return false;
   const pre = effectivePreapprovals(host.preapprovalDefaults?.(), host.getJob(jobId)?.preapprovals, step.preapprovals);
   if (!anyPreapproved(pre)) return false;
+  if (step.workspace.kind === 'readonly' && step.controller === 'code.orchestrate-review') {
+    return tryAutoApproveReview(host, jobId, stepId, step, draft, pre);
+  }
+  if (step.workspace.kind !== 'writable') return false;
 
   const mergeFromBase = step.baseBranch && host.mergingFromBase
     ? await host.mergingFromBase(stepId, step.baseBranch).catch(() => false)
@@ -203,9 +207,40 @@ async function tryAutoApprove(host: DraftHost, jobId: string, stepId: string, dr
     if (res.ok) return true;
     miss = res.reason;
   }
-  const reason = miss;
+  return recordMiss(host, jobId, stepId, draftId, miss);
+}
+
+function recordMiss(host: DraftHost, jobId: string, stepId: string, draftId: string, reason: string | undefined): false {
   host.mutateStep(jobId, stepId, (s) => replaceDraft(s, draftId, (d) => ({ ...d, autoApproveMiss: reason })));
   return false;
+}
+
+async function tryAutoApproveReview(
+  host: DraftHost, jobId: string, stepId: string, step: OrchestratedStep, draft: WriteDraft, pre: EffectivePreapprovals,
+): Promise<boolean> {
+  const prNumber = prNumberOf(step.pr?.prUrl ?? (typeof step.inputs?.prUrl === 'string' ? step.inputs.prUrl : undefined));
+  const coverage = classifyDraft(draft.calls, { pre, branch: '', reviewOnly: true, prNumber, commentIds: new Set() });
+  let miss = coverage.covered ? undefined : coverage.reason;
+  if (coverage.covered) {
+    if (prNumber === undefined || !host.approveReadiness) miss = 'the PR could not be re-read';
+    else {
+      try {
+        const blocker = await host.approveReadiness(jobId, stepId, prNumber);
+        if (blocker !== undefined) miss = `not approving: ${blocker}`;
+      } catch (e) {
+        miss = `PR re-read failed: ${(e as Error).message ?? e}`;
+      }
+    }
+  }
+  if (miss === undefined && coverage.covered) {
+    const res = await acceptDraft(host, jobId, stepId, draft.id, draft.calls, {
+      approvedBy: 'preapproval',
+      event: `auto-approved (approvePr): ${describeCalls(draft.calls)}`,
+    });
+    if (res.ok) return true;
+    miss = res.reason;
+  }
+  return recordMiss(host, jobId, stepId, draft.id, miss);
 }
 
 async function mergeMiss(

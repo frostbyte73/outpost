@@ -4,7 +4,7 @@ import { writeFindings } from '../permissions/dangerous-writes.js';
 import { isValidTmpFilePath, type PinnedCall } from './write-draft.js';
 import type { EffectivePreapprovals } from './preapprovals.js';
 
-export type PreapprovalSetting = 'push' | 'openPr' | 'replies' | 'merge' | 'syncBase' | 'rerunCi';
+export type PreapprovalSetting = 'push' | 'openPr' | 'replies' | 'merge' | 'syncBase' | 'rerunCi' | 'approvePr';
 
 export interface ClassifyContext {
   pre: EffectivePreapprovals;
@@ -15,6 +15,8 @@ export interface ClassifyContext {
   reviewers?: readonly string[];
   // Read from the worktree by the daemon: an uncommitted merge of origin/<baseBranch> is in progress.
   mergeFromBase?: boolean;
+  // A readonly review of somebody else's PR: its approval is the only write it can have pre-approved.
+  reviewOnly?: boolean;
 }
 
 export type DraftCoverage =
@@ -152,6 +154,14 @@ function apiReplyShape(rest: string[], ctx: ClassifyContext): Shape {
   return { setting: 'replies', expects: ['api-write'] };
 }
 
+// A bare approve and nothing else: a body or a second verdict flag is the user's to read.
+function prReviewShape(rest: string[], ctx: ClassifyContext): Shape {
+  if (!ctx.reviewOnly) return { miss: "only a review step's approval is pre-approvable" };
+  if (rest.length !== 2 || rest[1] !== '--approve') return { miss: 'only `gh pr review <n> --approve` is pre-approvable' };
+  if (!isPr(rest[0], ctx.prNumber)) return { miss: 'approves a PR that is not the one under review' };
+  return { setting: 'approvePr', expects: [] };
+}
+
 // Which branch the run belongs to is a fresh read the caller makes; the id alone can't say.
 function runRerunShape(rest: string[]): Shape {
   const p = parseFlags(rest, { '--failed': false });
@@ -163,6 +173,8 @@ function runRerunShape(rest: string[]): Shape {
 
 function shapeOf(argv: string[], ctx: ClassifyContext): Shape {
   const [prog, sub, ...rest] = argv;
+  if (prog === 'gh' && sub === 'pr' && rest[0] === 'review') return prReviewShape(rest.slice(1), ctx);
+  if (ctx.reviewOnly) return { miss: 'a review step can only have its approval pre-approved' };
   if (prog === 'git' && sub === 'commit') return commitShape(rest, ctx);
   if (prog === 'git' && sub === 'push') return pushShape(rest, ctx);
   if (prog === 'gh' && sub === 'pr' && rest[0] === 'create') return prCreateShape(rest.slice(1), ctx);

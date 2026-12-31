@@ -647,6 +647,7 @@ async function main() {
     writeActionMeta: (id, meta) => sessionStore.writeActionMeta(id, meta),
     writeSystemPrompt: (id, text) => sessionStore.writeSystemPrompt(id, text),
     preapprovalDefaults: () => preferencesStore.getPreapprovalDefaults(),
+    planAutoApprove: () => preferencesStore.getPlanAutoApprove(),
     prReviewers: () => preferencesStore.getPrReviewers(),
     onDraftVerdict: (jobId, stepId, detail) => actionRunLedger.noteVerdict(jobId, stepId, detail),
     onSessionsRetired: (ids) => { for (const id of ids) queue.retireSession(id, 'Step session retired'); },

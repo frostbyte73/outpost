@@ -11,8 +11,8 @@ describe('preapprovals vm', () => {
   });
 
   it('matches the daemon presets from the spec', () => {
-    expect(PRESETS.routine).toEqual({ spec: 'skip', push: true, openPr: true, replies: true, merge: false, syncBase: false, rerunCi: true, requireApproval: true, landing: 'approved' });
-    expect(PRESETS.personal).toEqual({ spec: 'auto', push: true, openPr: false, replies: false, merge: false, syncBase: false, rerunCi: false, requireApproval: true, landing: 'direct' });
+    expect(PRESETS.routine).toEqual({ spec: 'skip', push: true, openPr: true, replies: true, merge: false, syncBase: false, rerunCi: true, approvePr: false, requireApproval: true, landing: 'approved' });
+    expect(PRESETS.personal).toEqual({ spec: 'auto', push: true, openPr: false, replies: false, merge: false, syncBase: false, rerunCi: false, approvePr: false, requireApproval: true, landing: 'direct' });
   });
 
   it('marks what a proposal loosens past the job settings', () => {

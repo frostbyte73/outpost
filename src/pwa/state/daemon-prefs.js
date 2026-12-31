@@ -19,6 +19,7 @@ const KEYS = {
   prReviewers: { fallback: [], parse: (v) => (strings(v) ? v : undefined) },
   preapprovalDefaults: { fallback: {}, parse: plainObject },
   preapprovalPresets: { fallback: {}, parse: plainObject },
+  planAutoApprove: { fallback: {}, parse: plainObject },
   // null is a stored value (a reset), not an absent one.
   cockpitLayout: { fallback: null, parse: (v) => (v === null ? null : plainObject(v)) },
   theme: { fallback: undefined, parse: (v) => (VALID_THEMES.includes(v) ? v : undefined) },

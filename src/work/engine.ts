@@ -61,6 +61,8 @@ import {
   submitDraft, type DraftDecisionResult, type DraftHost, type SubmitDraftResult,
 } from './write-draft-runner.js';
 import { readMergeReadiness } from './merge-readiness.js';
+import { readApproveReadiness } from './approve-readiness.js';
+import { isOversizedSplit, isSingleControllerPlan, type PlanAutoApprove } from './plan-auto-approve.js';
 import { readRerunReadiness } from './rerun-readiness.js';
 import { clampToCeiling, describePreapprovals, effectivePreapprovals, preapprovedLocalGit, type EffectivePreapprovals } from './preapprovals.js';
 import type { AllowlistConfig } from '../permissions/allowlist.js';
@@ -277,6 +279,7 @@ export interface WorkEngineOpts {
   unresolvedGraceMs?: number;
   runGh?: RunGh;
   preapprovalDefaults?: () => Preapprovals | undefined;
+  planAutoApprove?: () => PlanAutoApprove;
   prReviewers?: () => string[];
   onDraftVerdict?: (jobId: string, stepId: string, detail: DraftVerdictDetail) => void;
   // A session the engine is done with; closeSessions reports its whole batch before closing any of it.
@@ -1434,9 +1437,11 @@ export class WorkEngine {
       }, { kind: 'plan_posted', who: 'orchestrator', body: `${steps.length} steps proposed` }));
       // 'auto-initial' covers only a job's first plan: a wholesale replace later (mode omitted, or every step cancelled) is an amendment.
       const neverApproved = !(j.events ?? []).some((e) => e.kind === 'plan_approved' || e.kind === 'plan_reconciled');
-      if (j.planReview === 'auto' || (j.planReview === 'auto-initial' && neverApproved)) {
+      const neverRejected = !(j.plan?.iterationsRejected.length);
+      const singlePr = !!this.opts.planAutoApprove?.().singlePr && neverApproved && neverRejected && isSingleControllerPlan(steps);
+      if (j.planReview === 'auto' || (j.planReview === 'auto-initial' && neverApproved) || singlePr) {
         this.mutate(jobId, (jj) => ({ ...jj, steps: jj.steps.map((s) => this.autoApprovedPreapprovals(jj, s)) }));
-        this.onPlanApproved(jobId, undefined, 'system');
+        this.onPlanApproved(jobId, undefined, 'system', singlePr && j.planReview !== 'auto' ? 'auto-approved: a single PR or review' : undefined);
       }
       return;
     }
@@ -1457,6 +1462,9 @@ export class WorkEngine {
       pendingReconciliation: { proposed, drops: drops ?? [], feedback: feedback ?? '', proposedAt: this.ctx.now() },
     }, { kind: 'plan_posted', who: 'orchestrator', body: 'amendment proposed' }));
     if (j.planReview === 'auto') this.onReconciliationApproved(jobId, undefined, { auto: true });
+    else if (this.opts.planAutoApprove?.().prSplit && isOversizedSplit(j.steps, proposed, drops ?? [])) {
+      this.onReconciliationApproved(jobId, undefined, { auto: true, why: 'auto-approved: splits an oversized PR' });
+    }
   }
 
   // With nobody to approve the plan, a proposal may only tighten what the step already has.
@@ -1466,12 +1474,12 @@ export class WorkEngine {
     return { ...s, preapprovals: { ...s.preapprovals, ...clampToCeiling(s.proposedPreapprovals, ceiling) } };
   }
 
-  onPlanApproved(jobId: string, stepPreapprovals?: Record<string, Preapprovals>, who: 'user' | 'system' = 'user'): void {
+  onPlanApproved(jobId: string, stepPreapprovals?: Record<string, Preapprovals>, who: 'user' | 'system' = 'user', why?: string): void {
     this.mutate(jobId, (j) => this.appendEvent({
       ...j,
       state: 'executing',
       steps: stepPreapprovals ? j.steps.map((s) => withUserPreapprovals(s, stepPreapprovals[s.id])) : j.steps,
-    }, { kind: 'plan_approved', who }));
+    }, { kind: 'plan_approved', who, ...(why ? { body: why } : {}) }));
     void this.tickOne(jobId);
   }
 
@@ -1572,7 +1580,7 @@ export class WorkEngine {
   }
 
   onReconciliationApproved(
-    jobId: string, stepPreapprovals?: Record<string, Preapprovals>, opts: { auto?: boolean } = {},
+    jobId: string, stepPreapprovals?: Record<string, Preapprovals>, opts: { auto?: boolean; why?: string } = {},
   ): void {
     const j = this.opts.queue.get(jobId);
     if (!j || !j.pendingReconciliation) return;
@@ -1632,7 +1640,7 @@ export class WorkEngine {
       steps,
       pendingReconciliation: undefined,
       state: 'executing',
-    }, { kind: 'plan_reconciled', who: opts.auto ? 'system' : 'user' }));
+    }, { kind: 'plan_reconciled', who: opts.auto ? 'system' : 'user', ...(opts.why ? { body: opts.why } : {}) }));
     this.retireSessions(retired);
     this.detachCancelledChildren(jobId);
     void this.tickOne(jobId);
@@ -2329,6 +2337,7 @@ export class WorkEngine {
         this.opts.journalStore?.append({ action, jobId, stepId, outcome, lesson, at: this.ctx.now() }),
       mergeReadiness: (jobId, stepId, prNumber, sha) => this.mergeReadiness(jobId, stepId, prNumber, sha),
       rerunReadiness: (jobId, stepId, runId) => this.rerunReadiness(jobId, stepId, runId),
+      approveReadiness: (jobId, stepId, prNumber) => this.approveReadiness(jobId, stepId, prNumber),
       preapprovalDefaults: () => this.opts.preapprovalDefaults?.(),
       prReviewers: (cwd) => reviewersForCwd(this.opts.prReviewers?.() ?? [], cwd),
       noteVerdict: (jobId, stepId, detail) => this.opts.onDraftVerdict?.(jobId, stepId, detail),
@@ -2344,6 +2353,12 @@ export class WorkEngine {
     if (s?.type !== 'orchestrated' || s.workspace.kind !== 'writable') return 'not a writable PR step';
     const { requireApproval } = this.preapprovalsFor(jobId, stepId);
     return readMergeReadiness(this.opts.runGh ?? defaultRunGh, s.workspace.repoCwd, prNumber, sha, s.pr?.comments, requireApproval);
+  }
+
+  private async approveReadiness(jobId: string, stepId: string, prNumber: number): Promise<string | undefined> {
+    const s = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
+    if (s?.type !== 'orchestrated' || s.workspace.kind !== 'readonly') return 'not a PR review step';
+    return readApproveReadiness(this.opts.runGh ?? defaultRunGh, s.workspace.repoCwd, prNumber, s);
   }
 
   private async rerunReadiness(jobId: string, stepId: string, runId: string): Promise<string | undefined> {

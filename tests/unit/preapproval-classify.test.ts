@@ -206,3 +206,34 @@ describe('gh pr create --reviewer', () => {
     expect(classifyDraft([call(create('--reviewer livekit/core,alice -r bob'))], withTeam)).toMatchObject({ covered: false });
   });
 });
+
+describe('a review step approving the PR under review', () => {
+  const review = (over: Partial<ClassifyContext> = {}) =>
+    ctx({ pre: effectivePreapprovals({ approvePr: true }), branch: '', baseBranch: undefined, reviewOnly: true, commentIds: new Set(), ...over });
+
+  it('covers a bare approve of that PR', () => {
+    expect(classifyDraft([call('gh pr review 42 --approve')], review())).toEqual({ covered: true, settings: ['approvePr'] });
+  });
+
+  it.each([
+    ['another PR', 'gh pr review 43 --approve'],
+    ['a PR named by URL', 'gh pr review https://github.com/o/r/pull/42 --approve'],
+    ['a body', 'gh pr review 42 --approve --body "LGTM"'],
+    ['request-changes', 'gh pr review 42 --request-changes --body-file /tmp/v.md'],
+    ['a comment review', 'gh pr review 42 --comment --body x'],
+    ['any other write', 'gh pr comment 42 --body x'],
+    ['a merge', `gh pr merge 42 --squash --match-head-commit ${SHA}`],
+  ])('leaves %s to the user', (_n, bash) => {
+    expect(classifyDraft([call(bash)], review())).toMatchObject({ covered: false });
+  });
+
+  it('needs the approvePr pre-approval', () => {
+    expect(classifyDraft([call('gh pr review 42 --approve')], review({ pre: effectivePreapprovals({ push: true }) })))
+      .toMatchObject({ covered: false, reason: expect.stringContaining('approvePr') });
+  });
+
+  it('is never covered on a writable PR step', () => {
+    expect(classifyDraft([call('gh pr review 42 --approve')], ctx({ pre: effectivePreapprovals({ approvePr: true }) })))
+      .toMatchObject({ covered: false });
+  });
+});

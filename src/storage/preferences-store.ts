@@ -3,6 +3,7 @@ import type { LegacyImport, OutpostDb } from '../db/store.js';
 import { parsePreapprovals } from '../work/preapprovals.js';
 import { isReviewerEntry } from '../git/pr-reviewers.js';
 import type { Preapprovals } from '../work/work-types.js';
+import type { PlanAutoApprove } from '../work/plan-auto-approve.js';
 
 export type PreferencesBlob = Record<string, unknown>;
 
@@ -99,6 +100,13 @@ export class PreferencesStore {
   getPreapprovalDefaults(): Preapprovals | undefined {
     const parsed = parsePreapprovals((this.get() as { preapprovalDefaults?: unknown }).preapprovalDefaults);
     return parsed.ok ? parsed.value : undefined;
+  }
+
+  // Each one skips a plan click with nobody looking, so absent reads as off.
+  getPlanAutoApprove(): PlanAutoApprove {
+    const raw = (this.get() as { planAutoApprove?: unknown }).planAutoApprove;
+    const o = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    return { singlePr: o.singlePr === true, prSplit: o.prSplit === true };
   }
 }
 

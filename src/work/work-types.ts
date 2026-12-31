@@ -30,6 +30,7 @@ export interface Preapprovals {
   merge?: boolean;
   syncBase?: boolean;
   rerunCi?: boolean;
+  approvePr?: boolean;
   requireApproval?: boolean;
   landing?: Landing;
 }
