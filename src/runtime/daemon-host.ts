@@ -85,6 +85,7 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
         // Subagent provenance routes the approval into the agents feed.
         agentId: approval.agentId,
         agentType: approval.agentType,
+        expiresAt: d.queue.deadline(approval),
         summary,
         sessionTitle,
         suggestion,

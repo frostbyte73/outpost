@@ -223,6 +223,7 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
     toolUseId: req.toolUseId,
     agentId: req.subagent?.agentId,
     agentType: req.subagent?.agentType,
+    expiresAt: req.expiresAt,
   });
   // Only the card this call enqueued: a failed enqueue adds none, and the newest card is then another call's.
   const pending = queue.listPending().find((a) => !before.has(a.id));

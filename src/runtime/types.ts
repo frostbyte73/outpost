@@ -160,6 +160,8 @@ export interface GateRequest {
   rawName: string;
   input: unknown;
   subagent?: { agentId: string; agentType?: string };
+  // The approval card's deadline (epoch ms), already short of the host gate's expiry; only the daemon sets it.
+  expiresAt?: number;
 }
 
 export type GateDecision = { allow: true } | { allow: false; reason?: string };

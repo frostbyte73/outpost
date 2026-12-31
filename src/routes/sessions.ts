@@ -249,6 +249,7 @@ export function registerSessionsRoutes(server: Server, deps: SessionsRoutesDeps)
         summary: summarizeToolInput(a.toolName, a.toolInput),
         sessionTitle: titleById.get(a.sessionId),
         enqueuedAt: a.enqueuedAt,
+        expiresAt: queue.deadline(a),
         restored: a.restored,
         suggestion,
       };

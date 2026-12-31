@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openScratchDb, type OutpostDb } from '../../src/db/store.js';
 import { HostClient } from '../../src/host-client/client.js';
-import { RemoteRuntimes } from '../../src/host-client/remote-runtime.js';
+import { CARD_LEAD_MS, RemoteRuntimes } from '../../src/host-client/remote-runtime.js';
 import { listen } from '../../src/host/listener.js';
 import { Outbox } from '../../src/host/outbox.js';
 import { hostPaths } from '../../src/host/paths.js';
@@ -122,7 +122,7 @@ describe('a session run in the host, driven by the daemon', () => {
   it('answers a host gate with the daemon decision, and denies a session the daemon does not own without asking it', async () => {
     await start();
     await expect(relay.gateToolCall(req('s1'))).resolves.toEqual({ allow: true });
-    expect(gate).toHaveBeenCalledWith(req('s1'));
+    expect(gate).toHaveBeenCalledWith({ ...req('s1'), expiresAt: expect.any(Number) });
     await expect(relay.gateToolCall(req('nobody'))).resolves.toMatchObject({ allow: false });
     expect(gate).toHaveBeenCalledTimes(1);
   });
@@ -233,5 +233,33 @@ describe('a session run in the host, driven by the daemon', () => {
     expect(approvals.listPending()).toEqual([]);
     expect(db.all('SELECT id FROM approval_grants')).toEqual([]);
     expect(restoredTurn).not.toHaveBeenCalled();
+  });
+
+  it('stamps the card deadline from the host gate, and a restart past it leaves nothing to decide', async () => {
+    await start();
+    let captured: GateRequest | undefined;
+    gate.mockImplementation((r) => { captured = r; return new Promise(() => {}); });
+    const budget = sessions.gateBudgetMs('s1')!;
+    const before = Date.now();
+    void relay.gateToolCall({ ...req('s1'), toolUseId: 'tu9' });
+    await vi.waitFor(() => expect(captured).toBeDefined());
+    const expiresAt = captured!.expiresAt!;
+    expect(expiresAt).toBeGreaterThanOrEqual(before + budget - CARD_LEAD_MS);
+    expect(expiresAt).toBeLessThanOrEqual(Date.now() + budget - CARD_LEAD_MS);
+
+    void new ApprovalQueue({ timeoutMs: budget * 10, db })
+      .enqueue({ sessionId: 's1', tool: 'shell', toolName: 'Bash', toolInput: { command: 'ls' }, toolUseId: 'tu9', expiresAt });
+    const after = new ApprovalQueue({ timeoutMs: budget * 10, db, now: () => expiresAt + 1 });
+    const resolved = vi.fn();
+    const restoredTurn = vi.fn();
+    after.onResolve = resolved;
+    after.onRestoredDecision = restoredTurn;
+    const [card] = after.listPending();
+    after.decide(card!.id, { allow: true });
+
+    expect(resolved).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ allow: false, reason: expect.stringMatching(/^Approval timed out/) }));
+    expect(restoredTurn).not.toHaveBeenCalled();
+    expect(after.listPending()).toEqual([]);
+    expect(db.all('SELECT id FROM approval_grants')).toEqual([]);
   });
 });

@@ -12,6 +12,8 @@ export interface ApprovalRequest {
   // Set for a subagent's call; routes the approval into the agents feed
   agentId?: string;
   agentType?: string;
+  // A decision after this would reach a host gate that has already denied the call.
+  expiresAt?: number;
 }
 
 export interface Decision {
@@ -85,7 +87,7 @@ export class ApprovalQueue {
         this.db.write((tx) => tx.run('DELETE FROM pending_approvals WHERE id = ?', [r.id]));
         continue;
       }
-      this.arm(approval, undefined, Math.max(0, approval.enqueuedAt + this.timeoutMs - this.now()));
+      this.arm(approval, undefined);
     }
   }
 
@@ -107,14 +109,24 @@ export class ApprovalQueue {
         this.pending.delete(p.request.id);
         this.onResolve(p.request, { allow: false, reason: SUPERSEDED_REASON });
       }
-      this.arm(approval, resolve, this.timeoutMs);
+      this.arm(approval, resolve);
       this.onEnqueue(approval);
     });
   }
 
   // `system` marks a decision no user made (a runtime switch), which never reaches onRestoredDecision.
   decide(id: string, decision: Decision, by: 'user' | 'system' = 'user'): void {
+    const entry = this.pending.get(id);
+    // A timer stalls through a laptop sleep, and a decision past the deadline would answer a gate the host already denied.
+    if (entry && this.now() >= this.deadline(entry.request)) {
+      return this.resolveInternal(id, { allow: false, reason: TIMEOUT_REASON }, false);
+    }
     this.resolveInternal(id, decision, by === 'user');
+  }
+
+  deadline(a: PendingApproval): number {
+    const own = a.enqueuedAt + this.timeoutMs;
+    return Number.isFinite(a.expiresAt) ? Math.min(own, a.expiresAt!) : own;
   }
 
   // Nothing approved after this may reach the session.
@@ -130,10 +142,20 @@ export class ApprovalQueue {
   }
 
   // A replayed gate answering a restored card: the decision now reaches the live call, so no grant and no retry turn
-  adopt(sessionId: string, toolUseId: string): Promise<Decision> | undefined {
+  adopt(sessionId: string, toolUseId: string, expiresAt?: number): Promise<Decision> | undefined {
     const p = this.find(sessionId, toolUseId);
     if (!p || p.resolve) return undefined;
     delete p.request.restored;
+    if (expiresAt !== undefined && Number.isFinite(expiresAt) && expiresAt < this.deadline(p.request)) {
+      p.request.expiresAt = expiresAt;
+      clearTimeout(p.timer);
+      p.timer = this.timer(p.request);
+      try {
+        this.write((tx) => tx.run('UPDATE pending_approvals SET doc = ? WHERE id = ?', [JSON.stringify(p.request), p.request.id]));
+      } catch (e) {
+        console.warn(`[approvals] could not record the deadline of ${p.request.id}: ${(e as Error).message}`);
+      }
+    }
     return new Promise((resolve) => { p.resolve = resolve; });
   }
 
@@ -172,9 +194,13 @@ export class ApprovalQueue {
     return out;
   }
 
-  private arm(approval: PendingApproval, resolve: ((d: Decision) => void) | undefined, ms: number): void {
-    const timer = setTimeout(() => this.resolveInternal(approval.id, { allow: false, reason: TIMEOUT_REASON }, false), ms);
-    this.pending.set(approval.id, { request: approval, resolve, timer });
+  private arm(approval: PendingApproval, resolve: ((d: Decision) => void) | undefined): void {
+    this.pending.set(approval.id, { request: approval, resolve, timer: this.timer(approval) });
+  }
+
+  private timer(approval: PendingApproval): NodeJS.Timeout {
+    return setTimeout(() => this.resolveInternal(approval.id, { allow: false, reason: TIMEOUT_REASON }, false),
+      Math.max(0, this.deadline(approval) - this.now()));
   }
 
   // In memory first: this runs from a timer and from WS handlers, where a db throw would take the daemon down.

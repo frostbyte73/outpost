@@ -51,6 +51,18 @@ describe('ApprovalQueue', () => {
     q.decide(id, { allow: true });
     expect(q.listPending()).toHaveLength(0);
   });
+
+  it('refuses a decision that lands after the deadline before its timer fires', async () => {
+    let t = 1_000;
+    const q = new ApprovalQueue({ timeoutMs: 60_000, db: openScratchDb(), now: () => t });
+    const pending = q.enqueue({ sessionId: 's', tool: 'shell', toolName: 'Bash', toolInput: {}, expiresAt: 5_000 });
+    const [card] = q.listPending();
+    expect(q.deadline(card!)).toBe(5_000);
+    t = 6_000;
+    q.decide(card!.id, { allow: true });
+    await expect(pending).resolves.toEqual({ allow: false, reason: expect.stringMatching(/^Approval timed out/) });
+    expect(q.listPending()).toHaveLength(0);
+  });
 });
 
 describe('ApprovalQueue across a restart', () => {

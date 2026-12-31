@@ -1491,6 +1491,7 @@ async function main() {
             agentId: a.agentId,
             agentType: a.agentType,
             enqueuedAt: a.enqueuedAt,
+            expiresAt: queue.deadline(a),
             restored: a.restored,
             summary: summarizeToolInput(a.toolName, a.toolInput),
             sessionTitle: titleById.get(a.sessionId),

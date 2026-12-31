@@ -230,7 +230,7 @@ export class RemoteRuntimes implements HostHandler {
     const g: DaemonGate = { frame: f, hook: !!s && HOOK_RUNTIMES.has(s.runtime), timer: setTimeout(() => this.expireCard(f.gate_id), cardMs) };
     g.timer.unref();
     this.gates.set(f.gate_id, g);
-    const decision = await this.decide(f.req);
+    const decision = await this.decide({ ...f.req, expiresAt: Date.parse(f.expires_at) - CARD_LEAD_MS });
     // Closed while it was being decided: the host has already answered the call
     if (this.gates.get(f.gate_id) !== g) return;
     g.decision = decision;
@@ -266,7 +266,7 @@ export class RemoteRuntimes implements HostHandler {
     s.gating++;
     try {
       // A card restored after a restart is answered through this gate instead of raising a second one
-      const adopted = req.toolUseId ? this.d.queue?.().adopt(req.sessionId, req.toolUseId) : undefined;
+      const adopted = req.toolUseId ? this.d.queue?.().adopt(req.sessionId, req.toolUseId, req.expiresAt) : undefined;
       if (!adopted) return await this.d.host().gateToolCall(req);
       const d = await adopted;
       return d.allow ? { allow: true } : { allow: false, ...(d.reason ? { reason: d.reason } : {}) };
