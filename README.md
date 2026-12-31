@@ -14,7 +14,7 @@ cd outpost
 install/install.sh
 ```
 
-Open `http://localhost:8080`. Outpost runs in the background from now on, starts at login, and restarts if it crashes.
+Open `http://localhost:8080`. Outpost runs in the background from now on, starts at login, and restarts if it crashes. The installer sets up two background agents: the daemon (`local.outpost.$USER`) and the session host (`local.outpost.host.$USER`). The session host keeps your running sessions alive while the daemon restarts or updates. Re-running the installer is safe: it won't restart a session host that has live sessions unless you pass `--restart-host`, which ends them. On Linux, sessions run inside the daemon.
 
 Port 8080 taken by something else? Re-run with another port, e.g. `OUTPOST_HTTP_PORT=8090 install/install.sh`. The installer saves it to `~/.outpost/.env`, so the background service keeps using it.
 

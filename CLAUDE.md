@@ -23,6 +23,7 @@ Three primitives. Everything else is implementation detail.
 | `src/permissions/`, `config/permission-groups*.json`, any `allowlist.json`, the Permissions page | [`docs/design/permissions.md`](docs/design/permissions.md) |
 | `meta.session`, `meta.wait`, replan requests, a step's `delaySec`, `src/work/wait-session-context.ts` | [`docs/design/step-reports.md`](docs/design/step-reports.md) |
 | `src/db/`, `src/storage/`, `src/db/migrations/`, any store under `~/.outpost/` | [`docs/design/storage.md`](docs/design/storage.md) |
+| `src/host/`, `src/host-client/`, `src/work/restart-reconcile.ts`, the Codex/Cursor hook scripts' socket, `install/install.sh`'s host check | [`docs/design/session-host.md`](docs/design/session-host.md) |
 | `src/work/author-draft.ts`, `src/routes/author-drafts.ts`, `submit_step_draft`, `outpost.conversational`, the authoring actions' draft pane | [`docs/design/conversational-steps.md`](docs/design/conversational-steps.md) |
 | `src/projects/`, `config/project-concerns.json`, `outpost.project_model`, any `project.*` or `design.*` action, the draft pane's story map, checklist and mockups, `src/routes/mockups.ts` | [`docs/design/project-planning.md`](docs/design/project-planning.md) |
 | anything listed under Gotchas below | [`docs/design/gotchas.md`](docs/design/gotchas.md) |
@@ -42,6 +43,7 @@ The invariants from those docs that are easiest to break without noticing:
 - A write belongs in `push`, never in an action's colocated `allowlist.json` — `assertNotWriteShaped` refuses it at load. A `push` rule must match writes only, or it makes a read need approval.
 - An action-bound call gets `core ∪ its declared groups ∪ its allowlist.json ∪ session scope` and never falls back to global or project scope. The one live extra is a controller's local landing git (`git add -A`, rebase onto base), granted only while its step's `push` is pre-approved (`preapprovedLocalGit`).
 - Which files a bash clause touches (redirects, file ops, reads, `--body-file`-style flags) is decided by structural bars in `allows()`, not by regex. Don't try to encode it in a rule.
+- **Session host.** Nothing in `src/host/` imports `src/db`, `src/work`, `src/routes`, `src/storage` or `daemon.ts` directly. It already reaches some of them transitively through `src/runtime/`, so check any new path by hand. The host replays on every attach, so whatever handles a replayed frame must be harmless twice: events by `(session_id, seq)`, gates by `gate_id` (a restored card is adopted by `tool_use_id`), MCP calls by `call_id`. Bump `HOST_VERSION` for any host change that needs a restart, including a new or changed outpost MCP tool: the host serves its own loaded copy of `src/mcp-server.ts`.
 - **Projects.** A planning step changes `map.json` only through ops; the daemon owns the file and issues its ids. What a level must hold is checked in `src/projects/map-check.ts` and the concern catalog, and an Approve is refused while it fails — don't move those checks into skill prose. Only `project.accept-milestone` records a pass or marks a milestone done. A milestone spec approves itself only when `src/projects/triggers.ts` finds nothing; don't move a trigger into skill prose. Waves come from `src/projects/wave.ts`.
 
 ## Commands
@@ -78,7 +80,7 @@ Backend is clustered by concern under `src/`. Do NOT drop new files at the root 
 
 ## Running the daemon
 
-The daemon runs as a launchd LaunchAgent (`local.outpost.$USER`) with its state in `~/.outpost/`. Two daemons can't share `~/.outpost/`, so never start a second one alongside it. After merging, bounce the real one with `launchctl kickstart -k gui/$UID/local.outpost.$USER` (`unload`/`load` trips on the `KeepAlive` race). Side-by-side testing from a worktree is described in [`docs/development.md`](docs/development.md).
+The daemon runs as a launchd LaunchAgent (`local.outpost.$USER`) with its state in `~/.outpost/`. Two daemons can't share `~/.outpost/`, so never start a second one alongside it. After merging, bounce the real one with `launchctl kickstart -k gui/$UID/local.outpost.$USER` (`unload`/`load` trips on the `KeepAlive` race). Sessions live in a second LaunchAgent, the session host (`local.outpost.host.$USER`), so bouncing the daemon keeps them. Never kickstart the host with sessions live. `install/install.sh` keeps a same-version host and restarts it on a `HOST_VERSION` change with no sessions; `--restart-host` forces it and ends any live ones. Side-by-side testing from a worktree is described in [`docs/development.md`](docs/development.md).
 
 ## Gotchas
 
@@ -98,6 +100,7 @@ One line each; the full reasoning is in [`docs/design/gotchas.md`](docs/design/g
 - A rule granting a network or filesystem write must be an anchored whitelist pinned to its destination. Never write a rule that tries to forbid a flag.
 - A gated write needs an approved pin as well as an allowlist hit, and the pin matches the exact approved command text. An action that rewrites the payload gets denied.
 - A review comment's `diff_hunk` ends at the commented line. `pr-file-patches.ts` fetches the real patch, so don't remove it as redundant.
+- Under the session host, the Codex and Cursor hook scripts call `hook.sock`, not the daemon's hook port; a new hook runtime needs a route in `src/host/hook-endpoint.ts`, a branch in `HostSessions.hook`/`hookDeny`, and `hookSocket` wiring in `src/host/runtimes.ts`.
 - PWA modules extracted from `app.js` get app-side callbacks via `initX({ ... })` deps injection or `app-bridge.js`; follow one of the two.
 
 ## Conventions

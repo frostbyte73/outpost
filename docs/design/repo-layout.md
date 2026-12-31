@@ -42,11 +42,21 @@ src/
       permission.ts, events.ts            # request_permission → gate calls + reply; session/update → canonical
 
   host/                  # the session host process (npm run host); imports nothing daemon-side (scripts/fitness/host-boundary.sh)
-    main.ts                # entry: 0600 secret + host.sock under <runtimeDir>/state, stale-socket check
-    listener.ts            # auth handshake: hello + replay_done; one daemon attached at a time
-    protocol.ts            # length-prefixed JSON frames and the frame types
+    main.ts                # entry: 0600 secret + host.sock under <runtimeDir>/state, stale-socket check; binds hook.sock once it owns host.sock
+    listener.ts            # auth, hello, the attach replay, replay_done; a newer auth closes the older daemon
+    protocol.ts            # length-prefixed JSON frames, the frame types, PROTOCOL/PROTOCOLS and HOST_VERSION
     paths.ts               # state dir, socket and secret paths; ensureSecret
-  host-client/           # client.ts: the daemon's attach to host.sock behind OUTPOST_SESSION_HOST; logs once, retries every 30 s
+    sessions.ts            # HostSessions: the sessions daemon frames drive; every callback leaves as an outbox entry
+    runtimes.ts            # runtimes built as daemon.ts builds them, one per runtime and daemon boot
+    relay.ts               # gates and MCP calls held across detaches on the wall-clock budget
+    outbox.ts              # each session's seq-numbered events, kept until the daemon acks them
+    mcp-endpoint.ts        # agents' outpost MCP server, loopback, per-session launch credential
+    hook-endpoint.ts       # hook.sock: Codex and Cursor hook scripts
+    upgrade-check.ts       # install.sh's start / keep / restart / refuse decision
+  host-client/           # the daemon's side of host.sock
+    client.ts              # attach and event cursor; logs host trouble once, retries every 2 s
+    remote-runtime.ts      # RemoteRuntimes: every session in the host; answers its gates, adopts restored cards
+    mcp-calls.ts           # the once-per-call_id ledger for relayed outpost MCP calls
   routes/                # HTTP route factories: registerXRoutes(server, deps)
     {git,jobs,sessions,projects,push,runs,schedules,meta,util,actions,preferences,update}.ts
     action-revisions.ts, schedule-edits.ts
