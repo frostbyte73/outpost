@@ -360,6 +360,8 @@ async function main() {
     client: hostClient, host: () => runtimeHost!, actionBody: (n) => actionRegistry.getAction(n)?.body, nativeId: nativeIds.read, logDir: runtimeLogDir,
     boot: { daemon_auth: secret, hook_port: HOOK_PORT, daemon_host: daemonHost, approval_timeout_ms: APPROVAL_TIMEOUT_MS, claude_projects_root: projectsRoot },
     queue: () => queue,
+    onHello: (ids, busy) => onHostHello(ids, busy),
+    onReplayDone: (active) => onHostReplayDone(active),
   });
   const runtimes = new RuntimeRegistry(runtime, [codex, cursor, ...acpRuntimes], remote?.wrap);
   const deliverActions = (actionsDir: string) => runtime.deliverActions(actionsDir);
@@ -1410,8 +1412,9 @@ async function main() {
   // A restart signals only this process — tsx watch on a file change, launchctl kickstart, a
   // bootout. Unhandled, every Claude child outlived it mid-turn, still holding this run's
   // per-launch secret, and the next run 401'd its hooks (whose PreToolUse misses are not
-  // blocking — see hook-server.ts) until the turn ended. Closing them first keeps "the
-  // sessions die with the daemon", which reconcileInterruptedSteps relies on to resume them.
+  // blocking — see hook-server.ts) until the turn ended. Without the session host, closing them
+  // first keeps "the sessions die with the daemon", which reconcileInterruptedSteps relies on to
+  // resume them; under it, sessions outlive the daemon and the next attach adopts them.
   // The timer is the backstop if a close hangs; SIGKILL on the daemon still skips all of this,
   // which is why the pretool route fails closed on its own.
   let shuttingDown = false;
@@ -1425,8 +1428,7 @@ async function main() {
     scheduler.stop();
     usagePoller.stop();
     killScripts();
-    void manager.closeAll('shutdown').then(async (n) => {
-      // After closeAll, so each session's stop reaches the host
+    void (config.sessionHost ? Promise.resolve(0) : manager.closeAll('shutdown')).then(async (n) => {
       hostClient?.close();
       await store.backend.close().catch((err: Error) => console.warn(`[store] close failed: ${err.message}`));
       console.log(`[daemon] ${signal} — closed ${n} session(s), exiting`);
@@ -1436,7 +1438,6 @@ async function main() {
   process.once('SIGTERM', shutdown);
   process.once('SIGINT', shutdown);
   updater.start();
-  hostClient?.start();
   if (config.httpPort !== null) {
     console.log(`[daemon] listening on http://127.0.0.1:${config.httpPort}`);
   }
@@ -1486,11 +1487,72 @@ async function main() {
   // through HTTP routes that are registered regardless of Linear integration.
   engine.rehydrateSessionBindings();
 
+  // Only the boot's first attach adopts: later, a host session this daemon isn't running is one it closed while detached
+  let hostAdopted = false;
+  let idleAtHello: string[] | undefined;
+  function onHostHello(ids: string[], busy: string[] | undefined): void {
+    try {
+      const owned = engine.ownedSessionIds();
+      const first = !hostAdopted;
+      hostAdopted = true;
+      const queuedTurns = remote!.queuedTurns();
+      if (first) {
+        const mid = new Set([...(busy ?? runningSessions()), ...queuedTurns]);
+        for (const id of ids) {
+          const key = owned.get(id);
+          // A user session with no transcript yet isn't archived, just new
+          if (!owned.has(id) && sessionStore.findSession(id)?.session.archived) continue;
+          const wt = key ? worktreeManager.get(key) : undefined;
+          // Stands in until a transcript names the real cwd: a worktree-less owned session spawned here
+          const cwd = wt && !wt.archivedAt ? wt.worktreePath : process.cwd();
+          try {
+            remote!.adopt(id, () => manager.adopt(id, mid.has(id), cwd));
+          } catch (e) {
+            console.warn(`[host-client] could not adopt ${id.slice(0, 8)}: ${(e as Error).message}`);
+          }
+        }
+      }
+      const live = new Set([...ids.filter((id) => manager.isActive(id)), ...remote!.queuedSpawns()]);
+      for (const id of owned.keys()) if (!live.has(id)) queue.retireSession(id, 'Approval timed out — permission expired');
+      // A turn that ended while detached is in the replay; idle is only decided once the replay is delivered
+      idleAtHello = first && busy ? ids.filter((id) => live.has(id) && !busy.includes(id) && !queuedTurns.has(id)) : undefined;
+      engine.reconcileHostSessions(live);
+      void engine.tick();
+    } catch (e) {
+      console.error(`[host-client] reconciling the session host's sessions failed: ${(e as Error).message}`);
+    }
+  }
+  function onHostReplayDone(active: ReadonlySet<string>): void {
+    const idle = idleAtHello;
+    idleAtHello = undefined;
+    if (!idle) return;
+    try {
+      engine.stallIdleSessions(new Set(idle.filter((id) => !active.has(id))));
+      void engine.tick();
+    } catch (e) {
+      console.error(`[host-client] parking the session host's idle sessions failed: ${(e as Error).message}`);
+    }
+  }
+  function runningSessions(): string[] {
+    const ids: string[] = [];
+    for (const j of jobQueue.list()) {
+      for (const s of j.steps) {
+        if (s.state === 'running' && s.sessionId) ids.push(s.sessionId);
+        if (s.type === 'orchestrated') for (const d of s.dispatches) if (d.status === 'running' && d.sessionId) ids.push(d.sessionId);
+      }
+    }
+    return ids;
+  }
+
   console.log(`[work] actions available: ${loadedActionCount}`);
-  engine.reconcileInterruptedSteps();
+  // Under the session host, which sessions survived is only known at attach (onHostHello)
+  if (config.sessionHost) engine.reconcileBootState();
+  else engine.reconcileInterruptedSteps();
   engine.reconcileStartDelays();
-  engine.reconcilePendingLaunches();
+  engine.reconcilePendingLaunches(config.sessionHost);
   void engine.tick();
+  // Last, so the attach's adoption and reconcile see a fully loaded engine and the run ledger watching
+  hostClient?.start();
   const queued = jobQueue.list().length;
   console.log(`[work] orchestrator started (queue: ${queued} job${queued === 1 ? '' : 's'})`);
   if (!process.env.LINEAR_API_TOKEN) {

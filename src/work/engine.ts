@@ -32,6 +32,10 @@ import type {
 import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, updateEnvelopeCatalog, repointEnvelopeJobFile, writeEnvelope, writeJobSnapshot, STEP_TYPE_CATALOG, type OrchestratorEnvelope, type ActionCatalogEntry, type CatalogScope } from './envelope.js';
 import { readonlyView, sessionWorkspaceError, workspaceError } from './workspace.js';
 import { waitSessionContext } from './wait-session-context.js';
+import {
+  ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, rehydrateSessionBindings as rehydrateBindings, stallIdleSessions as stallIdle,
+  type RestartHost, type SessionRole,
+} from './restart-reconcile.js';
 import { hasUserSession, type SessionReport } from './work-launch.js';
 import { expectRepoOf, parsePrUrl, PR_URL_RE } from './pr-url.js';
 import type { ActionRegistry } from '../actions/index.js';
@@ -45,7 +49,7 @@ import {
   applyMove, deliverInbox, pushInbox, resolveGate,
   type NewItem, type OrchestratedHost, type ProgressPayload,
 } from './orchestrated-runner.js';
-import { coalesceExternal, deliverImmediate } from '../steps/orchestrated-inbox.js';
+import { deliverImmediate } from '../steps/orchestrated-inbox.js';
 import { estimateMiss, handWrittenSize, planSize, type Size } from '../steps/plan-size.js';
 import { startsReviewPass } from '../steps/review-convergence.js';
 import { reconcile, validateDispositions } from './reconcile.js';
@@ -289,11 +293,6 @@ export interface WorkEngineOpts {
 export class WaitSessionError extends Error {
   constructor(readonly status: 400 | 404 | 409, message: string) { super(message); }
 }
-
-type SessionRole =
-  | { role: 'orchestrator'; jobId: string }
-  | { role: 'step'; jobId: string; stepId: string }
-  | { role: 'dispatch'; jobId: string; stepId: string; dispatchId: string };
 
 export class WorkEngine {
   private readonly ctx: HandlerCtx;
@@ -700,134 +699,53 @@ export class WorkEngine {
     for (const j of this.opts.queue.list()) await this.tickSafe(j.id);
   }
 
-  // Called once at daemon startup. A step still in its in-flight state with a sessionId
-  // set is orphaned — the previous daemon died with its child session mid-turn (a routine
-  // `kickstart -k` bounce kills every spawned Claude process). Without this, decide() keeps
-  // returning null for such a step (state is in-flight, but sessionId is already set) and
-  // the job hangs forever. Action steps are read-only and single-turn: clear the sessionId
-  // so decide() re-spawns a fresh session on the next tick, reusing the stepId-keyed
-  // worktree. The bounce becomes non-destructive to the investigation.
-  //
-  // An orchestrated step in `running` is owed nothing by anyone — no inbox item is queued and
-  // no timer is armed — so it gets the same treatment: clearing sessionId cold-spawns a fresh
-  // controller, which reads phase/memo/artifacts/pr off its envelope and picks up where the
-  // dead round left off. A `waiting` controller is NOT touched: whatever it parked on (a
-  // watcher event, a dispatch, the user, a legacy `resumeAt` re-armed by reconcileStartDelays) resumes it,
-  // and sendOrResume respawns the dead session with --resume rather than losing it.
+  // Boot and session-host attach reconciliation lives in restart-reconcile.ts; these bind it to the engine.
   reconcileInterruptedSteps(): void {
-    for (const j of this.opts.queue.list()) {
-      for (const s of j.steps) {
-        if (s.cancelled || s.failure) continue;
-        // An HTTP request that was opening a PR when the daemon stopped is not opening one
-        // now. Left set, it silences this step's `head-moved` wakes for good.
-        if (s.type === 'orchestrated' && s.pr?.isOpeningPr) {
-          this.applyPrFacts(j.id, s.id, { isOpeningPr: false });
-        }
-        // pushInbox coalesces external items as they arrive, but only from the version that
-        // does — a step parked before this daemon booted can be holding a pile of repeats it
-        // would hand the controller all at once on the next delivery (one step had 76). Fold
-        // the queue through the same rule so an inherited backlog collapses the way a live one
-        // now can't form. Idempotent, and a no-op for an inbox that never had a repeat.
-        if (s.type === 'orchestrated' && s.inbox.length > 1) {
-          const compacted = s.inbox.reduce<InboxItem[]>((acc, i) => coalesceExternal(acc, i), []);
-          if (compacted.length !== s.inbox.length) {
-            this.mutateStep(j.id, s.id, (st) => st.type === 'orchestrated' ? { ...st, inbox: compacted } : st);
-          }
-        }
-        // Same spirit as a driven step below: the conversation is the state, and the user's next
-        // message resumes it through sendOrResume.
-        if (s.sessionId && s.state === 'running' && this.isConversationalStep(j.id, s.id)) {
-          // Waiting on the user makes it theirs: a self-approval the lost turn end never applied is dropped.
-          this.mutateStep(j.id, s.id, (st) => {
-            const next = { ...st, state: 'waiting', updatedAt: this.ctx.now(), userEngaged: true } as ActionStep;
-            delete next.selfApprove;
-            return next;
-          });
-          continue;
-        }
-        // Clear the dead session BEFORE settling any dispatch below: a settle that delivers to
-        // a still-`running` parent would resume the session we are about to drop, leaving two
-        // controller sessions on one step.
-        // A driven step keeps its session across the restart: the conversation is the state,
-        // the flag persisted alongside it, and the user's next composer message resumes the
-        // subprocess through sendOrResume. Clearing it here would cold-respawn the action and
-        // discard everything they had agreed.
-        if (s.sessionId && s.state === 'running' && !this.opts.interactive?.isInteractive(s.sessionId)) {
-          const runtimeVersion = this.opts.sessionManager.runtimeVersion?.(s.sessionId);
-          if (s.type === 'orchestrated' && s.pendingRound && !s.pendingRound.delivery) continue;
-          if ((s.type === 'orchestrated' && s.pendingRound?.delivery) || (runtimeVersion && runtimeVersion !== s.sessionId)) {
-            this.onRuntimeSwitched(s.sessionId, true);
-            continue;
-          }
-          const label = this.stepLabel(j.id, s.id);
-          this.mutateStep(j.id, s.id, (st) => ({
-            ...st, sessionId: undefined, updatedAt: this.ctx.now(),
-            // A cold respawn always rebinds to `st.controller` (see spawnStepSession), never to
-            // a persisted boundAction — so a controller that died mid a self-round bound to a
-            // sub-action must not keep reporting that stale binding after the restart.
-            ...(st.type === 'orchestrated' ? { boundAction: undefined } : {}),
-          }));
-          this.mutate(j.id, (jj) => this.appendEvent(jj, {
-            kind: 'step_retried', who: 'system', stepId: s.id,
-            body: `${label} — session interrupted by daemon restart; re-running`,
-          }));
-        }
-        // A dispatch child is a one-shot action session — nothing resumes it, and left
-        // `running` it holds its parent's untilAllDispatchesDone wait open forever. Fail it so
-        // the controller sees the gap and can retry it (settleDispatch pushes the done marker,
-        // which is what wakes the parent).
-        if (s.type !== 'orchestrated') continue;
-        for (const d of s.dispatches) {
-          if (d.status !== 'running') continue;
-          this.settleDispatch(j.id, s.id, d.id, 'failed', { failure: 'session interrupted by daemon restart' });
-        }
-      }
-    }
+    reconcileBoot(this.restartHost());
+    reconcileSessions(this.restartHost());
   }
 
-  // roleBySession/actionBySession are in-memory only, but orchestratorSessionId and
-  // step.sessionId are persisted on the job. On daemon restart the maps come back
-  // empty while those ids survive, so any resumed session (orchestrator reopen, step
-  // continuation) would miss its action binding — the tool gate then treats it
-  // as an interactive session and enqueues approval cards instead of auto-allowing
-  // its action's reads. Rebind every persisted session at boot so the maps reflect
-  // what's on disk, mirroring what the spawn paths set. Call once at startup.
+  reconcileBootState(): void {
+    reconcileBoot(this.restartHost());
+  }
+
+  reconcileHostSessions(live: ReadonlySet<string>): void {
+    reconcileSessions(this.restartHost(), live);
+  }
+
+  stallIdleSessions(idle: ReadonlySet<string>): void {
+    stallIdle(this.restartHost(), idle);
+  }
+
   rehydrateSessionBindings(): void {
-    for (const j of this.opts.queue.list()) {
-      if (j.orchestratorSessionId) {
-        this.roleBySession.set(j.orchestratorSessionId, { role: 'orchestrator', jobId: j.id });
-        this.bindAction(j.orchestratorSessionId, j.orchestratorAction ?? 'meta.orchestrate');
-      }
-      for (const s of j.steps) {
-        // Manual sessions opened before they were stamped would otherwise list as the user's own
-        // sessions, showing up in the cockpit a second time beside their job.
-        if (s.type === 'action' && s.manualSession) this.stampActionSession(s.manualSession.id, s.action, s.title || 'Step');
-        if (s.sessionId) {
-          this.roleBySession.set(s.sessionId, { role: 'step', jobId: j.id, stepId: s.id });
-          // `s.boundAction`, not just `actionNameForStep(s)` (== `s.controller` for an
-          // orchestrated step): a controller parked at `gate_pending_approval` mid a self-round
-          // rebind survives a restart with `sessionId` untouched (only a `running` step's
-          // session is cleared — see reconcileInterruptedSteps), so the in-memory actionBySession
-          // map has to be rehydrated with the SAME identity actionForStep/pinFor now use, not
-          // the controller's own name.
-          this.bindAction(s.sessionId, s.type === 'orchestrated' ? (s.boundAction ?? s.controller) : actionNameForStep(s));
-        }
-        // A still-running dispatch's session is persisted on the Dispatch record, but its
-        // role is not. Without rebinding it, its submit_step_output falls through the
-        // dispatch branch of onStepResolved and resolves the PARENT step on the child's
-        // behalf — see findDispatchStepId. `awaiting_approval` is included too: that's the
-        // boot-time status of a dispatch parked on a draft the user hasn't ruled on yet, and
-        // nothing else ever rebinds it later (acceptDraft/reviseDraft flip the status but
-        // don't touch roleBySession) — without this a restart during the approval window
-        // strands pinFor and leaves the eventual submit_step_output unrouted.
-        if (s.type !== 'orchestrated') continue;
-        for (const d of s.dispatches) {
-          if ((d.status !== 'running' && d.status !== 'awaiting_approval') || !d.sessionId) continue;
-          this.roleBySession.set(d.sessionId, { role: 'dispatch', jobId: j.id, stepId: s.id, dispatchId: d.id });
-          this.bindAction(d.sessionId, d.action);
-        }
-      }
-    }
+    rehydrateBindings(this.restartHost());
+  }
+
+  ownedSessionIds(): Map<string, string | undefined> {
+    return ownedSessionIds(this.opts.queue.list());
+  }
+
+  private restartHost(): RestartHost {
+    return {
+      jobs: () => this.opts.queue.list(),
+      mutateStep: (jobId, stepId, fn) => this.mutateStep(jobId, stepId, fn),
+      appendEvent: (jobId, evt) => { this.mutate(jobId, (j) => this.appendEvent(j, evt)); },
+      applyPrFacts: (jobId, stepId, facts) => this.applyPrFacts(jobId, stepId, facts),
+      failDispatch: (jobId, stepId, dispatchId, failure) => this.settleDispatch(jobId, stepId, dispatchId, 'failed', { failure }),
+      closeSession: (sessionId) => { void this.closeSessions([sessionId]); },
+      onRuntimeSwitched: (sessionId) => this.onRuntimeSwitched(sessionId, true),
+      failStep: (jobId, stepId, reason) => this.onStepFailed(jobId, stepId, reason, { journal: false, resumable: true }),
+      stall: (sessionId, reason) => { this.onApiStop(sessionId, reason); },
+      dropReview: (jobId) => { this.mutate(jobId, (j) => ({ ...j, reviewingStepId: undefined })); },
+      isConversational: (jobId, stepId) => this.isConversationalStep(jobId, stepId),
+      isInteractive: (sessionId) => !!this.opts.interactive?.isInteractive(sessionId),
+      runtimeVersion: (sessionId) => this.opts.sessionManager.runtimeVersion?.(sessionId),
+      stepLabel: (jobId, stepId) => this.stepLabel(jobId, stepId),
+      bindSession: (sessionId, role, action) => { this.roleBySession.set(sessionId, role); this.bindAction(sessionId, action); },
+      stampActionSession: (sessionId, action, title) => this.stampActionSession(sessionId, action, title),
+      actionNameForStep,
+      now: () => this.ctx.now(),
+    };
   }
 
   // Linear writes run off the tick. The writer retries a transient failure for up to an hour and
@@ -1220,7 +1138,8 @@ export class WorkEngine {
   //
   // A step-review is the exception that needs clearing rather than re-launching: its session
   // died with the previous process, so the gate would block every dispatch forever. Drop it
-  // and let owesStepReview re-fire on the next tick, which spawns a fresh review.
+  // and let owesStepReview re-fire on the next tick, which spawns a fresh review. Under the
+  // session host it may have survived (`keepReviews`), and the attach drops it only if it didn't.
   //
   // A `queued` dispatch is the case decide() cannot cover, because a dispatch is not a step:
   // its parent controller is parked in `waiting`, so decide() correctly leaves the step alone
@@ -1230,9 +1149,9 @@ export class WorkEngine {
   // controller open forever. One review step waited 44 days that way. Re-driven rather than
   // failed (reconcileInterruptedSteps' treatment for the `running` orphan): this one never ran,
   // so there is nothing to recover from and no reason to spend one of its attempts.
-  reconcilePendingLaunches(): void {
+  reconcilePendingLaunches(keepReviews = false): void {
     for (const j of this.opts.queue.list()) {
-      if (j.reviewingStepId) {
+      if (j.reviewingStepId && !keepReviews) {
         this.mutate(j.id, (jj) => ({ ...jj, reviewingStepId: undefined }));
       }
       if (j.state === 'planning' && !j.orchestratorSessionId) {
@@ -1705,6 +1624,10 @@ export class WorkEngine {
     jobId: string, stepId: string, dispatchId: string, status: 'done' | 'failed' | 'cancelled',
     result: { output?: string; failure?: string },
   ): void {
+    // A child whose session outlived its settle (a restart failed it while the host kept it) can still submit
+    const cur = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
+    const prior = cur?.type === 'orchestrated' ? cur.dispatches.find((d) => d.id === dispatchId)?.status : undefined;
+    if (prior === 'done' || prior === 'failed' || prior === 'cancelled') return;
     this.mutateStep(jobId, stepId, (s) => {
       if (s.type !== 'orchestrated') return s;
       const next: OrchestratedStep = {
@@ -2764,7 +2687,7 @@ export class WorkEngine {
   // `journal: false` for failures the action itself didn't cause — a daemon bounce or a
   // workspace that wouldn't provision say nothing about the skill, and would crowd real
   // lessons out of the bounded per-action journal.
-  onStepFailed(jobId: string, stepId: string, reason: string, opts: { journal?: boolean; updateRound?: (s: OrchestratedStep) => OrchestratedStep } = {}): void {
+  onStepFailed(jobId: string, stepId: string, reason: string, opts: { journal?: boolean; resumable?: boolean; updateRound?: (s: OrchestratedStep) => OrchestratedStep } = {}): void {
     // Same dispatch short-circuit as onStepResolved: a dispatch's failure is the
     // controller's to interpret via the next inbox delivery, not an automatic step failure.
     const parentStepId = this.findDispatchStepId(jobId, stepId);
@@ -2775,7 +2698,7 @@ export class WorkEngine {
     if (opts.journal !== false) this.journalBlocker(jobId, stepId, reason);
     this.mutateStep(jobId, stepId, (s) => {
       const step = s.type === 'orchestrated' && opts.updateRound ? opts.updateRound(s) : s;
-      const next: Step = { ...step, failure: { reason, at: this.ctx.now() } };
+      const next: Step = { ...step, failure: { reason, at: this.ctx.now(), ...(opts.resumable ? { resumable: true as const } : {}) } };
       // action steps reach failure only through `.failure` — this is the sole producer
       // of `state: 'failed'`, and only orchestrated steps go through it. Set both so they
       // agree, rather than leaving `state` frozen at whatever it was mid-round: a step the
@@ -3323,7 +3246,7 @@ export class WorkEngine {
       key: `${jobId}#${stepId}#${dispatch.id}`, jobId, stepId, sessionId, action: dispatch.action, label: dispatch.action,
       run: () => {
         const cur = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
-        if (!cur || cur.type !== 'orchestrated' || cur.cancelled) return false;
+        if (!cur || cur.type !== 'orchestrated' || cur.cancelled || cur.failure) return false;
         // The real backstop: re-read the dispatch's own status at fire time, not just the
         // step's. `settleOrchestratedStep`'s governor.cancelStep() is what's supposed to keep
         // this launch from ever firing after it flips a queued dispatch to 'cancelled' — this

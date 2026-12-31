@@ -138,7 +138,8 @@ interface StepBase {
   // Write drafts awaiting the user. A list because two dispatches under one controller can
   // be parked simultaneously; at most one is ever unresolved for an action step.
   drafts?: WriteDraft[];
-  failure?: { reason: string; at: number };
+  // `resumable`: the session host lost the step's session, which can be continued from its transcript
+  failure?: { reason: string; at: number; resumable?: true };
   // One entry per failed attempt, appended by onStepRetry as it clears `failure`. A retry
   // never resumes — it clears `sessionId` and cold-spawns against a freshly built envelope,
   // so the new session has no transcript and no memory of what already didn't work. This is

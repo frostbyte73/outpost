@@ -33,6 +33,7 @@ export class Relay implements RuntimeHost {
     private readonly owner: (sessionId: string) => string | undefined,
     private readonly warn: (event: string, fields: Record<string, unknown>) => void,
     private readonly budgetMs: (owner: string) => number | undefined,
+    private readonly turnSettled: (owner: string) => void = () => {},
   ) {}
 
   // Held across a detach until decided, closed or expired; expiry is on the wall clock so a laptop that slept past it still closes
@@ -188,11 +189,18 @@ export class Relay implements RuntimeHost {
   }
 
   onTurnEnded(sessionId: string): void {
+    this.settle(sessionId);
     this.entry(sessionId, { k: 'turn_ended' });
   }
 
   onTurnFailed(sessionId: string, error: string, details?: string): void {
+    this.settle(sessionId);
     this.entry(sessionId, { k: 'turn_failed', error, ...(details !== undefined ? { details } : {}) });
+  }
+
+  private settle(sessionId: string): void {
+    const owner = this.owner(sessionId);
+    if (owner) this.turnSettled(owner);
   }
 
   onUsage(sessionId: string, usage: UsageUpdate): void {

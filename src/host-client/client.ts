@@ -16,7 +16,8 @@ export interface HostClientOpts {
 }
 
 export interface HostHandler {
-  onHello(sessions: string[]): void;
+  // `busy` is undefined from a host that doesn't report it
+  onHello(sessions: string[], busy: string[] | undefined): void;
   // Runs once every replayed event is committed and delivered, with send() already live
   onReplayDone(): void;
   onEntry(f: EventFrame): void;
@@ -74,6 +75,8 @@ export class HostClient {
   private replayed = false;
   private timer?: NodeJS.Timeout;
   private closed = false;
+  // Nothing connects before the boot's start(): an attach reconciles against state the boot has to load first
+  private started = false;
   private readonly logged = new Set<string>();
   private handler?: HostHandler;
   private mcp?: McpHandler;
@@ -110,7 +113,7 @@ export class HostClient {
 
   // Reconnect now rather than at the next retry, for a caller waiting on an attach
   kick(): void {
-    if (this.attached || this.pending || this.closed) return;
+    if (!this.started || this.attached || this.pending || this.closed) return;
     clearTimeout(this.timer);
     this.start();
   }
@@ -145,6 +148,7 @@ export class HostClient {
 
   // One connection at a time: a second auth would take over from the first, denying every open gate
   start(): void {
+    this.started = true;
     if (this.closed || this.attached || this.pending) return;
     let secret = '';
     let reason = 'empty';
@@ -211,7 +215,7 @@ export class HostClient {
         // A later outage is news again
         this.logged.clear();
         this.log(`attached to session host ${f.host_version} (protocol ${f.protocol}, ${f.sessions.length} sessions)`);
-        this.handler?.onHello(f.sessions);
+        this.handler?.onHello(f.sessions, f.busy);
         return;
       }
       if (f.t === 'replay_done') {

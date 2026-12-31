@@ -18,6 +18,8 @@ interface Entry {
   ended: boolean;
   stopping: boolean;
   held: boolean;
+  // A turn was sent or started and hasn't completed: a daemon attaching after a restart has no other way to know
+  busy: boolean;
   runtime: RuntimeId;
   // How long an open gate of this session waits, from the spawn's boot
   budgetMs: number;
@@ -70,13 +72,23 @@ export class HostSessions {
     return [...this.table].filter(([, e]) => this.isLive(e)).map(([id]) => id);
   }
 
+  busyIds(): string[] {
+    return [...this.table].filter(([, e]) => this.isLive(e) && e.busy).map(([id]) => id);
+  }
+
+  // A failed or interrupted turn emits no canonical turn.completed
+  turnSettled(id: string): void {
+    const e = this.table.get(id);
+    if (e) e.busy = false;
+  }
+
   spawn(f: SpawnFrame): void {
     const id = f.session_id;
     this.outbox.open(id, f.first_seq ?? 1);
     const old = this.table.get(id);
     if (old) this.retire(id, old);
     const e: Entry = {
-      current: true, ended: false, stopping: false, held: false, runtime: f.runtime, budgetMs: f.boot.approval_timeout_ms, turnIds: new Set(),
+      current: true, ended: false, stopping: false, held: false, busy: false, runtime: f.runtime, budgetMs: f.boot.approval_timeout_ms, turnIds: new Set(),
       ...(f.seed ? { seed: f.seed } : {}),
       ...(f.start.launch_credential ? { credential: f.start.launch_credential } : {}),
     };
@@ -128,6 +140,8 @@ export class HostSessions {
         onEvent: (event) => {
           if (!this.holds(id, e)) return;
           if (event.type === 'session.started' && !event.subagent && event.sessionId !== id) this.aliases.set(event.sessionId, id);
+          if (event.type === 'turn.started' && !event.subagent) e.busy = true;
+          if (event.type === 'turn.completed' && !event.subagent) e.busy = false;
           // Deltas are already in the native log, and they are most of a turn's frames
           if (event.type !== 'content.delta') e.log?.canonical(event);
           this.outbox.append(id, { k: 'canonical', event });
@@ -150,6 +164,7 @@ export class HostSessions {
     if (!e) return false;
     if (e.turnIds.has(f.turn_id)) return true;
     e.turnIds.add(f.turn_id);
+    e.busy = true;
     const seed = f.seed ?? e.seed;
     delete e.seed;
     if (seed) e.lastSeed = seed;
@@ -171,6 +186,7 @@ export class HostSessions {
     const e = this.live(id);
     if (!e) return false;
     this.relay().closeSessionGates(id, 'interrupted');
+    e.busy = false;
     e.session!.interrupt();
     return true;
   }

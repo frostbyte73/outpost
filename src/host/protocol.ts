@@ -101,7 +101,8 @@ export type LiveFrame =
   | { t: 'segment'; call_id: string; session_id: string; queued_seed?: FirstTurnSeed }
   | { t: 'hook_result'; call_id: string; body: string };
 
-export type HelloFrame = { t: 'hello'; host_version: string; protocol: number; sessions: string[] };
+// `busy`: the live sessions mid-turn; absent from a host that predates it
+export type HelloFrame = { t: 'hello'; host_version: string; protocol: number; sessions: string[]; busy?: string[] };
 export type ErrorFrame =
   | { t: 'error'; code: 'protocol'; protocol: number }
   | { t: 'error'; code: 'unknown_frame' | 'no_session' | 'gate_not_open'; ref: string };

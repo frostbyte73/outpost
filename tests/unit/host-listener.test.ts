@@ -54,7 +54,7 @@ describe('host listener handshake', () => {
 
   it('answers a correct auth with hello then replay_done', async () => {
     const { frames } = await exchange(auth);
-    expect(frames).toEqual([{ t: 'hello', host_version: '0.0.0', protocol: PROTOCOL, sessions: [] }, { t: 'replay_done' }]);
+    expect(frames).toEqual([{ t: 'hello', host_version: '0.0.0', protocol: PROTOCOL, sessions: [], busy: [] }, { t: 'replay_done' }]);
   });
 
   it('closes a wrong secret without replying', async () => {

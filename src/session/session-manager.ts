@@ -461,6 +461,18 @@ export class SessionManager {
     this.startWorking(sessionId);
   }
 
+  // A session the session host kept running across a daemon restart, rebuilt here without a new process. True when it's active.
+  // `cwd` stands in when nothing recorded one, e.g. a step session spawned moments before the restart.
+  adopt(sessionId: string, working: boolean, cwd?: string): boolean {
+    if (!this.active.has(sessionId)) {
+      const at = this.resumeCwd(sessionId) ?? cwd;
+      if (!at) return false;
+      this.spawn(sessionId, at);
+    }
+    if (working) this.startWorking(sessionId);
+    return true;
+  }
+
   // Send a turn; respawn first if idle-reaped. extraEnv is applied only on respawn.
   sendOrResume(sessionId: string, cwd: string, turn: TurnInput, extraEnv?: Record<string, string>, runtime?: RuntimeId): void {
     if (extraEnv) this.opts.onLaunch?.(sessionId, cwd, extraEnv);

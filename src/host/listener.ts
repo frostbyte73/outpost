@@ -38,7 +38,7 @@ export async function hostServices(
   });
   const runtimes = new HostRuntimes(runtimeDir, () => relay!, mcp.url, hostPaths(runtimeDir).hookSockPath);
   sessions = new HostSessions(outbox, runtimes, warn, () => relay!);
-  relay = new Relay(outbox, (id) => sessions!.owner(id), warn, (id) => sessions!.gateBudgetMs(id));
+  relay = new Relay(outbox, (id) => sessions!.owner(id), warn, (id) => sessions!.gateBudgetMs(id), (id) => sessions!.turnSettled(id));
   // A timer doesn't advance while the machine sleeps, so the wall clock is checked too
   setInterval(() => relay!.sweep(), 10_000).unref();
   return { outbox, relay, sessions, mcp: mcp.server };
@@ -81,7 +81,7 @@ export function listen(d: ListenerDeps): Server {
       d.relay.failPending();
       attached = socket;
       d.outbox.attach(send);
-      send({ t: 'hello', host_version: d.version, protocol: PROTOCOL, sessions: d.sessions.liveIds() });
+      send({ t: 'hello', host_version: d.version, protocol: PROTOCOL, sessions: d.sessions.liveIds(), busy: d.sessions.busyIds() });
       for (const g of d.relay.openGates()) send(g);
       for (const c of d.relay.replayMcpCalls()) send(c);
       for (const e of d.outbox.unacked()) send(e);

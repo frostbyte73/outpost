@@ -10,7 +10,7 @@ import type {
 } from '../runtime/types.js';
 import type { HostClient, HostHandler } from './client.js';
 
-// A boot reconciles interrupted steps before its first attach, so a spawn waits this long for one
+// A spawn queued while detached (a boot before its first attach, a host restarting) waits this long for one
 const SPAWN_ATTACH_MS = 15_000;
 
 export interface RemoteDeps {
@@ -23,6 +23,10 @@ export interface RemoteDeps {
   logDir: string;
   // Lazy: the daemon builds the queue after this
   queue?: () => ApprovalQueue;
+  // Each attach's live sessions, before any replay: what the daemon adopts must be owned when its entries arrive
+  onHello?: (ids: string[], busy: string[] | undefined) => void;
+  // After the replay is delivered, with the sessions that moved since hello: a turn ended or failed in the replay, or one was sent while detached
+  onReplayDone?: (active: ReadonlySet<string>) => void;
 }
 
 const RETIRED: Record<Exclude<GateCloseReason, 'stopped'>, string> = {
@@ -48,6 +52,9 @@ export class RemoteRuntimes implements HostHandler {
   private readonly dropped = new Set<string>();
   private readonly gates = new Map<string, DaemonGate>();
   private replayedGates: GateFrame[] = [];
+  private adopting?: string;
+  private attachedOnce = false;
+  private activeSinceHello = new Set<string>();
 
   constructor(private readonly d: RemoteDeps) {
     d.client.bind(this);
@@ -81,8 +88,20 @@ export class RemoteRuntimes implements HostHandler {
     this.d.client.kick();
   }
 
+  // `run` must start the session synchronously; that start takes over the host's live session instead of spawning one
+  adopt(id: string, run: () => void): void {
+    this.adopting = id;
+    try { run(); } finally { this.adopting = undefined; }
+  }
+
   start(local: AgentRuntime, opts: StartOpts, cb: StartCallbacks): RemoteSession {
     const id = opts.sessionId;
+    if (this.adopting === id && this.hostSessions.has(id)) {
+      const s = new RemoteSession(id, local.id, this, opts, cb, local.id !== 'claude', opts.nativeId ?? opts.transcriptId);
+      s.adopted(this.d.client.lastSeq(id));
+      this.sessions.set(id, s);
+      return s;
+    }
     const nativeId = opts.nativeId ?? (opts.mode === 'resume' && local.id !== 'claude' ? this.d.nativeId(id) ?? undefined : undefined);
     const spawn: SpawnFrame = {
       t: 'spawn',
@@ -138,17 +157,28 @@ export class RemoteRuntimes implements HostHandler {
     for (const [id, owner] of this.aliases) if (owner === s) this.aliases.delete(id);
   }
 
-  onHello(ids: string[]): void {
+  onHello(ids: string[], busy: string[] | undefined): void {
     this.hostSessions = new Set(ids);
+    this.activeSinceHello = new Set();
+    // Before the first attach, sending a spawn for an id the host still runs would retire the live incarnation
+    for (const s of this.sessions.values()) {
+      if (this.attachedOnce || s.spawnSent || !this.hostSessions.has(s.id)) continue;
+      this.queue = this.queue.filter((f) => f.t !== 'spawn' || f.session_id !== s.id);
+      s.adopted(this.d.client.lastSeq(s.id));
+    }
+    this.d.onHello?.(ids, busy);
   }
 
   onReplayDone(): void {
-    // A fresh daemon owns nothing, so its sessions die with it as they did before the host
+    this.attachedOnce = true;
+    // A host session nothing adopted at hello has no owner
     for (const id of this.hostSessions) if (!this.sessions.has(id)) this.d.client.send({ t: 'stop', session_id: id });
     for (const s of [...this.sessions.values()]) if (s.spawnSent && !this.hostSessions.has(s.id)) s.lost();
+    for (const s of this.sessions.values()) if (s.holdUnknown) s.syncHeld();
     const q = this.queue;
     this.queue = [];
     for (const f of q) {
+      if (f.t === 'turn') this.activeSinceHello.add(f.session_id);
       if (f.t !== 'spawn') {
         this.send(f);
         continue;
@@ -163,6 +193,17 @@ export class RemoteRuntimes implements HostHandler {
     for (const [id, g] of this.gates) if (g.decision && !open.has(id)) this.dropGate(id);
     // A gate of a session stopped above goes unanswered: the stop closes it
     for (const f of replayed) if (this.owns(f.req.sessionId)) void this.gate(f);
+    this.d.onReplayDone?.(this.activeSinceHello);
+  }
+
+  // Started while detached: absent from hello, but spawned once the replay is done
+  queuedSpawns(): string[] {
+    return [...this.sessions.values()].filter((s) => !s.spawnSent).map((s) => s.id);
+  }
+
+  // A turn sent while detached: the host doesn't count it as busy until the replay flushes it
+  queuedTurns(): Set<string> {
+    return new Set(this.queue.flatMap((f) => f.t === 'turn' ? [f.session_id] : []));
   }
 
   owns(sessionId: string): boolean {
@@ -187,7 +228,10 @@ export class RemoteRuntimes implements HostHandler {
   onEntry(f: EventFrame): void {
     const s = this.sessions.get(f.session_id);
     // Anything before this incarnation's `spawned` marker is an earlier one's, replayed or still running
-    if (s?.spawnSent) return s.mark(f);
+    if (s?.spawnSent) {
+      if (!this.d.client.isAttached && (f.entry.k === 'turn_ended' || f.entry.k === 'turn_failed')) this.activeSinceHello.add(f.session_id);
+      return s.mark(f);
+    }
     if (s || f.entry.k === 'stopped' || this.dropped.has(f.session_id)) return;
     this.dropped.add(f.session_id);
     console.warn(`[host-client] dropping entries for unowned session ${f.session_id.slice(0, 8)}`);
@@ -306,7 +350,8 @@ class RemoteSession implements RuntimeSession {
   timer?: NodeJS.Timeout;
   gating = 0;
   turnsSent = 0;
-  private held = false;
+  // Undefined until the host's hold is known again after an adoption
+  private held: boolean | undefined = false;
   private stopSent = false;
   private done = false;
   // The id callbacks report under, as ClaudeRuntime's logical() does locally: the spawn's, until /clear
@@ -333,6 +378,17 @@ class RemoteSession implements RuntimeSession {
     clearTimeout(this.timer);
     this.spawnSent = true;
     this.minSeq = firstSeq;
+  }
+
+  // The host's running incarnation becomes this one: everything after the committed cursor is its
+  adopted(lastSeq: number): void {
+    clearTimeout(this.timer);
+    this.spawnSent = true;
+    this.minSeq = lastSeq;
+    this.firstSeq = lastSeq;
+    // The host's hold and turn count are unknown, so the next sync sends the hold and a segment rotation prepares a seed
+    this.held = undefined;
+    this.turnsSent = Math.max(this.turnsSent, 1);
   }
 
   mark(f: EventFrame): void {
@@ -393,13 +449,17 @@ class RemoteSession implements RuntimeSession {
     return this.settled;
   }
 
+  get holdUnknown(): boolean {
+    return this.held === undefined;
+  }
+
   toolsHeld(): boolean {
     this.syncHeld();
-    return this.held;
+    return this.held === true;
   }
 
   // The host checks canStartTool synchronously, so a change here has to reach it as a frame
-  private syncHeld(): void {
+  syncHeld(): void {
     const held = this.opts.canStartTool?.() === false;
     if (held === this.held) return;
     this.held = held;
