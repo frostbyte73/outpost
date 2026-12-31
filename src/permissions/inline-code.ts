@@ -1,127 +1,116 @@
 // Ported from frostbyte73/majula packages/policy/src/inline-code.ts; carry its fixes over.
 
 import { splitShellClauses } from './shell-split.js';
+import { COMMAND_WRAPPERS, SHELLS, langOf, walkInterpreter, walkShell, walkWrapper, type Lang } from './command-opts.js';
 
-export type CodeLang = 'python' | 'node' | 'ruby' | 'perl' | 'shell';
-
-type Lang = Exclude<CodeLang, 'shell'>;
+export type CodeLang = Lang | 'shell';
 
 // What the caller's classifier says about a command found inside a wrapper or inline code
 export interface WriteCheck {
   command(script: string): string | undefined;
   argv(argv: string[]): string | undefined;
+  // A command reached by peeling wrappers, which costs no nesting level
+  peeled(argv: string[]): string | undefined;
 }
 
-export const COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
-  'env', 'xargs', 'nohup', 'time', 'sudo', 'command',
-]);
-
-// Options of a COMMAND_WRAPPERS entry that take a value (the next word, or the rest of a short cluster)
-const WRAPPER_VALUE_OPTS: Record<string, ReadonlySet<string>> = {
-  env: new Set(['-u', '--unset', '-C', '--chdir', '-P', '-a', '--argv0']),
-  sudo: new Set(['-u', '-g', '-C', '-h', '-p', '-r', '-t', '-U', '-D', '-R', '-T', '-c', '--user', '--group', '--close-from', '--host', '--prompt', '--role', '--type', '--other-user', '--chdir', '--chroot', '--command-timeout', '--login-class']),
-  xargs: new Set(['-I', '-J', '-L', '-R', '-S', '-n', '-P', '-d', '-E', '-s', '-a', '--max-args', '--max-procs', '--delimiter', '--arg-file', '--max-chars', '--process-slot-var']),
-  time: new Set(['-f', '-o', '--format', '--output']),
-};
-// Modes in which the wrapper runs no command: `command -v`, `sudo -l` (list), `-e` (sudoedit), `-v`, `-K`.
-// `sudo -k` is not one: it drops cached credentials and then runs the command.
-const NO_RUN_FLAGS: Record<string, { letters: string; long: readonly string[] }> = {
-  command: { letters: 'vV', long: [] },
-  sudo: { letters: 'levK', long: ['--list', '--edit', '--validate', '--remove-timestamp'] },
-};
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 // Past this much inline code the patterns below would cost too much to run on the gate's hot path
 const MAX_CODE = 4096;
-
-// Letters taking code, a value that may be the next argument, or only an attached value (never the next argument)
-const CODE_LETTERS: Record<Lang, string> = { python: 'c', node: 'ep', ruby: 'e', perl: 'eE' };
-const VALUE_LETTERS: Record<Lang, string> = { python: 'WXmQ', node: 'r', ruby: 'IrEC', perl: 'IMm' };
-const ATTACHED_LETTERS: Record<Lang, string> = { python: '', node: '', ruby: 'xWTKF', perl: 'ixCdD' };
-const CODE_LONG = new Set(['--eval', '--print']);
-const VALUED_LONG = new Set(['--require', '--import', '--loader', '--experimental-loader', '--input-type', '--check-hash-based-pycs', '--conditions', '--env-file', '--title']);
-// Flags with which a shell or interpreter prints something and exits instead of reading a program
-const SHELL_INFO = new Set(['--version', '--help']);
-const LANG_INFO: Record<Lang, ReadonlySet<string>> = {
-  python: new Set(['--version', '-V', '--help', '-h', '-m']),
-  node: new Set(['-v', '--version', '-h', '--help', '--test']),
-  ruby: new Set(['-v', '--version', '-h', '--help']),
-  perl: new Set(['-v', '--version', '-h', '--help']),
-};
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+// A command word the shell computes at run time, so no table can say what it runs
+export const COMPUTED_WORD = /^["']?[$`]/;
+// Programs whose verdict hangs on a subcommand word, which xargs may read from stdin
+const SUBCOMMAND_DISPATCHERS = new Set(['git', 'gh', 'npm', 'yarn', 'pnpm', 'docker', 'kubectl', 'helm', 'terraform']);
+const SUBCOMMAND_WORD = /^[A-Za-z][A-Za-z0-9_-]*$/;
+const POSITIONAL_REF = /\$[@*]|\$\{?[0-9]/;
+const UNACCOUNTED = "the parser can't account for";
 
 // A write a clause hides behind a wrapper, `eval`, a shell's -c, inline code, or stdin; undefined when none is seen
 export function hiddenExternal(argv: string[], check: WriteCheck): string | undefined {
   const peeled = peelWrappers(argv);
   if (peeled) {
+    if ('hit' in peeled) return peeled.hit;
     if ('script' in peeled) return check.command(peeled.script);
-    return check.argv(peeled.argv) ?? (peeled.alt ? check.argv(peeled.alt) : undefined);
+    if (COMPUTED_WORD.test(peeled.argv[0] ?? '')) return 'command computed at run time';
+    return check.peeled(peeled.argv);
   }
-  const prog = argv[0]?.split('/').pop() ?? '';
+  const prog = baseName(argv[0]);
   if (prog === 'eval') return check.command(argv.slice(1).join(' '));
   if (argv[0] === 'source' || argv[0] === '.') return `${prog} runs a script in the shell`;
   const stdin = `${prog} reading its program from stdin`;
   if (SHELLS.has(prog)) {
-    const opts = shellOpts(argv.slice(1));
-    if (opts.c && opts.operand !== undefined) return opts.operand.includes(XARGS_OPERAND) ? stdin : check.command(opts.operand);
-  }
-  const inline = inlineCode(argv);
-  if (inline) return inline.code.includes(XARGS_OPERAND) ? stdin : scanCode(inline.code, inline.lang, check);
-  return readsStdin(argv) ? stdin : undefined;
-}
-
-// A shell's own options: every o/O in a cluster and --rcfile/--init-file take the next word, and `-`/`--` end them
-function shellOpts(args: string[]): { c: boolean; s: boolean; info: boolean; operand: string | undefined } {
-  let c = false;
-  let s = false;
-  let info = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (a === '--' || a === '-') return { c, s, info, operand: args[i + 1] };
-    if (a === '--rcfile' || a === '--init-file') { i++; continue; }
-    if (a.startsWith('--')) { info ||= SHELL_INFO.has(a); continue; }
-    if (/^[-+][A-Za-z]+$/.test(a)) {
-      if (a[0] === '-') {
-        c ||= a.includes('c');
-        s ||= a.includes('s');
-      }
-      i += a.replace(/[^oO]/g, '').length;
-      continue;
+    const args = argv.slice(1);
+    const opts = walkShell(args, prog);
+    if ('unaccounted' in opts) return `${opts.unaccounted} ${UNACCOUNTED}`;
+    if (opts.c && opts.operandAt !== undefined) {
+      const script = args[opts.operandAt]!;
+      if (script.includes(XARGS_OPERAND)) return stdin;
+      // Words after the script become its $0, $1…, so a script reading them runs a command the scan can't see
+      if (opts.operandAt < args.length - 1 && POSITIONAL_REF.test(script)) return `${prog} -c script taking its command from its arguments`;
+      return check.command(script);
     }
-    return { c, s, info, operand: a };
+    return !opts.info && !opts.c && (opts.operandAt === undefined || opts.s) ? stdin : undefined;
   }
-  return { c, s, info, operand: undefined };
+  const lang = langOf(prog);
+  if (!lang) return undefined;
+  const walk = walkInterpreter(argv, lang, prog);
+  if ('unaccounted' in walk) return `${walk.unaccounted} ${UNACCOUNTED}`;
+  if (walk.code.length) {
+    const code = walk.code.join('\n');
+    return code.includes(XARGS_OPERAND) ? stdin : scanCode(code, lang, check);
+  }
+  return !walk.info && (walk.operand === undefined || argv.includes('-')) ? stdin : undefined;
 }
 
-type Peeled = { argv: string[]; alt?: string[] } | { script: string };
+type Peeled = { argv: string[] } | { script: string } | { hit: string };
 
 // xargs runs its command with operands read from stdin, so the peeled command gets one standing in for them,
 // and a replace-string (-I/-i/--replace) in the command becomes the same stand-in
 const XARGS_OPERAND = 'xargs-operand';
 
-// The command under any leading assignments and COMMAND_WRAPPERS; undefined when there were none.
-// `alt` is the command read with the first option of unknown arity taking the next word as its value.
+// The command under any leading assignments and COMMAND_WRAPPERS, peeled in one pass; undefined when there were none
 function peelWrappers(argv: string[]): Peeled | undefined {
-  let a = dropAssignments(argv);
-  let peeled = a.length !== argv.length;
-  for (;;) {
-    const prog = a[0]?.split('/').pop() ?? '';
-    if (!COMMAND_WRAPPERS.has(prog)) break;
-    const rest = a.slice(1);
-    if (runsNothing(rest, prog)) break;
-    const inner = skipOpts(rest, prog);
-    if ('script' in inner) return { script: inner.script };
-    const fix = (cmd: string[]) => {
-      const out = dropAssignments(cmd);
-      if (prog !== 'xargs') return out;
-      if (!out.length) return ['echo'];
-      const r = inner.replace;
-      return [...(r ? out.map((w) => w.split(r).join(XARGS_OPERAND)) : out), XARGS_OPERAND];
-    };
-    a = fix(inner.argv);
+  let i = skipAssignments(argv, 0);
+  let peeled = i > 0;
+  let xargsAt: number | undefined;
+  let replace: string | undefined;
+  while (i < argv.length && COMMAND_WRAPPERS.has(baseName(argv[i]))) {
+    const prog = baseName(argv[i]);
+    const w = walkWrapper(argv, i, prog);
+    if ('unaccounted' in w) return { hit: `${w.unaccounted} ${UNACCOUNTED}` };
+    if ('runsNothing' in w) break;
+    if ('split' in w) {
+      if (xargsAt !== undefined) return { hit: 'env -S under xargs taking its command from stdin' };
+      // env -S splits its string into env's own arguments, options included
+      return { script: ['env', w.split, ...argv.slice(w.next).map(shellQuote)].join(' ') };
+    }
+    if (w.stdinShell) return { hit: `${prog} shell reading its program from stdin` };
+    if (prog === 'xargs') {
+      xargsAt = w.next;
+      replace = w.replace ?? replace;
+    }
+    i = skipAssignments(argv, w.next);
     peeled = true;
-    if (inner.alt) return { argv: a, alt: fix(inner.alt) };
   }
-  return peeled ? { argv: a } : undefined;
+  if (!peeled) return undefined;
+  return xargsAt === undefined ? { argv: argv.slice(i) } : xargsCommand(argv.slice(xargsAt), argv.slice(i), replace);
+}
+
+// `tail` is everything after xargs' own options, `cmd` the command left once any wrappers in it are peeled
+function xargsCommand(tail: string[], cmd: string[], replace: string | undefined): Peeled {
+  if (!cmd.length) return tail.length ? { hit: 'xargs reading the command under its wrappers from stdin' } : { argv: ['echo'] };
+  if (replace !== undefined) {
+    const inWord = (w: string, k: number) => w.includes(replace) && (k === 0 || SUBCOMMAND_WORD.test(w));
+    if (tail.some(inWord) || inWord(cmd[0]!, 0)) return { hit: 'xargs replace-string inside the command or a subcommand word' };
+    return { argv: [...cmd.map((w) => w.split(replace).join(XARGS_OPERAND)), XARGS_OPERAND] };
+  }
+  if (SUBCOMMAND_DISPATCHERS.has(baseName(cmd[0])) && cmd.slice(1).every((w) => w.startsWith('-'))) {
+    return { hit: 'a subcommand xargs reads from stdin' };
+  }
+  return { argv: [...cmd, XARGS_OPERAND] };
+}
+
+function baseName(word: string | undefined): string {
+  return word?.split('/').pop() ?? '';
 }
 
 // A plain word stays bare, since the classifier's tables read raw words (`'push'` wouldn't match `push`)
@@ -129,142 +118,10 @@ function shellQuote(word: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
-function dropAssignments(argv: string[]): string[] {
-  let i = 0;
+function skipAssignments(argv: string[], from: number): number {
+  let i = from;
   while (i < argv.length && ASSIGNMENT.test(argv[i]!)) i++;
-  return argv.slice(i);
-}
-
-function runsNothing(args: string[], prog: string): boolean {
-  const modes = NO_RUN_FLAGS[prog];
-  if (!modes) return false;
-  const valued = WRAPPER_VALUE_OPTS[prog] ?? new Set<string>();
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i]!;
-    if (a === '--' || !a.startsWith('-') || a === '-') return false;
-    if (a.startsWith('--')) {
-      if (modes.long.includes(a)) return true;
-      if (!a.includes('=') && valued.has(a)) i++;
-      continue;
-    }
-    for (let j = 1; j < a.length; j++) {
-      if (modes.letters.includes(a[j]!)) return true;
-      if (valued.has(`-${a[j]}`)) {
-        if (j === a.length - 1) i++;
-        break;
-      }
-    }
-  }
-  return false;
-}
-
-type Walked = { script: string } | { argv: string[]; alt?: string[]; replace?: string };
-
-// Walks a wrapper's own options (and their values) up to the command it runs. env's -S hands back the script it
-// splits, with the words after it appended as env does. A long option the tables don't know may or may not take
-// the next word, so the first one also yields `alt`, the reading where it does.
-function skipOpts(args: string[], prog: string): Walked {
-  const valued = WRAPPER_VALUE_OPTS[prog] ?? new Set<string>();
-  const env = prog === 'env';
-  const xargs = prog === 'xargs';
-  const split = (value: string, from: number) => ({ script: [value, ...args.slice(from).map(shellQuote)].join(' ') });
-  let replace: string | undefined;
-  let altAt: number | undefined;
-  let i = 0;
-  while (i < args.length) {
-    const a = args[i]!;
-    if (a === '--') { i++; break; }
-    if (env && (a === '-' || ASSIGNMENT.test(a))) { i++; continue; }
-    if (!a.startsWith('-') || a === '-') break;
-    if (a.startsWith('--')) {
-      const eq = a.indexOf('=');
-      const name = eq < 0 ? a : a.slice(0, eq);
-      if (env && name === '--split-string') return eq < 0 ? split(args[i + 1] ?? '', i + 2) : split(a.slice(eq + 1), i + 1);
-      if (xargs && name === '--replace') replace = eq < 0 ? '{}' : a.slice(eq + 1);
-      else if (eq < 0 && valued.has(name)) { i += 2; continue; }
-      else if (eq < 0 && altAt === undefined) altAt = i + 2;
-      i++;
-      continue;
-    }
-    let step = 1;
-    for (let j = 1; j < a.length; j++) {
-      const flag = `-${a[j]}`;
-      const attached = a.slice(j + 1);
-      if (env && flag === '-S') return attached ? split(attached, i + 1) : split(args[i + 1] ?? '', i + 2);
-      if (xargs && flag === '-i') { replace = attached || '{}'; break; }
-      if (valued.has(flag)) {
-        const value = attached || args[i + 1];
-        if (xargs && (flag === '-I' || flag === '-J')) replace = value;
-        if (!attached) step = 2;
-        break;
-      }
-    }
-    i += step;
-  }
-  const alt = altAt !== undefined && altAt <= args.length ? skipOpts(args.slice(altAt), prog) : undefined;
-  return {
-    argv: args.slice(i),
-    ...(alt && 'argv' in alt ? { alt: alt.argv } : {}),
-    ...(replace ? { replace } : {}),
-  };
-}
-
-function langOf(prog: string): Lang | undefined {
-  if (/^python(\d+(\.\d+)?)?$/.test(prog)) return 'python';
-  if (prog === 'node' || prog === 'nodejs' || prog === 'bun' || prog === 'deno') return 'node';
-  if (prog === 'ruby') return 'ruby';
-  if (prog === 'perl') return 'perl';
-  return undefined;
-}
-
-// The code an interpreter is handed inline (`python3 -c`, `python3 -uc`, `node --eval=`, `perl -le`), every fragment joined
-function inlineCode(argv: string[]): { code: string; lang: CodeLang } | undefined {
-  const lang = langOf(argv[0]?.split('/').pop() ?? '');
-  if (!lang) return undefined;
-  if (argv[1] === 'eval' && lang === 'node' && argv[2] !== undefined) return { code: argv[2], lang };
-  const code: string[] = [];
-  for (let i = 1; i < argv.length; i++) {
-    const a = argv[i]!;
-    const long = [...CODE_LONG].find((f) => a === f || a.startsWith(`${f}=`));
-    if (long) {
-      code.push(a === long ? (argv[++i] ?? '') : a.slice(long.length + 1));
-      continue;
-    }
-    if (a.startsWith('--')) {
-      if (VALUED_LONG.has(a)) i++;
-      continue;
-    }
-    if (!/^-[A-Za-z0-9]/.test(a)) break;
-    if (lang === 'python' && a === '-m') break;
-    for (let j = 1; j < a.length; j++) {
-      const c = a[j]!;
-      if (CODE_LETTERS[lang].includes(c)) {
-        // node takes its code only as the next argument, so `-pe` is two flags
-        if (lang === 'node' && j < a.length - 1) continue;
-        code.push(a.slice(j + 1) || (argv[++i] ?? ''));
-        break;
-      }
-      if (ATTACHED_LETTERS[lang].includes(c)) break;
-      if (VALUE_LETTERS[lang].includes(c)) {
-        if (j === a.length - 1) i++;
-        break;
-      }
-    }
-  }
-  return code.length ? { code: code.join('\n'), lang } : undefined;
-}
-
-// A shell or interpreter with no code argument and no script operand (or `-`) runs whatever arrives on stdin
-function readsStdin(argv: string[]): boolean {
-  const prog = argv[0]?.split('/').pop() ?? '';
-  const args = argv.slice(1);
-  if (SHELLS.has(prog)) {
-    const opts = shellOpts(args);
-    return !opts.info && !opts.c && (opts.operand === undefined || opts.s);
-  }
-  const lang = langOf(prog);
-  if (!lang || args.some((a) => LANG_INFO[lang].has(a))) return false;
-  return args.includes('-') || !args.some((a) => !a.startsWith('-'));
+  return i;
 }
 
 const HTTP_WRITES: RegExp[] = [
@@ -294,8 +151,11 @@ const UNFOLLOWED: Record<Lang, RegExp[]> = {
   python: [
     /\bfrom\s+(subprocess|pty|asyncio\.subprocess)\s+import\b/,
     /\bfrom\s+os\s+import\b[^\n]*\b(system|popen|exec\w*|spawn\w*)\b/,
+    /\bfrom\s+(os|posix)\s+import\s+\*/,
     /\bfrom\s+asyncio\s+import\b[^\n]*create_subprocess/,
-    /\bimport\s+(subprocess|pty|os)\s+as\b/,
+    /\bimport\s+(subprocess|pty|os)\s+as\b|\bimport\s+posix\b|\bposix_spawnp?\b/,
+    /=\s*(os|subprocess|posix)\s*($|[;\n,)])/m,
+    /=\s*(os\.(system|popen|exec\w*|spawn\w*)|subprocess\.(run|call|check_call|check_output|Popen|getoutput|getstatusoutput|os))\b(?!\s*\()/,
     /__import__\s*\(|\bimportlib\b|\bgetattr\s*\(\s*(os|subprocess)\b|\bpty\.|create_subprocess_(exec|shell)/,
     /HTTPS?Connection[\s\S]*['"](POST|PUT|PATCH|DELETE)['"]/,
     /\bctypes\b|\bsys\.modules\s*\[/,
@@ -365,28 +225,47 @@ function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | und
 }
 
 function sinkExternal(code: string, at: number, form: Sink['form'], lang: CodeLang, call: string, check: WriteCheck): string | undefined {
-  const first = readArg(code, at);
+  const first = readArg(code, at, lang);
   if (!first) return `${lang} ${call.trim()} with a computed command`;
   const isEval = /\beval\b/.test(call) || (lang === 'python' && /^exec\b/.test(call));
   if (isEval) return first.kind === 'string' ? scanCode(first.value[0]!, lang, check) : `${lang} eval of a computed value`;
+  if (form === 'shell' && (lang === 'ruby' || lang === 'perl')) return listFormExternal(code, first, lang, call, check);
   if (form === 'shell') return first.kind === 'string' ? check.command(first.value[0]!) : check.argv(first.value);
   if (first.kind === 'list') return check.argv(first.value);
-  const second = code[skipWs(code, first.end)] === ',' ? readArg(code, skipWs(code, first.end) + 1) : undefined;
+  const second = code[skipWs(code, first.end)] === ',' ? readArg(code, skipWs(code, first.end) + 1, lang) : undefined;
   if (code[skipWs(code, first.end)] === ',' && (!second || second.kind !== 'list')) return `${lang} ${call.trim()} with computed arguments`;
   return check.argv([first.value[0]!, ...(second ? second.value.slice(lang === 'python' ? 1 : 0) : [])]);
+}
+
+// A trailing Ruby keyword, hash-rocket or block argument (`exception: true`, `&:read`) names no command
+const OPTIONS_ARG = /^\s*(&|[A-Za-z_]\w*:(?!:)|:\w+\s*=>|(['"])[^'"]*\2\s*=>)/;
+
+// Ruby and Perl run `system("gh", "pr", "merge")` as an argv, a leading [cmd, argv0] pair naming the program
+function listFormExternal(code: string, first: Arg, lang: CodeLang, call: string, check: WriteCheck): string | undefined {
+  const args = [first];
+  let end = skipWs(code, first.end);
+  while (code[end] === ',' && !(lang === 'ruby' && OPTIONS_ARG.test(code.slice(end + 1, end + 200)))) {
+    const next = readArg(code, end + 1, lang);
+    if (!next) return `${lang} ${call.trim()} with computed arguments`;
+    args.push(next);
+    end = skipWs(code, next.end);
+  }
+  const own = first.kind === 'string' ? check.command(first.value[0]!) : check.argv(first.value);
+  if (own || args.length === 1) return own;
+  return check.argv([first.value[0]!, ...args.slice(1).flatMap((a) => a.value)]);
 }
 
 interface Arg { kind: 'string' | 'list'; value: string[]; end: number }
 
 // A call's argument when spelled out whole (a literal or a list of them); a variable, `+` or format is undefined
-function readArg(code: string, at: number): Arg | undefined {
+function readArg(code: string, at: number, lang: CodeLang): Arg | undefined {
   let i = skipWs(code, at);
   let arg: Arg | undefined;
   if (code[i] === '[') {
     const value: string[] = [];
     i = skipWs(code, i + 1);
     while (code[i] !== ']') {
-      const lit = readLiteral(code, i);
+      const lit = readLiteral(code, i, lang);
       if (!lit) return undefined;
       value.push(lit.value);
       i = skipWs(code, lit.end);
@@ -395,7 +274,7 @@ function readArg(code: string, at: number): Arg | undefined {
     }
     arg = { kind: 'list', value, end: i + 1 };
   } else {
-    const lit = readLiteral(code, i);
+    const lit = readLiteral(code, i, lang);
     if (!lit) return undefined;
     arg = { kind: 'string', value: [lit.value], end: lit.end };
   }
@@ -408,19 +287,28 @@ function skipWs(code: string, i: number): number {
   return i;
 }
 
-// A plain string literal; f-strings, interpolated templates and Ruby/Perl interpolation are not plain
-function readLiteral(code: string, i: number): { value: string; end: number } | undefined {
+// A plain string literal; f-strings, interpolated templates, Ruby/Perl interpolation and escapes like \x67 are not plain
+function readLiteral(code: string, i: number, lang: CodeLang): { value: string; end: number } | undefined {
   let j = i;
   while (/[rbuRBU]/.test(code[j] ?? '')) j++;
   if (/[fF]/.test(code[j] ?? '')) return undefined;
   const q = code[j];
   if (q !== '"' && q !== "'" && q !== '`') return undefined;
+  // In a raw or single-quoted string the backslash reaches the shell, which resolves it, not the language
+  const verbatim = /[rR]/.test(code.slice(i, j)) || ((lang === 'ruby' || lang === 'perl') && q === "'");
   const triple = code.startsWith(q.repeat(3), j);
   const close = triple ? q.repeat(3) : q;
   let k = j + close.length;
   let value = '';
   while (k < code.length && !code.startsWith(close, k)) {
-    if (code[k] === '\\' && k + 1 < code.length) { value += code[k + 1]; k += 2; continue; }
+    if (code[k] === '\\' && k + 1 < code.length) {
+      // Python keeps the backslash before a backtick, so the shell sees `\`` and the substitution is still live
+      const escapes = lang === 'python' ? `\\'"` : `\\'"\``;
+      if (verbatim || !escapes.includes(code[k + 1]!)) return undefined;
+      value += code[k + 1];
+      k += 2;
+      continue;
+    }
     value += code[k];
     k++;
   }

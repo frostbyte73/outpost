@@ -5,7 +5,8 @@
 
 import { splitShellClauses } from './shell-split.js';
 import { clauseArgv } from './shell-safety.js';
-import { hiddenExternal, type WriteCheck } from './inline-code.js';
+import { COMPUTED_WORD, hiddenExternal, type WriteCheck } from './inline-code.js';
+import { COMMAND_WRAPPERS, SHELLS, langOf } from './command-opts.js';
 import { canonicalToolName, isMcpTool, legacyMcpSpelling } from '../runtime/tools.js';
 
 export type ToolEffect = 'read' | 'local-write' | 'external-write' | 'interpreter' | 'unknown';
@@ -440,7 +441,7 @@ export function bareBuiltinOf(text: string): string {
   return BARE_WORD.test(tok) ? tok : '';
 }
 
-// Past this many wrappers deep a command keeps its outer verdict
+// Scripts nested past this depth fail closed rather than be read
 const MAX_DEPTH = 4;
 const LEADING_ASSIGNMENT = /^\s*[A-Za-z_][A-Za-z0-9_]*=/;
 
@@ -450,19 +451,31 @@ function classifyClause(text: string, depth = 0): ToolVerdict {
 
 // A hidden write only ever raises a verdict to external-write; nothing found leaves `base` standing
 function escalate(base: ToolVerdict, argv: string[], depth: number, assigned = false): ToolVerdict {
-  if (base.effect === 'external-write' || depth >= MAX_DEPTH) return base;
-  const check = writeCheckAt(depth + 1);
+  if (base.effect === 'external-write') return base;
+  // A nested script's command word is expanded only when it runs
+  if (depth > 0 && COMPUTED_WORD.test(argv[0] ?? '')) return { effect: 'external-write', reason: 'command computed at run time' };
+  if (depth >= MAX_DEPTH) return unwraps(argv) ? { effect: 'external-write', reason: 'nested past the depth cap' } : base;
+  const check = writeCheckAt(depth);
   // The table read a leading NAME=value as the program, and clauseArgv has dropped the safe ones
-  const hit = assigned ? check.argv(argv) : hiddenExternal(argv, check);
+  const hit = assigned ? check.peeled(argv) : hiddenExternal(argv, check);
   return hit ? { effect: 'external-write', reason: hit } : base;
+}
+
+function unwraps(argv: string[]): boolean {
+  const word = argv.find((w) => !LEADING_ASSIGNMENT.test(w)) ?? '';
+  const prog = word.split('/').pop() ?? '';
+  return COMMAND_WRAPPERS.has(prog) || SHELLS.has(prog) || langOf(prog) !== undefined
+    || prog === 'eval' || word === 'source' || word === '.';
 }
 
 // An argv stays an array: joined and split again, a multi-word argument like a -c script falls apart
 function writeCheckAt(depth: number): WriteCheck {
   const reason = (v: ToolVerdict) => (v.effect === 'external-write' ? v.reason : undefined);
+  const argvAt = (d: number) => (argv: string[]) => (argv.length ? reason(escalate(baseVerdict(argv.join(' ')), argv, d)) : undefined);
   return {
-    command: (script) => reason(classifyBashCommand(script, depth)),
-    argv: (argv) => (argv.length ? reason(escalate(baseVerdict(argv.join(' ')), argv, depth)) : undefined),
+    command: (script) => reason(classifyBashCommand(script, depth + 1)),
+    argv: argvAt(depth + 1),
+    peeled: argvAt(depth),
   };
 }
 

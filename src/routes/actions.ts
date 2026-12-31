@@ -82,12 +82,10 @@ const DEFAULT_SCORECARD_WINDOW = '30d';
 // binary. `env`, `command` and `if` are deliberately absent even though `classifyClause`
 // (tool-classify.ts) also calls them `unknown`: all three are wrappers that take a REAL
 // command in the same clause (`env FOO=1 curl -X POST …`, `command rm -rf …`,
-// `if curl -X POST … ; then …`) and `classifyClause` only inspects the first token, so it never
-// sees what follows. Routing those to fix-action would silently drop a genuine permission gap
-// with no trace (Ship 6 Ruling P3) — this is a Task 2 gate fix, not a Ship 3 classifier fix,
-// because widening `classifyClause` to look past the first token is a different change with a
-// different blast radius. The remaining five cannot carry a following command into the same
-// clause.
+// `if curl -X POST … ; then …`), and `classifyClause` escalates only a hidden external write, so
+// a wrapped command it can't place still reads `unknown`. Routing those to fix-action would
+// silently drop a genuine permission gap with no trace (Ship 6 Ruling P3). The remaining five
+// cannot carry a following command into the same clause.
 const SHELL_ARTIFACT_BINARIES: readonly string[] = ['cd', 'export', 'true', 'func', 'echo'];
 
 // A denied Bash call this shape stamps `fix-action` immediately at record time: malformed

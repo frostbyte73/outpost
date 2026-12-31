@@ -1,6 +1,6 @@
 import type { RuleKind } from './allowlist.js';
 import { MCP_WRITE_TOOLS } from './tool-classify.js';
-import { COMMAND_WRAPPERS } from './inline-code.js';
+import { COMMAND_WRAPPERS } from './command-opts.js';
 import { fromRuleSpelling, isMcpTool, legacyMcpSpelling, ruleSpelling } from '../runtime/tools.js';
 
 // This module is a heuristic net over a sound core (WRITE_PROBES compiled against the
