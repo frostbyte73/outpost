@@ -48,13 +48,13 @@ export interface DecisionArgs { decisions?: unknown; changed?: unknown; reworded
 export interface Taken { key: DraftKey; stage: boolean; checked: Checked; named: Named }
 
 // retried: a Retry's fresh author, whose items keep their verdicts on matching ref hashes alone
-function revise(cur: SequenceWithItems, t: Taken, retried: boolean): { items: SavedItem[]; dropped: string[] } {
+function revise(store: DecisionStore, cur: SequenceWithItems, t: Taken, retried: boolean): { items: SavedItem[]; dropped: string[] } {
   const key = retried ? refsKey : contentKey;
   const old: OldItem[] = cur.items.map((i) => ({
     authorId: i.authorId, state: i.state, reason: i.stateReason ?? null, choice: i.choice, wasChoice: i.wasChoice ?? null, content: key(i),
   }));
-  // A reject is refused while the author is busy and taken back if its turn can't be sent, so every one standing at a resubmit is one it answers
-  const sentRejects = new Set(cur.items.filter((i) => i.state === 'rejected').map((i) => i.authorId));
+  // A reject still queued behind the author's turn isn't one this resubmit answers, unless a Retry's fresh author answers them all
+  const sentRejects = retried ? new Set(cur.items.filter((i) => i.state === 'rejected').map((i) => i.authorId)) : store.sentRejectIds(cur.id);
   const r = reviseItems(old, t.checked.items, t.named, sentRejects, key);
   const byId = new Map(r.items.map((x) => [x.authorId, x]));
   const prev = new Map(cur.items.map((i) => [i.authorId, i]));
@@ -86,13 +86,22 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
     },
     save(t: Taken, draftVersion?: number, opts: { retried?: boolean } = {}): { sequence: SequenceWithItems; warnings: string[] } {
       const cur = deps.store.current(t.key);
-      const revised = cur && cur.resolvedAt === undefined ? revise(cur, t, !!opts.retried) : { items: t.checked.items, dropped: [] };
+      const revised = cur && cur.resolvedAt === undefined ? revise(deps.store, cur, t, !!opts.retried) : { items: t.checked.items, dropped: [] };
       const sequence = deps.store.save({
         ...t.key, ...(draftVersion !== undefined ? { draftVersion } : {}), stage: t.stage, items: revised.items, dropped: revised.dropped,
       });
       return { sequence, warnings: t.checked.warnings };
     },
     settle: (key: DraftKey) => deps.store.resolve(key),
+    // The author's answer to a question the user asked about one decision; throws the refusal the author reads
+    answer(a: { jobId: string; stepId?: string; itemId: string; text: unknown }): void {
+      const found = deps.store.item(a.itemId);
+      if (!found || found.sequence.jobId !== a.jobId || found.sequence.stepId !== a.stepId) throw new Error(`no decision ${a.itemId} on this ${a.stepId ? 'step' : 'plan'}`);
+      if (found.sequence.resolvedAt !== undefined) throw new Error('this draft is already decided');
+      if (typeof a.text !== 'string' || !a.text.trim() || a.text.length > 16384) throw new Error('text must be 1-16384 characters');
+      if (!deps.store.threadView(a.itemId).some((m) => m.status === 'sent')) throw new Error('no question was asked about this decision');
+      deps.store.appendMessage({ itemId: a.itemId, role: 'author', text: a.text.trim() });
+    },
   };
 }
 

@@ -61,6 +61,7 @@ export interface DecisionVerdict {
   shownAt?: number;
   pressedAt?: number;
   at: number;
+  sentAt?: number;
 }
 
 export interface DecisionMessage { id: string; itemId: string; role: MessageRole; text: string; verdictId?: string; at: number }
@@ -71,7 +72,11 @@ export type SequenceWithItems = DecisionSequence & { items: DecisionItem[] };
 // How long an Accept that completes a sequence can be undone before the draft is approved (storage.md D15)
 export const UNDO_MS = 5000;
 
-export type UserVerdict = 'accept' | 'reject' | 'undo';
+export type UserVerdict = 'accept' | 'reject' | 'ask' | 'undo';
+
+export interface QueuedVerdict { id: string; verdict: 'reject' | 'ask'; note: string; itemId: string }
+
+export type ThreadMessage = DecisionMessage & { status?: 'sent' | 'queued' | 'withdrawn' };
 
 // newest unresolved sequence for (job, step, kind); draftRef narrows it where a step holds several
 export interface OpenQuery { jobId: string; stepId?: string; draftKind: DraftKind; draftRef?: string }
@@ -85,6 +90,20 @@ type Row = Record<string, string | number | null>;
 type ItemNow = { sequence_id: string; state: ItemState; state_reason: string | null; resolved_at: number | null; seq_version: number };
 
 const isAccepted = (s: ItemState) => s === 'accepted' || s === 'reworded';
+
+// Unsent Rejects and Asks with what their liveness turns on
+const UNSENT = `SELECT v.id, v.verdict, v.note, v.item_id, v.item_version, v.sequence_id, v.at, i.version AS i_version, i.state AS i_state
+  FROM decision_verdict v JOIN decision_item i ON i.id = v.item_id
+  WHERE v.sent_at IS NULL AND v.verdict IN ('reject','ask')`;
+
+type UnsentRow = { id: string; verdict: 'reject' | 'ask'; note: string | null; item_id: string; item_version: number; sequence_id: string;
+  at: number; i_version: number; i_state: ItemState };
+
+// The newest whole-draft verdict is a Decline no Undo has taken back
+const DECLINED = (seq: string) => `COALESCE((SELECT d.verdict FROM decision_verdict d WHERE d.sequence_id = ${seq} AND d.item_id IS NULL
+  ORDER BY d.at DESC, d.rowid DESC LIMIT 1), '') = 'decline'`;
+
+const DECLINE_STANDS = 'Undo the Decline first';
 
 export class DecisionStore {
   constructor(private readonly db: OutpostDb) {}
@@ -163,6 +182,11 @@ export class DecisionStore {
       if (refusal) return;
       if (v.verdict === 'undo') { undoLast(tx, v.itemId, id, cur, 'user', now); return; }
       insertVerdict(tx, id, { ...v, sequenceId, by: 'user', prior: cur }, now);
+      if (v.verdict === 'ask') {
+        tx.run("INSERT INTO decision_message (id, item_id, role, text, verdict_id, at) VALUES (?, ?, 'you', ?, ?, ?)",
+          [randomUUID(), v.itemId, v.note ?? '', id, now]);
+        return;
+      }
       tx.run(
         `UPDATE decision_item SET state = ?, state_reason = ?, decided_at = ?, decided_by = 'user', shown_at = COALESCE(?, shown_at) WHERE id = ?`,
         [v.verdict === 'accept' ? 'accepted' : 'rejected', v.verdict === 'reject' ? v.note ?? null : cur.state_reason, now, v.shownAt ?? null, v.itemId],
@@ -178,7 +202,7 @@ export class DecisionStore {
     this.db.write((tx) => undoLast(tx, itemId, randomUUID(), itemNow(tx, itemId), 'session', now, note));
   }
 
-  // All non-dropped items accepted, a user accept at this version so no revision applies unseen, and past the undo window
+  // All non-dropped items accepted, a user accept at this version and after the newest Ask, and past the undo window
   due(now = Date.now(), id?: string): SequenceWithItems[] {
     const rows = this.db.all<Row>(
       `SELECT s.* FROM decision_sequence s WHERE s.resolved_at IS NULL${id === undefined ? '' : ' AND s.id = ?'}
@@ -186,6 +210,10 @@ export class DecisionStore {
          AND NOT EXISTS (SELECT 1 FROM decision_item i WHERE i.sequence_id = s.id AND i.state NOT IN ('accepted', 'reworded', 'dropped'))
          AND EXISTS (SELECT 1 FROM decision_verdict v WHERE v.sequence_id = s.id AND v.by = 'user' AND v.verdict = 'accept'
            AND v.sequence_version = s.version)
+         AND NOT ${DECLINED('s.id')}
+         AND NOT EXISTS (SELECT 1 FROM decision_verdict a WHERE a.sequence_id = s.id AND a.verdict = 'ask'
+           AND a.at > (SELECT MAX(u.at) FROM decision_verdict u WHERE u.sequence_id = s.id AND u.by = 'user' AND u.verdict = 'accept'
+             AND u.sequence_version = s.version))
        ORDER BY s.rowid`,
       id === undefined ? [] : [id],
     );
@@ -228,6 +256,135 @@ export class DecisionStore {
 
   verdicts(sequenceId: string): DecisionVerdict[] {
     return this.db.all<Row>('SELECT * FROM decision_verdict WHERE sequence_id = ? ORDER BY at, rowid', [sequenceId]).map(toVerdict);
+  }
+
+  verdict(id: string): DecisionVerdict | undefined {
+    const row = this.db.get<Row>('SELECT * FROM decision_verdict WHERE id = ?', [id]);
+    return row && toVerdict(row);
+  }
+
+  sequence(id: string): SequenceWithItems | undefined {
+    const row = this.db.get<Row>('SELECT * FROM decision_sequence WHERE id = ?', [id]);
+    return row && this.withItems(row);
+  }
+
+  markSent(verdictId: string, now = Date.now()): void {
+    this.db.write((tx) => tx.run('UPDATE decision_verdict SET sent_at = ? WHERE id = ? AND sent_at IS NULL', [now, verdictId]));
+  }
+
+  // An Ask whose turn couldn't be sent never reached anyone, so it goes rather than staying behind as a question nobody saw
+  dropAsk(verdictId: string): void {
+    this.db.write((tx) => {
+      tx.run('DELETE FROM decision_message WHERE verdict_id = ?', [verdictId]);
+      tx.run("DELETE FROM decision_verdict WHERE id = ? AND verdict = 'ask' AND sent_at IS NULL", [verdictId]);
+    });
+  }
+
+  // The oldest Reject or Ask still waiting for its author to be idle; none goes out while a Decline stands
+  nextQueued(sequenceId: string): QueuedVerdict | undefined {
+    if (this.declined(sequenceId)) return undefined;
+    const row = this.db.all<UnsentRow>(`${UNSENT} AND v.sequence_id = ? ORDER BY v.at, v.rowid`, [sequenceId]).find((r) => this.isLive(r));
+    return row && { id: row.id, verdict: row.verdict, note: row.note ?? '', itemId: row.item_id };
+  }
+
+  declined(sequenceId: string): boolean {
+    return !!this.db.get(`SELECT 1 AS x WHERE ${DECLINED('?')}`, [sequenceId]);
+  }
+
+  queuedSequenceIds(): string[] {
+    const rows = this.db.all<UnsentRow>(
+      `${UNSENT} AND v.sequence_id IN (SELECT s.id FROM decision_sequence s WHERE s.resolved_at IS NULL AND NOT ${DECLINED('s.id')})
+       ORDER BY v.sequence_id`,
+    );
+    return [...new Set(rows.filter((r) => this.isLive(r)).map((r) => r.sequence_id))];
+  }
+
+  // A Reject is live while it is its item's standing verdict, an Ask until a later Accept stands; new words kill both
+  private isLive(r: UnsentRow): boolean {
+    if (r.i_version !== r.item_version || r.i_state === 'dropped') return false;
+    const standing = standingVerdict(this.db, r.item_id);
+    if (r.verdict === 'reject') return r.i_state === 'rejected' && standing?.id === r.id;
+    return !(standing?.verdict === 'accept' && Number(standing.at) >= r.at);
+  }
+
+  // Author ids of rejected items whose newest Reject has reached the author: the ones a resubmit answers
+  sentRejectIds(sequenceId: string): Set<string> {
+    return new Set(this.db.all<{ author_id: string }>(
+      `SELECT i.author_id FROM decision_item i WHERE i.sequence_id = ? AND i.state = 'rejected'
+         AND (SELECT v.sent_at FROM decision_verdict v WHERE v.item_id = i.id AND v.verdict = 'reject'
+              ORDER BY v.at DESC, v.rowid DESC LIMIT 1) IS NOT NULL`,
+      [sequenceId],
+    ).map((r) => r.author_id));
+  }
+
+  decline(sequenceId: string, version: number, reason: string, now = Date.now()): Decided {
+    return this.sequenceVerdict(sequenceId, now, (tx, s) => {
+      if (s.resolved_at !== null) return 'already decided';
+      if (version !== Number(s.version)) return 'the draft changed — reload it and decide again';
+      if (tx.get(`SELECT 1 AS x WHERE ${DECLINED('?')}`, [sequenceId])) return 'already declined';
+      return { verdict: 'decline', note: reason };
+    });
+  }
+
+  undoDecline(sequenceId: string, now = Date.now()): Decided {
+    return this.sequenceVerdict(sequenceId, now, (tx, s) => {
+      const at = this.standingDeclineAt(tx, sequenceId);
+      if (s.resolved_at !== null || at === undefined || now - at > UNDO_MS) return 'too late to undo';
+      return { verdict: 'undo' };
+    });
+  }
+
+  // Unresolved sequences whose Decline has outlived its undo window, with the version it was given on
+  dueDeclines(now = Date.now()): Array<{ sequence: SequenceWithItems; reason: string; version: number }> {
+    const rows = this.db.all<Row>(`SELECT s.* FROM decision_sequence s WHERE s.resolved_at IS NULL AND ${DECLINED('s.id')} ORDER BY s.rowid`);
+    return rows.flatMap((r) => {
+      const d = this.db.get<Row>(
+        'SELECT note, at, sequence_version FROM decision_verdict WHERE sequence_id = ? AND item_id IS NULL ORDER BY at DESC, rowid DESC LIMIT 1',
+        [String(r.id)]);
+      return d && now - Number(d.at) > UNDO_MS
+        ? [{ sequence: this.withItems(r), reason: String(d.note ?? ''), version: Number(d.sequence_version) }] : [];
+    });
+  }
+
+  // A Decline given on a version the draft has since moved past isn't the user's verdict on the new one
+  dropDecline(sequenceId: string, note: string, now = Date.now()): void {
+    this.db.write((tx) => insertVerdict(tx, randomUUID(), { sequenceId, verdict: 'undo', note, by: 'session' }, now));
+  }
+
+  // Each of your messages says whether its turn went out, still waits for the author, or never will
+  threadView(itemId: string): ThreadMessage[] {
+    const live = new Set(this.db.all<UnsentRow>(`${UNSENT} AND v.item_id = ?`, [itemId]).filter((r) => this.isLive(r)).map((r) => r.id));
+    return this.db.all<Row>(
+      'SELECT m.*, v.sent_at AS v_sent FROM decision_message m LEFT JOIN decision_verdict v ON v.id = m.verdict_id WHERE m.item_id = ? ORDER BY m.at, m.rowid',
+      [itemId],
+    ).map((r) => {
+      const m = toMessage(r);
+      if (m.role !== 'you' || !m.verdictId) return m;
+      return { ...m, status: r.v_sent !== null ? 'sent' : live.has(m.verdictId) ? 'queued' : 'withdrawn' };
+    });
+  }
+
+  private standingDeclineAt(tx: OutpostDb, sequenceId: string): number | undefined {
+    const d = tx.get<{ verdict: string; at: number }>(
+      'SELECT verdict, at FROM decision_verdict WHERE sequence_id = ? AND item_id IS NULL ORDER BY at DESC, rowid DESC LIMIT 1', [sequenceId]);
+    return d?.verdict === 'decline' ? Number(d.at) : undefined;
+  }
+
+  private sequenceVerdict(
+    sequenceId: string, now: number,
+    check: (tx: OutpostDb, s: Row) => string | { verdict: 'decline' | 'undo'; note?: string },
+  ): Decided {
+    let refusal: string | undefined;
+    const id = randomUUID();
+    this.db.write((tx) => {
+      const s = tx.get<Row>('SELECT * FROM decision_sequence WHERE id = ?', [sequenceId]);
+      if (!s) { refusal = 'not found'; return; }
+      const r = check(tx, s);
+      if (typeof r === 'string') { refusal = r; return; }
+      insertVerdict(tx, id, { sequenceId, verdict: r.verdict, note: r.note }, now);
+    });
+    if (refusal) return { ok: false, reason: refusal };
+    return { ok: true, verdict: this.verdict(id)!, sequence: this.sequence(sequenceId)! };
   }
 }
 
@@ -279,16 +436,18 @@ function verdictRefusal(tx: OutpostDb, cur: ItemNow, v: VerdictInput, now: numbe
   if (cur.resolved_at !== null) return 'already decided';
   if (cur.state === 'dropped') return 'this decision was dropped';
   if (v.version !== cur.seq_version) return 'the draft changed — reload it and decide again';
+  if (v.verdict !== 'undo' && tx.get(`SELECT 1 AS x WHERE ${DECLINED('?')}`, [cur.sequence_id])) return DECLINE_STANDS;
+  if (v.verdict === 'ask') return undefined;
   if (v.verdict === 'accept') return isAccepted(cur.state) ? 'already accepted' : undefined;
   if (v.verdict === 'reject') return cur.state === 'rejected' ? 'already rejected' : undefined;
   const last = standingVerdict(tx, v.itemId);
   return cur.state === 'accepted' && last?.verdict === 'accept' && now - Number(last.at) <= UNDO_MS ? undefined : 'too late to undo';
 }
 
-// The newest verdict no later undo took back: each undo cancels the newest verdict still standing before it
+// The newest verdict no later undo took back: each undo cancels the newest verdict still standing before it. An Ask changes no state
 function standingVerdict(tx: OutpostDb, itemId: string): Row | undefined {
   let cancelled = 0;
-  for (const row of tx.all<Row>('SELECT * FROM decision_verdict WHERE item_id = ? ORDER BY at DESC, rowid DESC', [itemId])) {
+  for (const row of tx.all<Row>("SELECT * FROM decision_verdict WHERE item_id = ? AND verdict <> 'ask' ORDER BY at DESC, rowid DESC", [itemId])) {
     if (row.verdict === 'undo') cancelled++;
     else if (cancelled > 0) cancelled--;
     else return row;
@@ -361,7 +520,7 @@ function toVerdict(r: Row): DecisionVerdict {
   return {
     id: String(r.id), sequenceId: String(r.sequence_id), itemId: opt(r.item_id), verdict: r.verdict as Verdict, note: opt(r.note),
     itemVersion: opt(r.item_version), sequenceVersion: Number(r.sequence_version), by: r.by as DecidedBy,
-    shownAt: opt(r.shown_at), pressedAt: opt(r.pressed_at), at: Number(r.at),
+    shownAt: opt(r.shown_at), pressedAt: opt(r.pressed_at), at: Number(r.at), sentAt: opt(r.sent_at),
   };
 }
 

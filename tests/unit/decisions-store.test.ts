@@ -40,3 +40,108 @@ describe('DecisionStore.save', () => {
     expect(store.current(key)!.id).toBe(next.id);
   });
 });
+
+describe('queued verdicts and declines', () => {
+  const setup = () => {
+    const db = openScratchDb();
+    const store = new DecisionStore(db);
+    const seq = store.save({ ...key, items: [item('a', 1, 'X'), item('b', 2, 'Y')] }, 0);
+    const ids = { a: seq.items[0]!.id, b: seq.items[1]!.id };
+    const decide = (who: 'a' | 'b', verdict: 'accept' | 'reject' | 'ask' | 'undo', at: number) => {
+      const r = store.decide({ itemId: ids[who], verdict, version: store.current(key)!.version, note: `${verdict} ${who}` }, at);
+      if (!r.ok) throw new Error(r.reason);
+      return r.verdict.id;
+    };
+    return { db, store, seq, ids, decide };
+  };
+
+  it('hands out queued verdicts oldest first and only while they can still be sent', () => {
+    const { store, seq, ids, decide } = setup();
+    const reject = decide('a', 'reject', 10);
+    const ask = decide('b', 'ask', 20);
+    expect(store.queuedSequenceIds()).toEqual([seq.id]);
+    expect(store.nextQueued(seq.id)).toMatchObject({ id: reject, verdict: 'reject', itemId: ids.a });
+    expect(store.sentRejectIds(seq.id).size).toBe(0);
+
+    store.markSent(reject, 30);
+    expect(store.sentRejectIds(seq.id)).toEqual(new Set(['a']));
+    expect(store.nextQueued(seq.id)).toMatchObject({ id: ask, verdict: 'ask', note: 'ask b' });
+
+    // Unchanged words keep the queued Ask; changed words take it back
+    store.save({ ...key, items: [item('a', 1, 'X', { bump: false }), item('b', 2, 'Y', { bump: false })] }, 40);
+    expect(store.nextQueued(seq.id)?.id).toBe(ask);
+    store.save({ ...key, items: [item('a', 1, 'X', { bump: false }), item('b', 2, 'Y2')] }, 50);
+    expect(store.nextQueued(seq.id)).toBeUndefined();
+    expect(store.threadView(ids.b).map((m) => m.status)).toEqual(['withdrawn']);
+  });
+
+  it('a later accept or a retract kills a queued reject, and a backfilled reject never queues', () => {
+    const { db, store, seq, ids, decide } = setup();
+    decide('a', 'reject', 10);
+    decide('a', 'accept', 20);
+    expect(store.nextQueued(seq.id)).toBeUndefined();
+
+    decide('b', 'reject', 30);
+    store.retract(ids.b, 'send-back failed', 31);
+    expect(store.nextQueued(seq.id)).toBeUndefined();
+    expect(store.current(key)!.items[1]!.state).toBe('open');
+
+    decide('b', 'reject', 40);
+    db.write((tx) => tx.run("UPDATE decision_verdict SET sent_at = at WHERE verdict = 'reject'"));
+    expect(store.nextQueued(seq.id)).toBeUndefined();
+    expect(store.sentRejectIds(seq.id)).toEqual(new Set(['b']));
+  });
+
+  it('a queued reject whose overriding accept was undone still goes out', () => {
+    const { store, seq, decide } = setup();
+    const reject = decide('a', 'reject', 10);
+    decide('a', 'accept', 20);
+    expect(store.nextQueued(seq.id)).toBeUndefined();
+    decide('a', 'undo', 21);
+    expect(store.current(key)!.items[0]!.state).toBe('rejected');
+    expect(store.nextQueued(seq.id)?.id).toBe(reject);
+  });
+
+  it('an ask after the last accept holds approval until the user accepts again, and a decline holds the queue', () => {
+    const { store, seq, decide } = setup();
+    decide('a', 'accept', 0);
+    decide('b', 'accept', 0);
+    decide('b', 'ask', 1000);
+    expect(store.due(100_000)).toEqual([]);
+    decide('b', 'undo', 1001);
+    decide('b', 'accept', 2000);
+    expect(store.due(100_000).map((s) => s.id)).toEqual([seq.id]);
+
+    expect(store.decline(seq.id, seq.version, 'no', 3000).ok).toBe(true);
+    expect(store.nextQueued(seq.id)).toBeUndefined();
+    expect(store.queuedSequenceIds()).toEqual([]);
+  });
+
+  it('an ask does not stand in the way of undoing an accept', () => {
+    const { store, ids, decide } = setup();
+    decide('a', 'accept', 10);
+    decide('a', 'ask', 11);
+    decide('a', 'undo', 12);
+    expect(store.current(key)!.items[0]!.state).toBe('open');
+    expect(store.threadView(ids.a)).toMatchObject([{ role: 'you', text: 'ask a', status: 'queued' }]);
+  });
+
+  it('a decline holds the draft for 5 s, can be undone inside them, and then comes due', () => {
+    const { store, seq, decide } = setup();
+    decide('a', 'accept', 0);
+    decide('b', 'accept', 0);
+    const d = store.decline(seq.id, seq.version, 'wrong approach', 1000);
+    expect(d.ok).toBe(true);
+    expect(store.due(10_000)).toEqual([]);
+    expect(() => decide('a', 'ask', 1001)).toThrow('Undo the Decline first');
+    expect(store.decline(seq.id, seq.version, 'again', 1002)).toMatchObject({ ok: false, reason: 'already declined' });
+
+    expect(store.undoDecline(seq.id, 5999).ok).toBe(true);
+    expect(store.due(11_000).map((s) => s.id)).toEqual([seq.id]);
+
+    expect(store.decline(seq.id, seq.version, 'really', 20_000).ok).toBe(true);
+    expect(store.undoDecline(seq.id, 25_001)).toMatchObject({ ok: false, reason: 'too late to undo' });
+    expect(store.dueDeclines(25_000)).toEqual([]);
+    expect(store.dueDeclines(25_001)).toMatchObject([{ sequence: { id: seq.id }, reason: 'really' }]);
+  });
+});

@@ -21,6 +21,7 @@ function fakeAdapter(extra: Partial<Live> = {}, approveImpl: () => Promise<void>
     busy: () => undefined,
     approve,
     sendBack: async () => ({ ok: true }),
+    decline: async () => ({ ok: true }),
   };
   return { adapter, approve };
 }
@@ -150,5 +151,108 @@ describe('decision applier', () => {
     expect(sendSessionTurn).toHaveBeenCalledTimes(1);
     expect(sendSessionTurn).toHaveBeenCalledWith('sess', STAGE_NUDGE);
     expect(approve).not.toHaveBeenCalled();
+  });
+
+  it('sends queued verdicts one per idle author, in the order given', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter } = fakeAdapter();
+    let busy = true;
+    const sendBack = vi.fn(async () => { busy = true; return { ok: true as const }; });
+    const ask = vi.fn(async () => { busy = true; return { ok: true as const }; });
+    const applier = applierFor(store, { ...adapter, busy: () => (busy ? 'busy' : undefined), sendBack, ask });
+    store.save({ ...key, items: [item('a', 1), item('b', 2)] }, 0);
+    decide(store, key, 'a', 'reject', 1);
+    const seq = store.current(key)!;
+    expect(store.decide({ itemId: seq.items[1]!.id, verdict: 'ask', version: seq.version, note: 'why?' }, 2).ok).toBe(true);
+
+    await applier.sweep(10);
+    expect(sendBack).not.toHaveBeenCalled();
+    busy = false;
+    await applier.sweep(20);
+    expect(sendBack).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'Decision 1 "a title" rejected: no');
+    expect(ask).not.toHaveBeenCalled();
+    busy = false;
+    await applier.sweep(30);
+    expect(ask).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.stringContaining('Question on decision 2 "b title"'));
+    expect(store.verdicts(seq.id).filter((v) => v.verdict !== 'accept').every((v) => v.sentAt !== undefined)).toBe(true);
+  });
+
+  it('takes back a queued verdict that cannot be sent, so the next one goes', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter } = fakeAdapter();
+    const sendBack = vi.fn(async () => ({ ok: false as const, reason: 'no transcript' }));
+    const ask = vi.fn(async () => ({ ok: true as const }));
+    const log = vi.fn();
+    const applier = applierFor(store, { ...adapter, sendBack, ask }, { log });
+    store.save({ ...key, items: [item('a', 1), item('b', 2)] }, 0);
+    decide(store, key, 'a', 'reject', 1);
+    const seq = store.current(key)!;
+    store.decide({ itemId: seq.items[1]!.id, verdict: 'ask', version: seq.version, note: 'why?' }, 2);
+
+    await applier.sweep(10);
+    expect(store.current(key)!.items[0]!.state).toBe('open');
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('no transcript'));
+    await applier.sweep(20);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops a decline when the draft moved past the version it was given on', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter } = fakeAdapter();
+    const decline = vi.fn(async () => ({ ok: true as const }));
+    const applier = applierFor(store, { ...adapter, decline });
+    const seq = store.save({ ...key, items: [item('a', 1)] }, 0);
+    store.decline(seq.id, seq.version, 'not this', 1000);
+    store.save({ ...key, items: [item('a', 1)] }, 2000);
+
+    await applier.sweep(10_000);
+    expect(decline).not.toHaveBeenCalled();
+    expect(store.current(key)!.resolvedAt).toBeUndefined();
+    expect(store.dueDeclines(20_000)).toEqual([]);
+  });
+
+  it('keeps the sequence open for a Retry that withdrew the declined draft', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter } = fakeAdapter();
+    const decline = vi.fn(async () => ({ ok: true as const }));
+    const applier = applierFor(store, { ...adapter, live: () => undefined, waiting: () => true, decline });
+    const seq = store.save({ ...key, items: [item('a', 1)] }, 0);
+    store.decline(seq.id, seq.version, 'not this', 1000);
+
+    await applier.sweep(10_000);
+    expect(decline).not.toHaveBeenCalled();
+    expect(store.current(key)!.resolvedAt).toBeUndefined();
+    expect(store.declined(seq.id)).toBe(false);
+  });
+
+  it('tells a controller of a decline whose gate a typed message cleared, and closes the sequence', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter } = fakeAdapter();
+    const declineWithdrawn = vi.fn(async () => ({ ok: true as const }));
+    const applier = applierFor(store, { ...adapter, live: () => undefined, waiting: () => true, declineWithdrawn });
+    const seq = store.save({ ...key, items: [item('a', 1)] }, 0);
+    store.decline(seq.id, seq.version, 'not this', 1000);
+
+    await applier.sweep(10_000);
+    expect(declineWithdrawn).toHaveBeenCalledWith(expect.anything(), 'not this');
+    expect(store.current(key)!.resolvedAt).toBeDefined();
+  });
+
+  it('applies a decline past its undo window, unless the author is busy', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter } = fakeAdapter();
+    let busy = true;
+    const decline = vi.fn(async () => ({ ok: true as const }));
+    const applier = applierFor(store, { ...adapter, busy: () => (busy ? 'busy' : undefined), decline });
+    const seq = store.save({ ...key, items: [item('a', 1)] }, 0);
+    expect(store.decline(seq.id, seq.version, 'not this', 1000).ok).toBe(true);
+
+    await applier.sweep(5000);
+    await applier.sweep(7000);
+    expect(decline).not.toHaveBeenCalled();
+    busy = false;
+    await applier.sweep(7000);
+    expect(decline).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'not this');
+    expect(store.current(key)!.resolvedAt).toBeDefined();
   });
 });

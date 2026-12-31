@@ -113,6 +113,12 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
         // A refusal is an answer, not an error: the session opens its conversation with the triggers.
         return engine.requestSelfApproval(a.jobId as string, a.stepId as string, a.version as number);
       },
+      answer_decision: async (a) => {
+        const stepId = typeof a.stepId === 'string' ? a.stepId : undefined;
+        checkWorkLaunch(caller, a.jobId as string, stepId);
+        decisions.answer({ jobId: a.jobId as string, stepId, itemId: a.itemId as string, text: a.text });
+        return { ok: true };
+      },
       query_project_map: async (a) => {
         checkWorkLaunch(caller, a.jobId as string, a.stepId as string);
         return engine.queryProjectMap(a.jobId as string, a.stepId as string, a);

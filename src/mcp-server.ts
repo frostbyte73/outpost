@@ -285,6 +285,21 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
     },
   },
   {
+    name: 'answer_decision',
+    description: 'Answer the question the user asked about one decision of your draft, in that decision\'s thread. '
+      + 'If the answer changes the draft, resubmit the draft as well, naming the decision in changed[].',
+    inputSchema: {
+      type: 'object',
+      required: ['jobId', 'itemId', 'text'],
+      properties: {
+        jobId: { type: 'string' },
+        stepId: { type: 'string', description: 'Absent for a plan.' },
+        itemId: { type: 'string', description: 'The itemId the question named.' },
+        text: { type: 'string' },
+      },
+    },
+  },
+  {
     name: 'query_project_map',
     description: 'Read the project map of a project-planning step: your newest draft over the folder\'s newest approved '
       + 'copy. Ask for what you need rather than reading map.json whole. query: "summary" (counts, milestones, concern '

@@ -2380,6 +2380,14 @@ export class WorkEngine {
     return denyDraftImpl(this.draftHost(), jobId, stepId, draftId, reason);
   }
 
+  declineAuthorDraft(jobId: string, stepId: string, reason: string): void {
+    const step = this.opts.queue.get(jobId)?.steps.find((s) => s.id === stepId);
+    if (step?.type !== 'action' || isTerminalStep(step) || !step.authorDraft) return;
+    this.declineStep(jobId, stepId, reason);
+    this.opts.journalStore?.append({ action: this.opts.queue.get(jobId)?.orchestratorAction ?? 'meta.orchestrate', jobId, stepId, outcome: 'declined', lesson: `${step.action} was run here and the user declined its draft: ${reason}` });
+    if (step.sessionId) void this.closeSessions([step.sessionId]);
+  }
+
   // Terminal, but NOT a failure: no `.failure`, no journal entry against the action, and
   // the job is not dragged toward `failed`. The step-review sees the reason and re-plans.
   private declineStep(jobId: string, stepId: string, reason: string): void {
