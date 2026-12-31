@@ -5,7 +5,7 @@ import { decideApproval } from '../../app-bridge.js';
 import { isDesktop } from '../../layout/index.js';
 import { approvals } from '../../state/approvals.js';
 import { sessions } from '../../state/sessions.js';
-import { formatApprovalCountdown, confirmSuggestion } from '../approvals-mobile.js';
+import { approvalDeadline, formatApprovalCountdown, confirmSuggestion } from '../approvals-mobile.js';
 
 // Same dispatch the feed's toolTileHtml uses — approval cards render the
 // pending tool the exact way it would land in the transcript once approved.
@@ -63,7 +63,7 @@ function toolTileForApproval(a) {
 // approval carries a `suggestion`, regardless of layout. The countdown
 // ticker itself (approvals-mobile.js's initApprovalsMobile) is already
 // running unconditionally and drives ANY `[data-countdown]` inside a
-// `.approval-card[data-enqueued-at]` it finds in the document — no extra
+// `.approval-card[data-expires-at]` it finds in the document — no extra
 // wiring needed here beyond emitting the matching markup.
 export function inlineApprovalCardHtml(a, opts = {}) {
   if (a.tool === 'ask_user') return askApprovalCardHtml(a);
@@ -73,9 +73,9 @@ export function inlineApprovalCardHtml(a, opts = {}) {
     : '';
   const tile = toolTileForApproval(a);
   const mobile = !isDesktop();
-  const enqueuedAt = a.enqueuedAt || Date.now();
+  const deadline = approvalDeadline(a);
   const countdownChip = mobile
-    ? `<span class="approval-banner-meta" data-countdown>${escapeHtml(formatApprovalCountdown(enqueuedAt))}</span>`
+    ? `<span class="approval-banner-meta" data-countdown>${escapeHtml(formatApprovalCountdown(deadline))}</span>`
     : '';
   const chosenScope = suggestionScopeChoice.get(a.approvalId) ?? 'project';
   const scopeOption = (value, label) =>
@@ -102,7 +102,7 @@ export function inlineApprovalCardHtml(a, opts = {}) {
   const rejectDraft = getRejectDraft(a.approvalId);
   return (
     `<div class="approval-card sv-approval-card${agentType ? ' sv-approval-card-subagent' : ''}"` +
-      ` data-approval-id="${escapeHtml(a.approvalId)}"${mobile ? ` data-enqueued-at="${enqueuedAt}"` : ''}>` +
+      ` data-approval-id="${escapeHtml(a.approvalId)}"${mobile ? ` data-expires-at="${deadline}"` : ''}>` +
       `<div class="approval-banner"><span class="approval-banner-label">Approval needed</span>${agentChip}${countdownChip}</div>` +
       restoredNoteHtml(a) +
       tile +

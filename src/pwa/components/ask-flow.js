@@ -7,8 +7,8 @@
 //   - askMsgHtml + askAnsweredHtml + parseAskAnswer: answered-state renderers
 //   - applyAskTranscriptMessage: disk-replay adapter — pushes ask entries into a sink
 //
-// The approvals-mobile module owns formatApprovalCountdown and decideApproval;
-// those come in via init.
+// The approvals-mobile module owns approvalDeadline, formatApprovalCountdown and
+// decideApproval; those come in via init.
 
 import { sessions } from '../state/sessions.js';
 import { approvals } from '../state/approvals.js';
@@ -17,6 +17,7 @@ import { compactWs } from './tool-use-tile.js';
 import { askApprovalCardHtml as sharedAskApprovalCardHtml, buildAskAnswerWire } from './ask-card.js';
 
 let _deps = {
+  approvalDeadline: () => 0,
   formatApprovalCountdown: () => '',
   decideApproval: () => {},
 };
@@ -74,7 +75,7 @@ export function submitAskAnswer(approval, picks, replyText, sessionId = null) {
 }
 
 export function askApprovalCardHtml(a) {
-  return sharedAskApprovalCardHtml(a, { formatCountdown: _deps.formatApprovalCountdown });
+  return sharedAskApprovalCardHtml(a, { formatCountdown: _deps.formatApprovalCountdown, deadline: _deps.approvalDeadline(a) });
 }
 
 // Disk-replay path: convert a persisted `ask` message into an inline ask entry

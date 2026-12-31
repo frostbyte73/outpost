@@ -71,7 +71,7 @@ export function approvalCardHtml(a) {
       ? `<div class="tool-summary tool-summary-code"><code>${escapeHtml(f.body)}</code></div>`
       : `<div class="tool-summary">${escapeHtml(f.body)}</div>`
     : '';
-  const enqueuedAt = a.enqueuedAt || Date.now();
+  const deadline = approvalDeadline(a);
   // Subagent approvals get a "via <agentType>" chip in the banner so a burst
   // from multiple concurrent subagents stays visually distinct in the parent
   // feed — matches inlineApprovalCardHtml's treatment in the desktop session-
@@ -83,11 +83,11 @@ export function approvalCardHtml(a) {
     : '';
   const subagentCls = agentType ? ' sv-approval-card-subagent' : '';
   return (
-    `<div class="${cls}${subagentCls}"${idAttr} data-approval-id="${escapeHtml(a.approvalId)}" data-enqueued-at="${enqueuedAt}">` +
+    `<div class="${cls}${subagentCls}"${idAttr} data-approval-id="${escapeHtml(a.approvalId)}" data-expires-at="${deadline}">` +
       `<div class="approval-banner">` +
         `<span class="approval-banner-label">Approval needed</span>` +
         agentChip +
-        `<span class="approval-banner-meta" data-countdown>${escapeHtml(formatApprovalCountdown(enqueuedAt))}</span>` +
+        `<span class="approval-banner-meta" data-countdown>${escapeHtml(formatApprovalCountdown(deadline))}</span>` +
       `</div>` +
       restoredNoteHtml(a) +
       `<span class="tool-label">${escapeHtml(f.label)}${chev}</span>` +
@@ -236,12 +236,17 @@ export async function alwaysAllowAndApprove(approvalId, toolName, toolInput) {
   decideApproval(approvalId, 'allow', undefined, backendId);
 }
 
-// Approval countdown — "8m left" / "45s left" / "expired". Reads the timeout
-// from /api/info (with a 10-min fallback for the brief window before info
-// loads).
-export function formatApprovalCountdown(enqueuedAt) {
+// The daemon's expiresAt is the earlier of its own timeout and the host gate's; a payload
+// from an older daemon falls back to the /api/info timeout (10 min before info loads).
+export function approvalDeadline(a) {
+  if (Number.isFinite(a.expiresAt)) return a.expiresAt;
   const timeoutMs = usage.get().daemonInfo?.approvalTimeoutMs ?? 10 * 60 * 1000;
-  const remaining = enqueuedAt + timeoutMs - Date.now();
+  return (a.enqueuedAt || Date.now()) + timeoutMs;
+}
+
+// "8m left" / "45s left" / "expired".
+export function formatApprovalCountdown(deadline) {
+  const remaining = deadline - Date.now();
   if (remaining <= 0) return 'expired';
   if (remaining < 60_000) return `${Math.ceil(remaining / 1000)}s left`;
   return `${Math.ceil(remaining / 60_000)}m left`;
@@ -252,14 +257,13 @@ export function formatApprovalCountdown(enqueuedAt) {
 // the adaptive scheduler to upgrade to a 1s tick.
 function tickApprovalCountdowns() {
   let anyUrgent = false;
-  for (const card of document.querySelectorAll('.approval-card[data-enqueued-at]')) {
-    const enqueuedAt = Number(card.dataset.enqueuedAt) || 0;
-    if (!enqueuedAt) continue;
+  for (const card of document.querySelectorAll('.approval-card[data-expires-at]')) {
+    const deadline = Number(card.dataset.expiresAt) || 0;
+    if (!deadline) continue;
     const meta = card.querySelector('[data-countdown]');
     if (!meta) continue;
-    meta.textContent = formatApprovalCountdown(enqueuedAt);
-    const timeoutMs = usage.get().daemonInfo?.approvalTimeoutMs ?? 10 * 60 * 1000;
-    const remaining = enqueuedAt + timeoutMs - Date.now();
+    meta.textContent = formatApprovalCountdown(deadline);
+    const remaining = deadline - Date.now();
     if (remaining > 0 && remaining < 60_000) anyUrgent = true;
     meta.classList.toggle('approval-banner-meta-urgent', remaining > 0 && remaining < 60_000);
     meta.classList.toggle('approval-banner-meta-expired', remaining <= 0);

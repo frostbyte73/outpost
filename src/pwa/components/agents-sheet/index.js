@@ -422,6 +422,7 @@ function agentEntryHtml(entry, isLast, ctx, sessionId) {
       toolInput: entry.toolInput,
       summary: '',
       enqueuedAt: entry.enqueuedAt,
+      expiresAt: pending?.expiresAt,
       restored: entry.restored || pending?.restored,
       sessionId,
       suggestion: pending?.suggestion ?? null,

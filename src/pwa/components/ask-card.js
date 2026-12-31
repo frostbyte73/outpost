@@ -9,8 +9,8 @@
 // doesn't wipe what the user has typed or selected.
 //
 // The caller supplies `submitAnswer(approval, picks, replyText)` and
-// `formatCountdown(enqueuedAt)`, since the legacy path decorates approvals with its
-// own countdown helper and the session-view path uses its own decide bridge.
+// `formatCountdown(deadline)` with the card's `deadline`, since the legacy path decorates
+// approvals with its own countdown helper and the session-view path uses its own decide bridge.
 
 import { approvals } from '../state/approvals.js';
 import { escapeHtml } from '../util.js';
@@ -21,15 +21,14 @@ export function restoredNoteHtml(a) {
   return `<div class="approval-restored-note">Interrupted by a daemon restart — ${after}</div>`;
 }
 
-export function askApprovalCardHtml(a, { formatCountdown } = {}) {
+export function askApprovalCardHtml(a, { formatCountdown, deadline } = {}) {
   const questions = Array.isArray(a.toolInput?.questions) ? a.toolInput.questions : [];
   const draft = approvals.getAskDraft(a.approvalId);
   const blocks = questions.map((q, qi) => askQuestionBlockHtml(q, qi, draft.picks[qi] || [])).join('');
   const armed = isArmed(draft);
-  const enqueuedAt = a.enqueuedAt || 0;
-  const countdown = formatCountdown ? formatCountdown(enqueuedAt) : '';
+  const countdown = formatCountdown && deadline ? formatCountdown(deadline) : '';
   return (
-    `<div class="msg tool_use approval-card approval-card-ask" data-approval-id="${escapeHtml(a.approvalId)}" data-enqueued-at="${enqueuedAt}">` +
+    `<div class="msg tool_use approval-card approval-card-ask" data-approval-id="${escapeHtml(a.approvalId)}"${countdown ? ` data-expires-at="${deadline}"` : ''}>` +
       `<div class="approval-banner">` +
         `<span class="approval-banner-label">Question</span>` +
         (countdown ? `<span class="approval-banner-meta" data-countdown>${escapeHtml(countdown)}</span>` : '') +

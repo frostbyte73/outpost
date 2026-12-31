@@ -91,6 +91,7 @@ import {
 } from './components/ask-flow.js';
 import {
   initApprovalsMobile,
+  approvalDeadline,
   formatApprovalCountdown,
   showApprovalToast,
   flushPendingDecides,
@@ -1015,7 +1016,7 @@ initApprovalsMobile({
   showStatusToast,
   renderSession,
 });
-initAskFlow({ formatApprovalCountdown, decideApproval });
+initAskFlow({ approvalDeadline, formatApprovalCountdown, decideApproval });
 initCwdPicker({
   appState: state,
   openSession,
