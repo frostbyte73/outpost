@@ -32,6 +32,8 @@ After merging work into the installed checkout, `launchctl kickstart -k gui/$UID
 
 Each checkout has its own gitignored `config/allowlist.json`, so allowlist rules added in a worktree don't leak into your real install. The permission groups live in the runtime dir's `outpost.db`, which is why the worktree daemon above gets its own `OUTPOST_RUNTIME_DIR`.
 
+`OUTPOST_HOST_FAKE_RUNTIME=<absolute dir>` makes the session host run every `claude` session on the scripted fake in `src/runtime/fake/runtime.ts`, which opens one gate and one outpost MCP call and never runs a tool. It exists for `tests/unit/host-sigkill.test.ts`; never set it on a real host. The host refuses to start when the value isn't an existing absolute directory.
+
 ## Architecture
 
 Backend is clustered by concern under `src/`; nothing new goes at the root.

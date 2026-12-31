@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
+import { statSync } from 'node:fs';
 import type { Server as HttpServer } from 'node:http';
 import { createServer, type Server, type Socket } from 'node:net';
+import { isAbsolute } from 'node:path';
 import { isRuntimeId } from '../runtime/types.js';
 import { startMcpEndpoint } from './mcp-endpoint.js';
 import { Outbox } from './outbox.js';
@@ -29,6 +31,7 @@ export async function hostServices(
   runtimeDir: string,
   warn: (event: string, fields: Record<string, unknown>) => void,
 ): Promise<HostServices & { mcp: HttpServer }> {
+  const fakeDir = fakeRuntimeDir(process.env.OUTPOST_HOST_FAKE_RUNTIME, warn);
   const outbox = new Outbox(warn);
   let relay: Relay | undefined;
   let sessions: HostSessions | undefined;
@@ -36,12 +39,23 @@ export async function hostServices(
   const mcp = await startMcpEndpoint({
     owner: (c) => sessions!.ownerForCredential(c), call: (o, t, a) => relay!.mcpCall(o, t, a), warn,
   });
-  const runtimes = new HostRuntimes(runtimeDir, () => relay!, mcp.url, hostPaths(runtimeDir).hookSockPath);
+  const runtimes = new HostRuntimes(runtimeDir, () => relay!, mcp.url, hostPaths(runtimeDir).hookSockPath, fakeDir);
   sessions = new HostSessions(outbox, runtimes, warn, () => relay!);
   relay = new Relay(outbox, (id) => sessions!.owner(id), warn, (id) => sessions!.gateBudgetMs(id), (id) => sessions!.turnSettled(id));
   // A timer doesn't advance while the machine sleeps, so the wall clock is checked too
   setInterval(() => relay!.sweep(), 10_000).unref();
   return { outbox, relay, sessions, mcp: mcp.server };
+}
+
+// Test-only: every claude session runs the scripted fake, so a bad value stops the host rather than running real sessions
+function fakeRuntimeDir(dir: string | undefined, warn: (event: string, fields: Record<string, unknown>) => void): string | undefined {
+  if (!dir) return undefined;
+  if (!isAbsolute(dir) || !statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
+    warn('fake_runtime_invalid', { dir });
+    throw new Error(`OUTPOST_HOST_FAKE_RUNTIME must be an existing absolute directory, got ${dir}`);
+  }
+  warn('fake_runtime_enabled', { dir });
+  return dir;
 }
 
 // One daemon is attached at a time; a newer auth closes the older connection

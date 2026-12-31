@@ -24,7 +24,7 @@ export interface ClaudeRuntimeOpts {
   transcripts: TranscriptReader;
 }
 
-const CAPABILITIES: RuntimeCapabilities = {
+export const CAPABILITIES: RuntimeCapabilities = {
   sessions: { supportsResume: true },
   streaming: { streamsAssistantText: true },
   tools: { supportsMcpTools: true, gatesMcpTools: true, gatesFileChanges: true, gatesAllCalls: true },

@@ -9,6 +9,7 @@ import { codexVersion, resolveCodexBin } from '../runtime/codex/bin.js';
 import { CodexRuntime } from '../runtime/codex/runtime.js';
 import { cursorVersion, resolveCursorBin } from '../runtime/cursor/bin.js';
 import { CursorRuntime } from '../runtime/cursor/runtime.js';
+import { FakeRuntime } from '../runtime/fake/runtime.js';
 import { JsonlTranscripts } from '../runtime/jsonl-transcripts.js';
 import type { AgentRuntime, RuntimeHost, RuntimeId } from '../runtime/types.js';
 import type { BootValues } from './protocol.js';
@@ -29,6 +30,7 @@ export class HostRuntimes {
     private readonly host: () => RuntimeHost,
     private readonly mcpUrl: string,
     private readonly hookSock: string,
+    private readonly fakeDir?: string,
   ) {}
 
   get(id: RuntimeId, boot: BootValues, acpAgent?: AcpAgentConfig): AgentRuntime {
@@ -42,6 +44,7 @@ export class HostRuntimes {
   }
 
   private build(id: RuntimeId, boot: BootValues, acpAgent?: AcpAgentConfig): AgentRuntime {
+    if (id === 'claude' && this.fakeDir) return new FakeRuntime({ host: this.host, mcpUrl: this.mcpUrl, dir: this.fakeDir });
     // Each runtime adds the session's X-Outpost-Launch, so no agent holds a daemon boot's secret for MCP
     const daemonMcp = { outpost: { type: 'http' as const, url: this.mcpUrl, headers: {} } };
     const mcpServers = () => mergeMcpServers(daemonMcp);

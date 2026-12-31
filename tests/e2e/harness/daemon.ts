@@ -76,6 +76,8 @@ export interface StartDaemonOpts {
   localhostOnly?: boolean;
   // Boot on an existing runtime dir (a restart) instead of a fresh temp one.
   runtimeDir?: string;
+  // Every stdout and stderr chunk of each launch, from spawn on.
+  onOutput?: (chunk: string) => void;
 }
 
 export interface DaemonHandle {
@@ -240,6 +242,11 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
   const launch = async (): Promise<ChildProcess> => {
     // The daemon itself, not npx: a SIGKILL has to land on it, and npx can't relay one.
     const child = spawn(process.execPath, ['--import', 'tsx', 'src/daemon.ts'], { cwd: REPO_ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    if (opts.onOutput) {
+      const sink = opts.onOutput;
+      child.stdout?.on('data', (c: Buffer) => sink(c.toString()));
+      child.stderr?.on('data', (c: Buffer | string) => sink(c.toString()));
+    }
     const stderrBuf = { value: '' };
     child.stderr?.setEncoding('utf8');
     child.stderr?.on('data', (c: string) => {
