@@ -1,5 +1,6 @@
 import type { RuleKind } from './allowlist.js';
 import { MCP_WRITE_TOOLS } from './tool-classify.js';
+import { COMMAND_WRAPPERS } from './inline-code.js';
 import { fromRuleSpelling, isMcpTool, legacyMcpSpelling, ruleSpelling } from '../runtime/tools.js';
 
 // This module is a heuristic net over a sound core (WRITE_PROBES compiled against the
@@ -816,10 +817,6 @@ const GH_API_WRITE_LONG_FLAGS: readonly string[] = ['--field', '--raw-field', '-
 // Short forms stay case-sensitive: `-f` and `-F`, `-t` and `-T`, `-o` and `-O` are different
 // flags, and `pull`'s own `gh api` rule names `-t`/`--template`.
 const GH_API_WRITE_SHORT_FLAGS: readonly string[] = ['-f'];
-
-const COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
-  'env', 'xargs', 'nohup', 'time', 'sudo', 'command',
-]);
 
 function unquote(token: string): string {
   const m = /^(["'])(.*)\1$/.exec(token);

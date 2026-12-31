@@ -4,6 +4,8 @@
 // reviewable by a human reading this file, not inferred at runtime.
 
 import { splitShellClauses } from './shell-split.js';
+import { clauseArgv } from './shell-safety.js';
+import { hiddenExternal, type WriteCheck } from './inline-code.js';
 import { canonicalToolName, isMcpTool, legacyMcpSpelling } from '../runtime/tools.js';
 
 export type ToolEffect = 'read' | 'local-write' | 'external-write' | 'interpreter' | 'unknown';
@@ -438,7 +440,33 @@ export function bareBuiltinOf(text: string): string {
   return BARE_WORD.test(tok) ? tok : '';
 }
 
-function classifyClause(text: string): ToolVerdict {
+// Past this many wrappers deep a command keeps its outer verdict
+const MAX_DEPTH = 4;
+const LEADING_ASSIGNMENT = /^\s*[A-Za-z_][A-Za-z0-9_]*=/;
+
+function classifyClause(text: string, depth = 0): ToolVerdict {
+  return escalate(baseVerdict(text), clauseArgv(text), depth, LEADING_ASSIGNMENT.test(text));
+}
+
+// A hidden write only ever raises a verdict to external-write; nothing found leaves `base` standing
+function escalate(base: ToolVerdict, argv: string[], depth: number, assigned = false): ToolVerdict {
+  if (base.effect === 'external-write' || depth >= MAX_DEPTH) return base;
+  const check = writeCheckAt(depth + 1);
+  // The table read a leading NAME=value as the program, and clauseArgv has dropped the safe ones
+  const hit = assigned ? check.argv(argv) : hiddenExternal(argv, check);
+  return hit ? { effect: 'external-write', reason: hit } : base;
+}
+
+// An argv stays an array: joined and split again, a multi-word argument like a -c script falls apart
+function writeCheckAt(depth: number): WriteCheck {
+  const reason = (v: ToolVerdict) => (v.effect === 'external-write' ? v.reason : undefined);
+  return {
+    command: (script) => reason(classifyBashCommand(script, depth)),
+    argv: (argv) => (argv.length ? reason(escalate(baseVerdict(argv.join(' ')), argv, depth)) : undefined),
+  };
+}
+
+function baseVerdict(text: string): ToolVerdict {
   const toks = text.trim().split(/\s+/);
   const binary = binaryOf(text);
 
@@ -491,15 +519,15 @@ const EFFECT_SEVERITY: Record<ToolEffect, number> = {
   'external-write': 4,
 };
 
-export function classifyBashCommand(command: string): ToolVerdict {
+export function classifyBashCommand(command: string, depth = 0): ToolVerdict {
   const clauses = splitShellClauses(command);
   if (!clauses || clauses.length === 0) {
     return { effect: 'unknown', reason: 'command could not be split into clauses' };
   }
 
-  let worst = classifyClause(clauses[0]!.text);
+  let worst = classifyClause(clauses[0]!.text, depth);
   for (const clause of clauses.slice(1)) {
-    const verdict = classifyClause(clause.text);
+    const verdict = classifyClause(clause.text, depth);
     if (EFFECT_SEVERITY[verdict.effect] > EFFECT_SEVERITY[worst.effect]) worst = verdict;
   }
   return worst;
