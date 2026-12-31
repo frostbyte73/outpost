@@ -64,6 +64,18 @@ describe('decision applier', () => {
     expect(store.current(key)!.resolvedAt).toBeDefined();
   });
 
+  it('does not apply a revision whose items all carried their accepts over until the user accepts at that version', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter, approve } = fakeAdapter();
+    const applier = applierFor(store, adapter);
+    store.save({ ...key, items: [item('a', 1)] }, 0);
+    decide(store, key, 'a', 'accept', 1000);
+    store.save({ ...key, items: [{ ...item('a', 1), state: 'accepted' }] }, 2000);
+
+    await applier.sweep(20000);
+    expect(approve).not.toHaveBeenCalled();
+  });
+
   it('undoing an accept that followed a reject leaves the item rejected', () => {
     const store = new DecisionStore(openScratchDb());
     store.save({ ...key, items: [item('a', 1)] }, 0);

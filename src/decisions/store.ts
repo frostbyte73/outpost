@@ -178,12 +178,14 @@ export class DecisionStore {
     this.db.write((tx) => undoLast(tx, itemId, randomUUID(), itemNow(tx, itemId), 'session', now, note));
   }
 
-  // Every non-dropped item accepted, and more than the undo window since the newest event; id narrows it to one
+  // All non-dropped items accepted, a user accept at this version so no revision applies unseen, and past the undo window
   due(now = Date.now(), id?: string): SequenceWithItems[] {
     const rows = this.db.all<Row>(
       `SELECT s.* FROM decision_sequence s WHERE s.resolved_at IS NULL${id === undefined ? '' : ' AND s.id = ?'}
          AND EXISTS (SELECT 1 FROM decision_item i WHERE i.sequence_id = s.id AND i.state <> 'dropped')
          AND NOT EXISTS (SELECT 1 FROM decision_item i WHERE i.sequence_id = s.id AND i.state NOT IN ('accepted', 'reworded', 'dropped'))
+         AND EXISTS (SELECT 1 FROM decision_verdict v WHERE v.sequence_id = s.id AND v.by = 'user' AND v.verdict = 'accept'
+           AND v.sequence_version = s.version)
        ORDER BY s.rowid`,
       id === undefined ? [] : [id],
     );
