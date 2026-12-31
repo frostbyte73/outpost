@@ -21,6 +21,9 @@ import type {
 // Absent on the exit event means the subprocess died on its own → a real crash.
 export type SessionCloseReason = 'idle' | 'archived' | 'reauth' | 'shutdown' | 'runtime-switch';
 
+// A host session arrives over host.sock under the host secret, and the host asserts only a session's current incarnation
+export type WorkCaller = { credential?: string } | { hostSession: string };
+
 const IDLE_TIMEOUT_MS = 15 * 60 * 1000;
 // Replay window sized to survive iOS backgrounding the PWA.
 const DEFAULT_EVENT_LOG_MAX_AGE_MS = 10 * 60 * 1000;
@@ -486,9 +489,12 @@ export class SessionManager {
     return this.switching.get(sessionId);
   }
 
-  acceptsWorkSubmission(sessionId: string, credential: string | undefined): boolean {
+  acceptsWorkSubmission(sessionId: string, caller: WorkCaller): boolean {
     if (this.switching.has(sessionId)) return false;
-    return credential !== undefined && this.active.get(sessionId)?.launchCredential === credential;
+    const s = this.active.get(sessionId);
+    if (!s) return false;
+    if ('hostSession' in caller) return caller.hostSession === sessionId;
+    return caller.credential !== undefined && s.launchCredential === caller.credential;
   }
 
   async submitWork<T>(sessionId: string, submit: () => Promise<T>): Promise<T> {

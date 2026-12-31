@@ -180,7 +180,7 @@ it('continues one transcript across a cold runtime switch and a return to Claude
   const first = reopen();
   first.manager.sendOrResume('chat-1', cwd, { text: 'First prompt' });
   await first.manager.switchRuntime('chat-1', 'codex', 'chat-1', () => {});
-  expect(first.manager.acceptsWorkSubmission('chat-1', launches[0]!.opts.launchCredential)).toBe(false);
+  expect(first.manager.acceptsWorkSubmission('chat-1', { credential: launches[0]!.opts.launchCredential })).toBe(false);
 
   const resumed = reopen();
   resumed.manager.attach('chat-1', fakeWs(), { runtime: 'claude' });
@@ -199,7 +199,7 @@ it('continues one transcript across a cold runtime switch and a return to Claude
   launches[1]!.callbacks.onExit(1);
   expect(launches[1]!.opts.canStartTool?.()).toBe(false);
   expect(resumed.manager.isWorking('chat-1')).toBe(true);
-  expect(resumed.manager.acceptsWorkSubmission('chat-1', launches[2]!.opts.launchCredential)).toBe(true);
+  expect(resumed.manager.acceptsWorkSubmission('chat-1', { credential: launches[2]!.opts.launchCredential })).toBe(true);
   expect(launches[2]!.opts.transcriptId).not.toBe('chat-1');
   expect(sent[1]?.block).toContain('Second prompt');
   expect(resumed.store.readItems('chat-1').map((item) => 'text' in item && item.text))

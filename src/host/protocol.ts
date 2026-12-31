@@ -4,7 +4,9 @@ import type {
   CanonicalEvent, FirstTurnSeed, GateRequest, PermissionMode, RuntimeId, SessionModel, UsageUpdate,
 } from '../runtime/types.js';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
+// The daemon also speaks N-1, so a host started before an upgrade keeps its sessions
+export const PROTOCOLS = [PROTOCOL, PROTOCOL - 1];
 export const MAX_FRAME = 16 * 1024 * 1024;
 
 // What a daemon boot hands every runtime it builds; a host outlives boots, so each spawn carries them.
@@ -61,6 +63,7 @@ export type ServerFrame =
   | { t: 'ack'; session_id: string; seq: number }
   | { t: 'tools_held'; session_id: string; held: boolean }
   | { t: 'rpc_result'; call_id: string; result: unknown }
+  | { t: 'mcp_result'; call_id: string; result?: unknown; error?: string }
   | { t: 'decide'; gate_id: string; allow: boolean; reason?: string }
   | { t: 'hook'; call_id: string; runtime: HookRuntime; daemon_auth: string; session_id?: string; body: string };
 
@@ -87,9 +90,13 @@ export interface EventFrame { t: 'event'; session_id: string; seq: number; at: s
 export interface GateFrame { t: 'gate'; gate_id: string; req: GateRequest; opened_at: string; expires_at: string }
 export type GateCloseReason = 'expired' | 'interrupted' | 'stopped';
 
-// Sent only to an attached daemon and never buffered; open gates are replayed from the relay instead.
+// An agent's outpost MCP call, held and replayed like a gate until answered or expired
+export interface McpFrame { t: 'mcp'; call_id: string; session_id: string; tool: string; args: Record<string, unknown>; expires_at: string }
+
+// Sent only to an attached daemon and never buffered; open gates and calls are replayed from the relay instead.
 export type LiveFrame =
   | GateFrame
+  | McpFrame
   | { t: 'gate_expired'; gate_id: string; session_id: string; reason: GateCloseReason }
   | { t: 'segment'; call_id: string; session_id: string; queued_seed?: FirstTurnSeed }
   | { t: 'hook_result'; call_id: string; body: string };

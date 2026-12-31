@@ -164,7 +164,11 @@ export class RemoteRuntimes implements HostHandler {
     // A decision for a gate the host no longer has
     for (const [id, g] of this.gates) if (g.decision && !open.has(id)) this.dropGate(id);
     // A gate of a session stopped above goes unanswered: the stop closes it
-    for (const f of replayed) if (this.sessions.has(f.req.sessionId) || this.aliases.has(f.req.sessionId)) void this.gate(f);
+    for (const f of replayed) if (this.owns(f.req.sessionId)) void this.gate(f);
+  }
+
+  owns(sessionId: string): boolean {
+    return this.sessions.has(sessionId) || this.aliases.has(sessionId);
   }
 
   onDetach(): void {

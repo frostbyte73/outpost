@@ -4,7 +4,7 @@ import { createConnection, type Socket } from 'node:net';
 import type { OutpostDb } from '../db/store.js';
 import { hostPaths, type HostPaths } from '../host/paths.js';
 import {
-  encodeFrame, frameStream, PROTOCOL, type EventFrame, type GateCloseReason, type HookRuntime, type HostFrame, type LiveFrame, type ServerFrame,
+  encodeFrame, frameStream, PROTOCOLS, type EventFrame, type GateCloseReason, type HookRuntime, type HostFrame, type LiveFrame, type McpFrame, type ServerFrame,
 } from '../host/protocol.js';
 import { hookDeny } from '../host/sessions.js';
 
@@ -23,6 +23,13 @@ export interface HostHandler {
   onLive(f: Extract<LiveFrame, { t: 'gate' | 'segment' }>): void;
   // `not_open`: the host answered a decide for a gate it no longer has
   onGateClosed(gateId: string, reason: GateCloseReason | 'not_open'): void;
+  onDetach(): void;
+}
+
+export interface McpHandler {
+  onFrame(f: McpFrame): void;
+  // After the session handler's, so a session the host lost is no longer owned
+  onReplayDone(): void;
   onDetach(): void;
 }
 
@@ -69,6 +76,7 @@ export class HostClient {
   private closed = false;
   private readonly logged = new Set<string>();
   private handler?: HostHandler;
+  private mcp?: McpHandler;
   private batch: EventFrame[] = [];
   private readonly hooks = new Map<string, { runtime: HookRuntime; resolve: (body: string) => void }>();
 
@@ -85,6 +93,10 @@ export class HostClient {
 
   bind(h: HostHandler): void {
     this.handler = h;
+  }
+
+  bindMcp(h: McpHandler): void {
+    this.mcp = h;
   }
 
   // False while detached or replaying, so the caller can queue or deny; throws FrameTooLarge whether attached or not
@@ -153,7 +165,7 @@ export class HostClient {
     let mismatch = false;
     s.on('connect', () => {
       connected = true;
-      s.write(encodeFrame({ t: 'auth', secret, boot: this.boot, protocols: [PROTOCOL] }));
+      s.write(encodeFrame({ t: 'auth', secret, boot: this.boot, protocols: PROTOCOLS }));
     });
     s.on('error', (e: NodeJS.ErrnoException) => {
       const code = e.code ?? e.message;
@@ -171,6 +183,7 @@ export class HostClient {
         for (const { runtime, resolve } of this.hooks.values()) resolve(hookDeny(runtime, 'Outpost session host detached.'));
         this.hooks.clear();
         this.handler?.onDetach();
+        this.mcp?.onDetach();
         if (!this.closed) this.log('detached from session host');
       }
       // A kick during the drain above may already have a connection under way
@@ -187,7 +200,7 @@ export class HostClient {
       this.drain();
       if (s.destroyed) return;
       if (f.t === 'hello') {
-        if (f.protocol !== PROTOCOL) {
+        if (!PROTOCOLS.includes(f.protocol)) {
           mismatch = true;
           this.mismatch(f.protocol);
           return void s.destroy();
@@ -205,8 +218,10 @@ export class HostClient {
         this.replayed = true;
         this.log('replay done');
         this.handler?.onReplayDone();
+        this.mcp?.onReplayDone();
         return;
       }
+      if (f.t === 'mcp') return this.mcp?.onFrame(f);
       if (f.t === 'gate' || f.t === 'segment') return this.handler?.onLive(f);
       if (f.t === 'gate_expired') return this.handler?.onGateClosed(f.gate_id, f.reason);
       if (f.t === 'error' && f.code === 'gate_not_open') return this.handler?.onGateClosed(f.ref, 'not_open');
@@ -267,7 +282,7 @@ export class HostClient {
   }
 
   private mismatch(protocol: number): void {
-    this.once('protocol', `session host speaks protocol ${protocol}; this daemon speaks ${PROTOCOL}. Restart the host; retrying every ${this.retryMs / 1000}s`);
+    this.once('protocol', `session host speaks protocol ${protocol}; this daemon speaks ${PROTOCOLS.join(' or ')}. Restart the host; retrying every ${this.retryMs / 1000}s`);
   }
 
   private once(key: string, msg: string): void {
