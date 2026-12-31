@@ -72,6 +72,11 @@ export class HostSessions {
     return [...this.table].filter(([, e]) => this.isLive(e)).map(([id]) => id);
   }
 
+  // Live sessions plus ended ones whose final events the daemon hasn't acked; a restart loses all of them
+  unsettledCount(): number {
+    return this.table.size;
+  }
+
   busyIds(): string[] {
     return [...this.table].filter(([, e]) => this.isLive(e) && e.busy).map(([id]) => id);
   }

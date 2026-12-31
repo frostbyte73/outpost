@@ -1,4 +1,5 @@
-import { homedir } from 'node:os';
+import { connect } from 'node:net';
+import { homedir, userInfo } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
@@ -72,6 +73,7 @@ import { StopHookTracker } from './storage/stop-hook-tracker.js';
 import { UsagePoller, type AccountUsageSnapshot } from './integrations/usage-poller.js';
 import { loadConfig } from './config.js';
 import { HostClient } from './host-client/client.js';
+import { hostPaths } from './host/paths.js';
 import { McpCalls } from './host-client/mcp-calls.js';
 import { CARD_LEAD_MS, RemoteRuntimes } from './host-client/remote-runtime.js';
 import { loadEnvFile } from './env-file.js';
@@ -156,8 +158,27 @@ const config = loadConfig();
 const RUNTIME_DIR = config.runtimeDir;
 mkdirSync(RUNTIME_DIR, { recursive: true });
 
+// The launchd host only ever serves ~/.outpost, so its agent counts for no other runtime dir; anywhere else (npm run host) it must already be listening
+const hostAgentInstalled = RUNTIME_DIR === join(homedir(), '.outpost')
+  && existsSync(join(homedir(), 'Library', 'LaunchAgents', `${process.env.OUTPOST_HOST_PLIST_LABEL ?? `local.outpost.host.${userInfo().username}`}.plist`));
+const SESSION_HOST = config.sessionHost && (hostAgentInstalled || await hostListening(hostPaths(RUNTIME_DIR).sockPath));
+console.log(`[daemon] sessions run ${SESSION_HOST ? 'in the session host' : config.sessionHost ? 'in-process (no session host installed or listening)' : 'in-process (OUTPOST_SESSION_HOST off)'}`);
+
+function hostListening(sockPath: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const s = connect(sockPath);
+    const done = (ok: boolean) => {
+      s.destroy();
+      resolve(ok);
+    };
+    s.setTimeout(300, () => done(false));
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
+}
+
 // PWA reads this via /api/info so the countdown UI matches the server's expiry deadline. Under the host it is the gate budget the host enforces.
-const APPROVAL_TIMEOUT_MS = config.sessionHost ? config.gateTimeoutS * 1000 : config.approvalTimeoutMs;
+const APPROVAL_TIMEOUT_MS = SESSION_HOST ? config.gateTimeoutS * 1000 : config.approvalTimeoutMs;
 const RUNTIME_LOG_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
@@ -357,7 +378,8 @@ async function main() {
   };
   const acpRuntimes = loadAcpAgents(acpAgentsPath).map(buildAcpRuntime);
   const runtimeLogDir = join(RUNTIME_DIR, 'runtime-logs');
-  const hostClient = config.sessionHost ? new HostClient({ runtimeDir: RUNTIME_DIR, db: store.db }) : undefined;
+  // Both agents start together at login, so a first attach that misses the host retries well inside a spawn's attach wait
+  const hostClient = SESSION_HOST ? new HostClient({ runtimeDir: RUNTIME_DIR, db: store.db, retryMs: 2000 }) : undefined;
   const remote = hostClient && new RemoteRuntimes({
     client: hostClient, host: () => runtimeHost!, actionBody: (n) => actionRegistry.getAction(n)?.body, nativeId: nativeIds.read, logDir: runtimeLogDir,
     boot: { daemon_auth: secret, hook_port: HOOK_PORT, daemon_host: daemonHost, approval_timeout_ms: APPROVAL_TIMEOUT_MS, claude_projects_root: projectsRoot },
@@ -411,7 +433,7 @@ async function main() {
     preapprovedFor: (sessionId) => engine.preapprovedRulesFor(sessionId),
   });
   // A card, restored ones included, must close before the host denies its gate, or an Approve could grant a call the host already timed out
-  const gateBudgetMs = config.sessionHost ? APPROVAL_TIMEOUT_MS - CARD_LEAD_MS : APPROVAL_TIMEOUT_MS;
+  const gateBudgetMs = SESSION_HOST ? APPROVAL_TIMEOUT_MS - CARD_LEAD_MS : APPROVAL_TIMEOUT_MS;
   const queue = new ApprovalQueue({ timeoutMs: gateBudgetMs, db: store.db });
   const modes = new ApprovalModeStore(permissionConfig);
   const recurrence = new RecurrenceTracker();
@@ -1435,7 +1457,7 @@ async function main() {
     scheduler.stop();
     usagePoller.stop();
     killScripts();
-    void (config.sessionHost ? Promise.resolve(0) : manager.closeAll('shutdown')).then(async (n) => {
+    void (SESSION_HOST ? Promise.resolve(0) : manager.closeAll('shutdown')).then(async (n) => {
       hostClient?.close();
       await store.backend.close().catch((err: Error) => console.warn(`[store] close failed: ${err.message}`));
       console.log(`[daemon] ${signal} — closed ${n} session(s), exiting`);
@@ -1552,11 +1574,12 @@ async function main() {
   }
 
   console.log(`[work] actions available: ${loadedActionCount}`);
-  // Under the session host, which sessions survived is only known at attach (onHostHello)
-  if (config.sessionHost) engine.reconcileBootState();
+  // Under the session host, survivors are only known at attach (onHostHello); a store that never attached ran in-process last boot
+  const hostOwnsSessions = SESSION_HOST && !!store.db.get('SELECT 1 FROM host_event_cursors LIMIT 1');
+  if (hostOwnsSessions) engine.reconcileBootState();
   else engine.reconcileInterruptedSteps();
   engine.reconcileStartDelays();
-  engine.reconcilePendingLaunches(config.sessionHost);
+  engine.reconcilePendingLaunches(hostOwnsSessions);
   void engine.tick();
   // Last, so the attach's adoption and reconcile see a fully loaded engine and the run ledger watching
   hostClient?.start();

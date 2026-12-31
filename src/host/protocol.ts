@@ -7,6 +7,8 @@ import type {
 export const PROTOCOL = 3;
 // The daemon also speaks N-1, so a host started before an upgrade keeps its sessions
 export const PROTOCOLS = [PROTOCOL, PROTOCOL - 1];
+// Bump on any host change that needs a restart
+export const HOST_VERSION = '1';
 export const MAX_FRAME = 16 * 1024 * 1024;
 
 // What a daemon boot hands every runtime it builds; a host outlives boots, so each spawn carries them.
@@ -57,6 +59,7 @@ export type HookRuntime = 'codex' | 'cursor';
 
 export type ServerFrame =
   | { t: 'auth'; secret: string; boot: string; protocols: number[] }
+  | { t: 'status' }
   | SpawnFrame
   | TurnFrame
   | { t: 'interrupt' | 'stop'; session_id: string }
@@ -106,7 +109,9 @@ export type HelloFrame = { t: 'hello'; host_version: string; protocol: number; s
 export type ErrorFrame =
   | { t: 'error'; code: 'protocol'; protocol: number }
   | { t: 'error'; code: 'unknown_frame' | 'no_session' | 'gate_not_open'; ref: string };
-export type HostFrame = HelloFrame | { t: 'replay_done' } | ErrorFrame | EventFrame | LiveFrame;
+// The only frame answered before auth, so it carries nothing but the version and a count of sessions a restart would lose (live, or ended with events the daemon hasn't acked)
+export type StatusFrame = { t: 'status'; host_version: string; sessions: number };
+export type HostFrame = HelloFrame | StatusFrame | { t: 'replay_done' } | ErrorFrame | EventFrame | LiveFrame;
 
 export class FrameTooLarge extends Error {}
 

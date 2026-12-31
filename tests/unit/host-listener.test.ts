@@ -57,6 +57,24 @@ describe('host listener handshake', () => {
     expect(frames).toEqual([{ t: 'hello', host_version: '0.0.0', protocol: PROTOCOL, sessions: [], busy: [] }, { t: 'replay_done' }]);
   });
 
+  it('answers status before auth without displacing the attached daemon', async () => {
+    const daemon = connect(sock);
+    const decoder = new FrameDecoder();
+    let closed = false;
+    daemon.on('close', () => { closed = true; });
+    await new Promise<void>((resolve) => {
+      daemon.on('data', (c: Buffer) => {
+        if (decoder.push(c).some((f) => (f as { t: string }).t === 'replay_done')) resolve();
+      });
+      daemon.write(encodeFrame(auth));
+    });
+    const { frames } = await exchange({ t: 'status' });
+    expect(frames).toEqual([{ t: 'status', host_version: '0.0.0', sessions: 0 }]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).toBe(false);
+    daemon.destroy();
+  });
+
   it('closes a wrong secret without replying', async () => {
     expect((await exchange({ ...auth, secret: 'nope' })).bytes).toBe(0);
   });

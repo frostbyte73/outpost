@@ -1,14 +1,18 @@
-import { chmodSync, readFileSync, statSync } from 'node:fs';
+import { chmodSync, statSync } from 'node:fs';
 import type { Server } from 'node:http';
 import { connect } from 'node:net';
+import { join } from 'node:path';
+import { loadEnvFile } from '../env-file.js';
 import { startHookEndpoint } from './hook-endpoint.js';
 import { hostServices, listen, log } from './listener.js';
 import { ensureSecret, hostPaths, removeSocket } from './paths.js';
+import { HOST_VERSION as version } from './protocol.js';
 
 process.umask(0o077);
 const p = hostPaths();
+// Runtime binary lookups (OUTPOST_*_BIN, PATH) read the host's own env, which launchd strips like the daemon's
+loadEnvFile(join(p.runtimeDir, '.env'));
 const secret = ensureSecret(p);
-const version: string = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
 
 // Only a refused or missing socket is stale; any other answer may be a live host
 function hostIsLive(path: string): Promise<boolean> {

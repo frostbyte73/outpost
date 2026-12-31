@@ -82,6 +82,10 @@ export function listen(d: ListenerDeps): Server {
         handle(d, send, f).catch((e: Error) => log('frame_failed', { t: f.t, error: e.message }));
         return;
       }
+      // Never attaches, so install can read the version without displacing the daemon or failing its gates
+      if (f.t === 'status') {
+        return void socket.end(encodeFrame({ t: 'status', host_version: d.version, sessions: d.sessions.unsettledCount() }));
+      }
       if (f.t !== 'auth' || !secretMatches(d.secret, f.secret)) {
         log('auth_rejected');
         return void socket.destroy();

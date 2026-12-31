@@ -207,6 +207,8 @@ export async function startDaemon(opts: StartDaemonOpts): Promise<DaemonHandle> 
   const baseEnv: Record<string, string> = {
     ...process.env,
     PATH: pathForDaemon,
+    // Sessions run in-process unless a test opts into a host it starts itself
+    OUTPOST_SESSION_HOST: '0',
     // Beats PATH in resolveClaudeBin, so one inherited from the shell would spawn the real claude
     OUTPOST_CLAUDE_BIN: join(MOCK_CLAUDE_DIR, 'claude'),
     OUTPOST_RUNTIME_DIR: runtimeDir,

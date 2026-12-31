@@ -13,7 +13,7 @@
     <string>-is</string>
     <string>__NODE_PATH__</string>
     <string>__TSX_PATH__</string>
-    <string>__PROJECT_ROOT__/src/daemon.ts</string>
+    <string>__PROJECT_ROOT__/__SCRIPT__</string>
   </array>
 
   <key>EnvironmentVariables</key>
@@ -30,7 +30,7 @@ __EXTRA_ENV__
   <key>KeepAlive</key><true/>
   <key>ProcessType</key><string>Interactive</string>
 
-  <key>StandardOutPath</key><string>__HOME__/Library/Logs/outpost.log</string>
-  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/outpost.err.log</string>
+  <key>StandardOutPath</key><string>__HOME__/Library/Logs/__LOG_NAME__.log</string>
+  <key>StandardErrorPath</key><string>__HOME__/Library/Logs/__LOG_NAME__.err.log</string>
 </dict>
 </plist>

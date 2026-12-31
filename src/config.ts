@@ -108,7 +108,7 @@ export function loadConfig(): DaemonConfig {
     stopHookThresholdMs: readMs('OUTPOST_STOP_THRESHOLD_MS', 30 * 1000),
     pushTtlSeconds: readPositiveInt('OUTPOST_PUSH_TTL_SECONDS', 60),
     peerOrigins: parsePeerOrigins(process.env.OUTPOST_PEER_ORIGINS, (m) => console.warn(`[config] ${m}`)),
-    sessionHost: ['1', 'true'].includes(process.env.OUTPOST_SESSION_HOST ?? ''),
+    sessionHost: !['0', 'false'].includes(process.env.OUTPOST_SESSION_HOST ?? ''),
     gateTimeoutS: readGateTimeoutS(),
   };
 }
