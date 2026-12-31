@@ -31,6 +31,8 @@ import { ReviewIntake } from './integrations/review-intake.js';
 import { WorkEngine } from './work/engine.js';
 import { LaunchGovernor } from './work/launch-governor.js';
 import { createOutpostDispatch } from './work/outpost-mcp.js';
+import { createDecisionIntake } from './decisions/intake.js';
+import { DecisionStore } from './decisions/store.js';
 import type { JobRecord } from './work/work-types.js';
 import { ensureActionsInstalled, bundledRepoDir } from './actions/install.js';
 import { installScreenshotTool, screenshotsDir } from './permissions/screenshot/install.js';
@@ -902,6 +904,10 @@ async function main() {
   });
   const { checkWorkLaunch, outpostDispatch } = createOutpostDispatch({
     engine, manager, jobQueue, journalStore, pushSender,
+    decisions: createDecisionIntake({
+      store: new DecisionStore(store.db),
+      decisionOf: (name) => actionRegistry.getAction(name)?.frontmatter.outpost.decision,
+    }),
     noteRoundOutput: (tool, a) => noteRoundOutput(tool, a),
     renderMockup: (step, screen, opts) => renderStepMockup(step, screen, opts, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) }),
     renderTile: (a) => renderTile(a, { screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) }),

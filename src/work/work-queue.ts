@@ -3,6 +3,7 @@ import { basename, dirname, join } from 'node:path';
 import type { JobEvent, JobRecord } from './work-types.js';
 import { migrateJob } from '../storage/jobs-migrate.js';
 import { listLegacyDir, openScratchDb, type LegacyImport, type OutpostDb } from '../db/store.js';
+import { deleteJobDecisions } from '../decisions/store.js';
 
 export type QueueEvent =
   | { kind: 'upsert'; jobId: string; job: JobRecord }
@@ -143,6 +144,7 @@ export class JobQueue {
     this.db.write((tx) => {
       tx.run('DELETE FROM jobs WHERE id = ?', [id]);
       tx.run('DELETE FROM job_events WHERE job_id = ?', [id]);
+      deleteJobDecisions(tx, id);
     });
     try { rmSync(join(this.dir, id), { recursive: true, force: true }); }
     catch (e) { console.warn(`[work] delete envelopes ${id.slice(0, 8)}: ${(e as Error).message}`); }

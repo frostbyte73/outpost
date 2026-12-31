@@ -1,3 +1,4 @@
+import { planRefs, type DecisionIntake } from '../decisions/intake.js';
 import type { McpDispatch } from '../mcp-server.js';
 import type { PushSender } from '../push-sender.js';
 import type { Trigger, What } from '../schedules/types.js';
@@ -8,8 +9,11 @@ import { checkPlanDiagram } from './plan-diagram.js';
 import { sessionGrantRefusal } from './preapprovals.js';
 import { parseReplanRequest, parseSessionReport, resolveWorkSession } from './work-launch.js';
 import type { JobQueue } from './work-queue.js';
-import type { JobRecord, Step } from './work-types.js';
+import type { JobEvent, JobRecord, Step } from './work-types.js';
 import { draftNotificationTag, parseDraftCalls, type DraftRaisedBy } from './write-draft.js';
+
+const endsPlanReview = (e: JobEvent) =>
+  e.kind === 'plan_approved' || e.kind === 'plan_reconciled' || (e.kind === 'state_changed' && e.body === 'job reset');
 
 export interface OutpostMcpDeps {
   engine: WorkEngine;
@@ -17,6 +21,7 @@ export interface OutpostMcpDeps {
   jobQueue: JobQueue;
   journalStore: JournalStore;
   pushSender: PushSender;
+  decisions: DecisionIntake;
   noteRoundOutput: (tool: string, args: Record<string, unknown>) => void;
   renderMockup: (step: Step | undefined, screen: string, opts: { state?: string; width: string; theme: string }) => Promise<unknown>;
   renderTile: (args: Record<string, unknown>) => Promise<unknown>;
@@ -26,7 +31,7 @@ export interface OutpostMcpDeps {
 
 // The outpost MCP tools, answered for whoever the caller proves to be: a launch credential over HTTP or a host-asserted session
 export function createOutpostDispatch(d: OutpostMcpDeps) {
-  const { engine, manager, jobQueue, journalStore, pushSender, noteRoundOutput } = d;
+  const { engine, manager, jobQueue, journalStore, pushSender, decisions, noteRoundOutput } = d;
 
   function checkWorkLaunch(
     caller: WorkCaller, jobId: string, stepId?: string, dispatchId?: string,
@@ -47,17 +52,26 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
         const refusal = engine.interactiveRefusal(a.jobId as string);
         if (refusal) throw new Error(refusal);
         await checkPlanDiagram(a.findings as { diagram?: unknown } | undefined);
-        checkWorkLaunch(caller, a.jobId as string);
+        const jobId = a.jobId as string;
+        // Each ended review starts a new plan sequence; a resubmit under review revises the open one.
+        // Counted from job_events: the record's own events keep only the newest few.
+        const ended = jobQueue.readEvents(jobId, -1).filter(endsPlanReview).length;
+        const taken = decisions.take({
+          action: 'meta.orchestrate', key: { jobId, draftKind: 'plan', draftRef: `plan:${ended}` }, args: a,
+          refs: () => planRefs(Array.isArray(a.steps) ? a.steps : []),
+        });
+        checkWorkLaunch(caller, jobId);
         noteRoundOutput('submit_plan', a);
         engine.onPlanReady(
-          a.jobId as string,
+          jobId,
           (a.mode as 'initial' | 'replan') ?? 'initial',
           a.steps as never,
           a.drops as string[] | undefined,
           a.feedback as string | undefined,
           a.findings as never,
         );
-        return { ok: true };
+        const warnings = taken ? decisions.save(taken).warnings : [];
+        return { ok: true, ...(warnings.length ? { warnings } : {}) };
       },
       submit_journal: async (a) => {
         journalStore.append({

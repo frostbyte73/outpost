@@ -109,6 +109,18 @@ export class DecisionStore {
     return { ...toSequence(row), items: items.map(toItem) };
   }
 
+  // The next save after this starts version 1 of a new sequence
+  resolve(key: DraftKey, now = Date.now()): SequenceWithItems | undefined {
+    let resolved = false;
+    this.db.write((tx) => {
+      const cur = latest(tx, key);
+      if (!cur || cur.resolved_at !== null) return;
+      tx.run('UPDATE decision_sequence SET resolved_at = ? WHERE id = ?', [now, String(cur.id)]);
+      resolved = true;
+    });
+    return resolved ? this.current(key) : undefined;
+  }
+
   recordVerdict(v: { sequenceId: string; itemId?: string; verdict: Verdict; note?: string; by?: DecidedBy; shownAt?: number; pressedAt?: number }, now = Date.now()): DecisionVerdict {
     const id = randomUUID();
     this.db.write((tx) => {
@@ -139,6 +151,15 @@ export class DecisionStore {
   verdicts(sequenceId: string): DecisionVerdict[] {
     return this.db.all<Row>('SELECT * FROM decision_verdict WHERE sequence_id = ? ORDER BY at, rowid', [sequenceId]).map(toVerdict);
   }
+}
+
+// Children first: node:sqlite enforces the decision_* foreign keys
+export function deleteJobDecisions(tx: OutpostDb, jobId: string): void {
+  const seqs = 'SELECT id FROM decision_sequence WHERE job_id = ?';
+  tx.run(`DELETE FROM decision_message WHERE item_id IN (SELECT id FROM decision_item WHERE sequence_id IN (${seqs}))`, [jobId]);
+  tx.run(`DELETE FROM decision_verdict WHERE sequence_id IN (${seqs})`, [jobId]);
+  tx.run(`DELETE FROM decision_item WHERE sequence_id IN (${seqs})`, [jobId]);
+  tx.run('DELETE FROM decision_sequence WHERE job_id = ?', [jobId]);
 }
 
 function latest(db: OutpostDb, key: DraftKey): Row | undefined {

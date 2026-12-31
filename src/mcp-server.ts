@@ -108,14 +108,43 @@ function jsonResponse(status: number, body: unknown): McpResponse {
   return { status, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
 }
 
+const DECISION_PROPS = {
+  decisions: {
+    type: 'array',
+    description: 'The draft\'s real choices, one per item, riskiest first; aim for 12 or fewer. Wording, ids and layout are not decisions. '
+      + 'Each gives alternatives (1-4, each {option, whyNot}) or noAlternative (one line on why there is none). Every ref must resolve '
+      + 'in this draft; dependsOn names other ids here.',
+    items: {
+      type: 'object',
+      required: ['id', 'title', 'choice', 'reasoning', 'refs'],
+      properties: {
+        id: { type: 'string', description: '1-40 of a-z, 0-9 and -; stable across resubmits.' },
+        title: { type: 'string' },
+        choice: { type: 'string' },
+        reasoning: { type: 'string' },
+        alternatives: {
+          type: 'array',
+          items: { type: 'object', required: ['option', 'whyNot'], properties: { option: { type: 'string' }, whyNot: { type: 'string' } } },
+        },
+        noAlternative: { type: 'string' },
+        refs: { type: 'array', items: { type: 'string' } },
+        dependsOn: { type: 'array', items: { type: 'string' } },
+      },
+    },
+  },
+  changed: { type: 'array', items: { type: 'string' }, description: 'Resubmit only: ids of decisions whose choice changed.' },
+  reworded: { type: 'array', items: { type: 'string' }, description: 'Resubmit only: ids of decisions only reworded, choice unchanged.' },
+};
+
 export const OUTPOST_MCP_TOOLS: McpTool[] = [
   {
     name: 'submit_plan',
-    description: 'Post the orchestrator\'s ordered, typed plan to the daemon. Call once per orchestrator run, right after printing the preview. `steps` follows the shape in the stepTypeCatalog / actionCatalog fields of your envelope. In `mode: "replan"`, every non-cancelled step in `currentSteps` must have a disposition — either a proposed step with matching `keepId` or an entry in `drops`. Omission is rejected. Pass `findings` when you investigated up front so the user sees your evidence at approval. An orchestrated step may carry `proposedPreapprovals` ({spec?: gate|auto|skip, push?, openPr?, replies?, merge?, syncBase?, rerunCi?, approvePr?, landing?: merged|approved|direct}); it is a proposal the user edits and approves, never a grant. Any step may carry `delaySec` (whole seconds, up to 604800): it won\'t start until that long after it becomes next — use it to let time pass (a deploy soak before a health check), never a meta.session. On a kept step, `delaySec: 0` removes its delay.',
+    description: 'Post the orchestrator\'s ordered, typed plan to the daemon. Call once per orchestrator run, right after printing the preview. `steps` follows the shape in the stepTypeCatalog / actionCatalog fields of your envelope. In `mode: "replan"`, every non-cancelled step in `currentSteps` must have a disposition — either a proposed step with matching `keepId` or an entry in `drops`. Omission is rejected. Pass `findings` when you investigated up front so the user sees your evidence at approval. An orchestrated step may carry `proposedPreapprovals` ({spec?: gate|auto|skip, push?, openPr?, replies?, merge?, syncBase?, rerunCi?, approvePr?, landing?: merged|approved|direct}); it is a proposal the user edits and approves, never a grant. Any step may carry `delaySec` (whole seconds, up to 604800): it won\'t start until that long after it becomes next — use it to let time pass (a deploy soak before a health check), never a meta.session. On a kept step, `delaySec: 0` removes its delay. Pass `decisions[]` for the plan\'s non-obvious choices (refs `step:<n>` or `step:after-<n>`); an action that declares a decision sequence is refused without it.',
     inputSchema: {
       type: 'object',
       required: ['jobId', 'mode', 'steps'],
       properties: {
+        ...DECISION_PROPS,
         jobId: { type: 'string' },
         mode: { type: 'string', enum: ['initial', 'replan'] },
         steps: { type: 'array', items: { type: 'object' } },
@@ -235,6 +264,8 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
         },
         removeFiles: { type: 'array', items: { type: 'string' } },
         summary: { type: 'string', description: 'Project steps: 1-3 lines on what this draft holds.' },
+        ...DECISION_PROPS,
+        stage: { type: 'boolean', description: 'A staged version, accepted decision by decision; needs decisions[].' },
       },
     },
   },
@@ -299,6 +330,7 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
       properties: {
         jobId: { type: 'string' },
         stepId: { type: 'string' },
+        ...DECISION_PROPS,
         dispatchId: { type: 'string', description: 'Set only if you are a dispatched child.' },
         summary: { type: 'string', description: 'One line naming what will happen.' },
         evidence: { type: 'string', description: 'Read-only markdown context for the decision.' },
@@ -494,6 +526,7 @@ export const OUTPOST_MCP_TOOLS: McpTool[] = [
                   type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4,
                   description: 'Labels the user picks between instead of Approve. The pick arrives as gate-resolved.choice.',
                 },
+                ...DECISION_PROPS,
               },
             },
             {

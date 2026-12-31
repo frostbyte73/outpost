@@ -171,11 +171,11 @@ All three are listed in [deferred.md](deferred.md).
 
 `DecisionStore` (`src/decisions/store.ts`) holds a draft decided one decision at a time, over `0016_decisions.sql`:
 
-- `decision_sequence`: one row per decided draft, keyed by job, step, draft kind and `draft_ref` (the caller's stable name for the draft: a write-draft id, a gate's name, `author-draft`, `plan`). A resubmit revises the newest unresolved row for that key, bumping `version` and appending to `version_events`; once a row is resolved, the next submit starts a new one.
+- `decision_sequence`: one row per decided draft, keyed by job, step, draft kind and `draft_ref` (the caller's stable name for the draft: a write-draft id, a gate's name, `author-draft`, `plan:<n>`). A resubmit revises the newest unresolved row for that key, bumping `version` and appending to `version_events`; once a row is resolved, the next submit starts a new one. A plan's `n` is the number of plan reviews the job has ended (`plan_approved`, `plan_reconciled` and a job reset, counted in `job_events`), so a plan sent after one ends starts a new sequence while a resubmit under review revises the open one.
 - `decision_item`: one row per decision, upserted on `(sequence_id, author_id)`, so an item keeps its id across versions and `was_choice` records the choice it replaced. Items a resubmit leaves out are untouched; whether they are dropped or reopened is the caller's call.
 - `decision_verdict` (every verdict, undo included) and `decision_message` (an item's Ask thread) are append-only.
 
-There is no `job_id` foreign key: `node:sqlite` enforces foreign keys, so `JobQueue.delete` would fail on a job with a sequence. The store keeps no cache, since every read is an indexed point query, and has no `LegacyImport`, since there was never a file.
+There is no `job_id` foreign key: `node:sqlite` enforces foreign keys, so `JobQueue.delete` would fail on a job with a sequence; it calls `deleteJobDecisions` in its own transaction instead. The store keeps no cache, since every read is an indexed point query, and has no `LegacyImport`, since there was never a file.
 
 ## Adding a store
 

@@ -366,7 +366,7 @@ describe('submit_step_draft tool', () => {
     const schema = tool.inputSchema as { properties: Record<string, { type: string }>; required: string[] };
     expect(schema.required).toEqual(['jobId', 'stepId']);
     expect(schema.properties.output!.type).toBe('string');
-    expect(Object.keys(schema.properties)).toEqual(['jobId', 'stepId', 'output', 'ops', 'files', 'removeFiles', 'summary']);
+    expect(Object.keys(schema.properties)).toEqual(['jobId', 'stepId', 'output', 'ops', 'files', 'removeFiles', 'summary', 'decisions', 'changed', 'reworded', 'stage']);
     expect(tool.description).toMatch(/submit_step_output/);
   });
 });
