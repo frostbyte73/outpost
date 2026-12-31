@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { RouteHandler, Server } from '../server.js';
 import type { WorkEngine } from '../work/engine.js';
 import { d2ThemeFor, renderDiagram, themeOverrides } from '../work/plan-diagram.js';
+import type { DecisionGuard, GuardQuery } from '../decisions/drafts.js';
 
 // Every request body the daemon serves comes through readBody, so an uncapped one is a
 // whole-process memory hazard from a single request. Sized for the largest thing the PWA
@@ -119,6 +120,17 @@ export function engagedRouter(server: Server, engine: Pick<WorkEngine, 'markEnga
       if (id && res.statusCode < 400) engine.markEngaged(id);
     });
   };
+}
+
+// Runs an approve route's approval under the decision guard; false when the guard refused and the 409 is already sent
+export async function guardedApproval(
+  res: ServerResponse, guard: DecisionGuard | undefined, q: GuardQuery, approve: () => boolean | Promise<boolean>,
+): Promise<boolean> {
+  const g = guard?.(q);
+  if (g && 'refusal' in g) { res.statusCode = 409; res.end(g.refusal); return false; }
+  let approved = false;
+  try { approved = await approve(); } finally { g?.done(approved); }
+  return true;
 }
 
 // A d2 diagram painted in the PWA theme's own tokens (one query param per token). The CSP is for

@@ -5,11 +5,14 @@ import type { WorkEngine } from '../work/engine.js';
 import { serializeJob } from '../work/job-liveness.js';
 import { draftDiagramSources, parseAuthorDraft } from '../work/author-draft.js';
 import { parseProjectOutput } from '../projects/project-draft.js';
-import { engagedRouter, readJsonObject, sendThemedDiagram } from './util.js';
+import { engagedRouter, guardedApproval, readJsonObject, sendThemedDiagram } from './util.js';
+import type { DecisionGuard } from '../decisions/drafts.js';
+import type { ApproveResult } from '../steps/conversational.js';
 
 export interface AuthorDraftRoutesDeps {
   jobQueue: JobQueue;
   engine: WorkEngine;
+  decisionGuard?: DecisionGuard;
 }
 
 // A project draft's paths were checked against its action's writes when it was stored.
@@ -34,7 +37,9 @@ export function registerAuthorDraftRoutes(server: Server, deps: AuthorDraftRoute
     if (!body) return;
     if (!Number.isInteger(body.version)) { res.statusCode = 400; res.end('version (integer) required'); return; }
     if (!jobQueue.get(jobId)) { notFound(res); return; }
-    const result = engine.approveAuthorDraft(jobId, stepId, body.version as number);
+    let result: ApproveResult = { ok: false, status: 409, reason: 'not approved' };
+    const approve = () => (result = engine.approveAuthorDraft(jobId, stepId, body.version as number)).ok;
+    if (!await guardedApproval(res, deps.decisionGuard, { kind: 'author_draft', jobId, stepId }, approve)) return;
     if (!result.ok) { res.statusCode = result.status; res.end(result.reason); return; }
     const job = serializeJob(jobQueue.get(jobId)!, (id) => engine.isSessionWorking(id), (j) => engine.launchStatusFor(j), undefined, (id) => engine.hasProjectSteps(id));
     res.statusCode = 200;

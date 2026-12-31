@@ -12,7 +12,7 @@ import type { WorktreeManager } from '../git/worktree-manager.js';
 import type { ProjectRegistry } from '../storage/project-registry.js';
 import { isKnownCwd } from '../git/known-cwd.js';
 import { WaitSessionError } from '../work/engine.js';
-import { engagedRouter, readJsonBody, readJsonObject, sendThemedDiagram } from './util.js';
+import { engagedRouter, guardedApproval, readJsonBody, readJsonObject, sendThemedDiagram } from './util.js';
 import { serializeJob } from '../work/job-liveness.js';
 import { parseDraftCalls } from '../work/write-draft.js';
 import type { DraftDecisionResult } from '../work/write-draft-runner.js';
@@ -20,6 +20,7 @@ import { parsePlanReview, parsePreapprovals } from '../work/preapprovals.js';
 import type { Preapprovals } from '../work/work-types.js';
 import { isRuntimeId, RUNTIME_ID_HINT, type RuntimeId } from '../runtime/types.js';
 import type { RuntimeRegistry } from '../runtime/registry.js';
+import type { DecisionGuard } from '../decisions/drafts.js';
 
 export interface JobsRoutesDeps {
   jobQueue: JobQueue;
@@ -33,6 +34,7 @@ export interface JobsRoutesDeps {
   jobsDir: string;
   interactive: InteractiveStore;
   runtimes?: RuntimeRegistry;
+  decisionGuard?: DecisionGuard;
 }
 
 const DEFAULT_EVENT_LIMIT = 500;
@@ -82,7 +84,7 @@ function respondDraftDecision(res: ServerResponse, result: DraftDecisionResult):
 // live dispatch, so guessing which one the PWA means is not safe).
 async function handleDraftDecision(
   engine: WorkEngine, req: IncomingMessage, res: ServerResponse,
-  jobId: string, stepId: string, draftId: string, verb: 'accept' | 'revise' | 'deny',
+  jobId: string, stepId: string, draftId: string, verb: 'accept' | 'revise' | 'deny', decisionGuard: DecisionGuard | undefined,
 ): Promise<void> {
   const payload = await readJsonObject<{ calls?: unknown; feedback?: unknown; reason?: unknown }>(req, res);
   if (!payload) return;
@@ -100,7 +102,10 @@ async function handleDraftDecision(
         + '`bash` (string) or `tool: {name: string, args: object}`');
       return;
     }
-    respondDraftDecision(res, await engine.acceptDraft(jobId, stepId, draftId, calls));
+    let result: DraftDecisionResult | undefined;
+    const q = { kind: 'write_draft' as const, jobId, stepId, draftId };
+    if (!await guardedApproval(res, decisionGuard, q, async () => (result = await engine.acceptDraft(jobId, stepId, draftId, calls)).ok)) return;
+    respondDraftDecision(res, result!);
   } else if (verb === 'revise') {
     if (typeof payload.feedback !== 'string' || !payload.feedback.trim()) {
       res.statusCode = 400; res.end('feedback required'); return;
@@ -126,7 +131,7 @@ async function handleStepResume(engine: WorkEngine, jobQueue: JobQueue, req: Inc
 }
 
 export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
-  const { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, interactive, runtimes } = deps;
+  const { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, interactive, runtimes, decisionGuard } = deps;
 
   const serialize = (j: JobRecord) =>
     serializeJob(j, (id) => engine.isSessionWorking(id), (job) => engine.launchStatusFor(job),
@@ -311,7 +316,9 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
         case 'plan': {
           const perStep = parseStepPreapprovals(payload.stepPreapprovals);
           if (typeof perStep === 'string') { res.statusCode = 400; res.end(perStep); return; }
-          engine.onPlanApproved(id, perStep);
+          // An applied decision sequence may have approved it already, and onPlanApproved has no state check of its own
+          if (jobQueue.get(id)?.state !== 'plan_pending_review') { res.statusCode = 409; res.end('the plan is not waiting for approval'); return; }
+          if (!await guardedApproval(res, decisionGuard, { kind: 'plan', jobId: id }, () => { engine.onPlanApproved(id, perStep); return true; })) return;
           break;
         }
         case 'session':
@@ -474,7 +481,10 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     if (!payload) return;
     const perStep = parseStepPreapprovals(payload.stepPreapprovals);
     if (typeof perStep === 'string') { res.statusCode = 400; res.end(perStep); return; }
-    engine.onReconciliationApproved(m[1]!, perStep);
+    // Already applied otherwise, and onReconciliationApproved would drop these pre-approvals without a word
+    if (!jobQueue.get(m[1]!)?.pendingReconciliation) { res.statusCode = 409; res.end('no amendment is waiting for approval'); return; }
+    const apply = () => { engine.onReconciliationApproved(m[1]!, perStep); return true; };
+    if (!await guardedApproval(res, decisionGuard, { kind: 'plan', jobId: m[1]! }, apply)) return;
     res.statusCode = 200;
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ job: jobQueue.get(m[1]!) ?? null }));
@@ -677,7 +687,11 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     if (payload.approved && payload.choice === undefined && step.gate?.choices?.length) {
       res.statusCode = 400; res.end('this gate takes a choice, or a decline with feedback'); return;
     }
-    engine.resolveStepGate(jobId!, stepId!, payload.approved, payload.feedback, payload.choice);
+    const { approved, feedback, choice } = payload;
+    const resolve = () => { engine.resolveStepGate(jobId!, stepId!, approved, feedback, choice); return true; };
+    if (approved && choice === undefined) {
+      if (!await guardedApproval(res, decisionGuard, { kind: 'gate', jobId: jobId!, stepId: stepId! }, resolve)) return;
+    } else resolve();
     res.statusCode = 204; res.end();
   });
 
@@ -699,7 +713,7 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     if (!m) { res.statusCode = 404; res.end('not found'); return; }
     const [, jobId, stepId, draftId, verb] = m;
     if (!liveStep(jobQueue, jobId!, stepId!)) { res.statusCode = 404; res.end('not found'); return; }
-    await handleDraftDecision(engine, req, res, jobId!, stepId!, draftId!, verb as 'accept' | 'revise' | 'deny');
+    await handleDraftDecision(engine, req, res, jobId!, stepId!, draftId!, verb as 'accept' | 'revise' | 'deny', decisionGuard);
   });
 
   server.route('POST', '/api/work/jobs/:id/tick', (req, res) => {

@@ -68,7 +68,23 @@ export interface DecisionMessage { id: string; itemId: string; role: MessageRole
 export type SavedItem = CheckedDecision & { state?: ItemState; stateReason?: string; wasChoice?: string | null; bump?: boolean };
 export type SequenceWithItems = DecisionSequence & { items: DecisionItem[] };
 
+// How long an Accept that completes a sequence can be undone before the draft is approved (storage.md D15)
+export const UNDO_MS = 5000;
+
+export type UserVerdict = 'accept' | 'reject' | 'undo';
+
+// newest unresolved sequence for (job, step, kind); draftRef narrows it where a step holds several
+export interface OpenQuery { jobId: string; stepId?: string; draftKind: DraftKind; draftRef?: string }
+
+export interface VerdictInput { itemId: string; verdict: UserVerdict; version: number; note?: string; shownAt?: number; pressedAt?: number }
+
+export type Decided = { ok: true; verdict: DecisionVerdict; sequence: SequenceWithItems } | { ok: false; reason: string };
+
 type Row = Record<string, string | number | null>;
+
+type ItemNow = { sequence_id: string; state: ItemState; state_reason: string | null; resolved_at: number | null; seq_version: number };
+
+const isAccepted = (s: ItemState) => s === 'accepted' || s === 'reworded';
 
 export class DecisionStore {
   constructor(private readonly db: OutpostDb) {}
@@ -108,7 +124,73 @@ export class DecisionStore {
 
   current(key: DraftKey): SequenceWithItems | undefined {
     const row = latest(this.db, key);
+    return row ? this.withItems(row) : undefined;
+  }
+
+  openFor(q: OpenQuery): SequenceWithItems | undefined {
+    const byRef = q.draftRef === undefined ? '' : ' AND draft_ref = ?';
+    const row = this.db.get<Row>(
+      `SELECT * FROM decision_sequence WHERE job_id = ? AND step_id IS ? AND draft_kind = ?${byRef} AND resolved_at IS NULL
+       ORDER BY rowid DESC LIMIT 1`,
+      [q.jobId, q.stepId ?? null, q.draftKind, ...(q.draftRef === undefined ? [] : [q.draftRef])],
+    );
+    const seq = row && this.withItems(row);
+    return seq && seq.items.some((i) => i.state !== 'dropped') ? seq : undefined;
+  }
+
+  item(itemId: string): { item: DecisionItem; sequence: SequenceWithItems } | undefined {
+    const row = this.db.get<Row>('SELECT * FROM decision_item WHERE id = ?', [itemId]);
     if (!row) return undefined;
+    const sequence = this.withItems(this.db.get<Row>('SELECT * FROM decision_sequence WHERE id = ?', [String(row.sequence_id)])!);
+    return { item: toItem(row), sequence };
+  }
+
+  // The undo window runs from the newest verdict or revision, whichever came last
+  lastEventAt(seq: DecisionSequence): number {
+    const v = this.db.get<{ at: number | null }>('SELECT MAX(at) AS at FROM decision_verdict WHERE sequence_id = ?', [seq.id]);
+    return Math.max(seq.versionEvents.at(-1)?.at ?? seq.createdAt, v?.at ?? 0);
+  }
+
+  // Every check runs inside the write, so two verdicts racing on one item can't both pass
+  decide(v: VerdictInput, now = Date.now()): Decided {
+    let refusal: string | undefined;
+    let sequenceId = '';
+    const id = randomUUID();
+    this.db.write((tx) => {
+      const cur = itemNow(tx, v.itemId);
+      sequenceId = cur.sequence_id;
+      refusal = verdictRefusal(tx, cur, v, now);
+      if (refusal) return;
+      if (v.verdict === 'undo') { undoLast(tx, v.itemId, id, cur, 'user', now); return; }
+      insertVerdict(tx, id, { ...v, sequenceId, by: 'user', prior: cur }, now);
+      tx.run(
+        `UPDATE decision_item SET state = ?, state_reason = ?, decided_at = ?, decided_by = 'user', shown_at = COALESCE(?, shown_at) WHERE id = ?`,
+        [v.verdict === 'accept' ? 'accepted' : 'rejected', v.verdict === 'reject' ? v.note ?? null : cur.state_reason, now, v.shownAt ?? null, v.itemId],
+      );
+    });
+    if (refusal) return { ok: false, reason: refusal };
+    const verdict = toVerdict(this.db.get<Row>('SELECT * FROM decision_verdict WHERE id = ?', [id])!);
+    return { ok: true, verdict, sequence: this.withItems(this.db.get<Row>('SELECT * FROM decision_sequence WHERE id = ?', [sequenceId])!) };
+  }
+
+  // Takes back a verdict whose turn couldn't be sent, so the item reads as it did before and can be decided again
+  retract(itemId: string, note: string, now = Date.now()): void {
+    this.db.write((tx) => undoLast(tx, itemId, randomUUID(), itemNow(tx, itemId), 'session', now, note));
+  }
+
+  // Every non-dropped item accepted, and more than the undo window since the newest event; id narrows it to one
+  due(now = Date.now(), id?: string): SequenceWithItems[] {
+    const rows = this.db.all<Row>(
+      `SELECT s.* FROM decision_sequence s WHERE s.resolved_at IS NULL${id === undefined ? '' : ' AND s.id = ?'}
+         AND EXISTS (SELECT 1 FROM decision_item i WHERE i.sequence_id = s.id AND i.state <> 'dropped')
+         AND NOT EXISTS (SELECT 1 FROM decision_item i WHERE i.sequence_id = s.id AND i.state NOT IN ('accepted', 'reworded', 'dropped'))
+       ORDER BY s.rowid`,
+      id === undefined ? [] : [id],
+    );
+    return rows.filter((r) => now - this.lastEventAt(toSequence(r)) > UNDO_MS).map((r) => this.withItems(r));
+  }
+
+  private withItems(row: Row): SequenceWithItems {
     const items = this.db.all<Row>('SELECT * FROM decision_item WHERE sequence_id = ? ORDER BY position', [String(row.id)]);
     return { ...toSequence(row), items: items.map(toItem) };
   }
@@ -125,19 +207,9 @@ export class DecisionStore {
     return resolved ? this.current(key) : undefined;
   }
 
-  recordVerdict(v: { sequenceId: string; itemId?: string; verdict: Verdict; note?: string; by?: DecidedBy; shownAt?: number; pressedAt?: number }, now = Date.now()): DecisionVerdict {
+  recordVerdict(v: NewVerdict, now = Date.now()): DecisionVerdict {
     const id = randomUUID();
-    this.db.write((tx) => {
-      const seq = tx.get<{ version: number }>('SELECT version FROM decision_sequence WHERE id = ?', [v.sequenceId]);
-      if (!seq) throw new Error(`no decision sequence ${v.sequenceId}`);
-      const item = v.itemId === undefined ? undefined : tx.get<{ version: number }>('SELECT version FROM decision_item WHERE id = ?', [v.itemId]);
-      tx.run(
-        `INSERT INTO decision_verdict (id, sequence_id, item_id, verdict, note, item_version, sequence_version, by, shown_at, pressed_at, at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, v.sequenceId, v.itemId ?? null, v.verdict, v.note ?? null, item?.version ?? null, seq.version, v.by ?? 'user',
-          v.shownAt ?? null, v.pressedAt ?? null, now],
-      );
-    });
+    this.db.write((tx) => insertVerdict(tx, id, v, now));
     return toVerdict(this.db.get<Row>('SELECT * FROM decision_verdict WHERE id = ?', [id])!);
   }
 
@@ -171,6 +243,63 @@ function latest(db: OutpostDb, key: DraftKey): Row | undefined {
     'SELECT * FROM decision_sequence WHERE job_id = ? AND step_id IS ? AND draft_kind = ? AND draft_ref = ? ORDER BY rowid DESC LIMIT 1',
     [key.jobId, key.stepId ?? null, key.draftKind, key.draftRef],
   );
+}
+
+type NewVerdict = {
+  sequenceId: string; itemId?: string; verdict: Verdict; note?: string; by?: DecidedBy; shownAt?: number; pressedAt?: number;
+  prior?: { state: ItemState; state_reason: string | null };
+};
+
+function insertVerdict(tx: OutpostDb, id: string, v: NewVerdict, now: number): void {
+  const seq = tx.get<{ version: number }>('SELECT version FROM decision_sequence WHERE id = ?', [v.sequenceId]);
+  if (!seq) throw new Error(`no decision sequence ${v.sequenceId}`);
+  const item = v.itemId === undefined ? undefined : tx.get<{ version: number }>('SELECT version FROM decision_item WHERE id = ?', [v.itemId]);
+  tx.run(
+    `INSERT INTO decision_verdict (id, sequence_id, item_id, verdict, note, item_version, sequence_version, by, shown_at, pressed_at, at,
+       prior_state, prior_reason)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, v.sequenceId, v.itemId ?? null, v.verdict, v.note ?? null, item?.version ?? null, seq.version, v.by ?? 'user',
+      v.shownAt ?? null, v.pressedAt ?? null, now, v.prior?.state ?? null, v.prior?.state_reason ?? null],
+  );
+}
+
+function itemNow(tx: OutpostDb, itemId: string): ItemNow {
+  const cur = tx.get<ItemNow>(
+    `SELECT i.sequence_id, i.state, i.state_reason, s.resolved_at, s.version AS seq_version
+     FROM decision_item i JOIN decision_sequence s ON s.id = i.sequence_id WHERE i.id = ?`,
+    [itemId],
+  );
+  if (!cur) throw new Error(`no decision item ${itemId}`);
+  return cur;
+}
+
+function verdictRefusal(tx: OutpostDb, cur: ItemNow, v: VerdictInput, now: number): string | undefined {
+  if (cur.resolved_at !== null) return 'already decided';
+  if (cur.state === 'dropped') return 'this decision was dropped';
+  if (v.version !== cur.seq_version) return 'the draft changed — reload it and decide again';
+  if (v.verdict === 'accept') return isAccepted(cur.state) ? 'already accepted' : undefined;
+  if (v.verdict === 'reject') return cur.state === 'rejected' ? 'already rejected' : undefined;
+  const last = standingVerdict(tx, v.itemId);
+  return cur.state === 'accepted' && last?.verdict === 'accept' && now - Number(last.at) <= UNDO_MS ? undefined : 'too late to undo';
+}
+
+// The newest verdict no later undo took back: each undo cancels the newest verdict still standing before it
+function standingVerdict(tx: OutpostDb, itemId: string): Row | undefined {
+  let cancelled = 0;
+  for (const row of tx.all<Row>('SELECT * FROM decision_verdict WHERE item_id = ? ORDER BY at DESC, rowid DESC', [itemId])) {
+    if (row.verdict === 'undo') cancelled++;
+    else if (cancelled > 0) cancelled--;
+    else return row;
+  }
+  return undefined;
+}
+
+// Restores the state the standing verdict found the item in
+function undoLast(tx: OutpostDb, itemId: string, id: string, cur: ItemNow, by: DecidedBy, now: number, note?: string): void {
+  const last = standingVerdict(tx, itemId);
+  insertVerdict(tx, id, { sequenceId: cur.sequence_id, itemId, verdict: 'undo', by, note, prior: cur }, now);
+  tx.run('UPDATE decision_item SET state = ?, state_reason = ?, decided_at = NULL, decided_by = NULL WHERE id = ?',
+    [String(last?.prior_state ?? 'open'), last?.prior_reason ?? null, itemId]);
 }
 
 const event = (version: number, at: number, draftVersion: number | null): VersionEvent =>

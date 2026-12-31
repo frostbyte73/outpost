@@ -177,6 +177,36 @@ All three are listed in [deferred.md](deferred.md).
 
 There is no `job_id` foreign key: `node:sqlite` enforces foreign keys, so `JobQueue.delete` would fail on a job with a sequence; it calls `deleteJobDecisions` in its own transaction instead. The store keeps no cache, since every read is an indexed point query, and has no `LegacyImport`, since there was never a file.
 
+### Verdicts and apply
+
+The user decides one item at a time on `POST /api/work/jobs/:id/steps/:stepId/decisions/:itemId` (`/api/work/jobs/:id/decisions/:itemId` for a plan, which has no step), sending the sequence `version` the card showed. Every check runs inside the write transaction that records the verdict: the version (a mismatch is a 409, as with `approve-draft`), a resolved sequence, a dropped item, and the item's current state. Two verdicts racing on one item can't both pass. Each verdict row keeps the item's `prior_state` and `prior_reason` (`0017_decision_verdict_prior.sql`), which an undo restores. The verdict commits before any turn is sent.
+
+| Verdict | Item becomes | Author turn | Notes |
+|---|---|---|---|
+| accept | `accepted` | none | Undoable for `UNDO_MS` (5 s). |
+| reject | `rejected`, the reason in `state_reason` | one, through the draft kind's send-back | Needs a reason. Refused while the author is still on a turn: a conversational session working, or a write draft's raiser revising. A reject is therefore never queued behind a turn, and every standing reject at a resubmit is one it answers. If the send-back fails, the reject is retracted (an `undo` row by `session`) and the route says so, so it can be given again. |
+| undo | the state the item's latest accept found it in, `rejected` with its reason included | none | Only an accept, at most 5 s old, on an unresolved sequence. |
+
+The send-back per draft kind:
+- a conversational step gets a session turn, as if the user typed it;
+- a controller gate is declined with the reject as feedback;
+- a write draft goes through `reviseDraft`;
+- a plan goes through `onPlanRejected`, or `onReconciliationDiscarded` for an amendment, since `onPlanRejected` would replace an executing job's steps.
+
+`src/decisions/apply.ts` sweeps every second, starting once sessions are adopted. That is at the session host's first hello that gets through adoption, or at boot without a host. Before that, a session still mid-turn reads as idle, so the verdict route answers 409 until sweeps start too. Shutdown stops the sweeps first. A sequence is due when every non-dropped item is `accepted` or `reworded` and more than 5 s have passed since its newest version event or verdict. Both are read from rows, so a restart inside the window applies on the first sweep.
+
+Each due sequence is re-read just before it is applied. The route and the applier share an in-flight set, so a verdict can't land on a sequence mid-apply, nor a second verdict while a send-back is out. Applying runs the draft's existing approval (`approveAuthorDraft`, the gate approve, `onPlanApproved` or `onReconciliationApproved`, `acceptDraft` with every call as drafted) and then resolves the sequence.
+
+A draft that is gone resolves its sequence without applying, which is also why a replay after a crash between the two can't approve twice. A draft still to come is not gone, so its sequence stays open for the redraft to revise: a Retry's step with its draft cleared, a declined gate being redrafted, or a choices gate. A `stage` sequence tells the session `Stage accepted. Carry on with the next stage.` and then resolves, without resolving the step. A failed send is retried on the next sweep; a crash between the two sends it twice. There is no accept-all.
+
+A sequence decides a draft only if it was saved for it: its last version event is at or after the draft was posted (`authorDraft.at` with the same `draftVersion`, `gate.requestedAt`, the write draft's `requestedAt`, the plan's `postedAt` or its amendment's `proposedAt`). A redraft sent without `decisions[]` leaves the old sequence behind without binding it, as does a plan auto-approved past its sequence.
+
+While a binding sequence still has an item that isn't accepted, `approve-draft`, the gate approve, the plan approve, `reconciliation/apply` and a write draft's accept answer 409 `decide its decisions`. This holds only with `ENFORCE_DECISIONS` (`src/decisions/drafts.ts`) on. It ships off, because until the PWA's decision card exists nothing can send a verdict, and a draft submitted with `decisions[]` would be unapprovable. The card's step turns it on.
+
+Once every item is accepted, those routes work again. They are how the user finishes a draft with what only they carry: a plan's per-step pre-approvals, or the `ack` on a confirm-risk write call, without which the applier's `acceptDraft` keeps being refused. Each such route runs its approval holding the sequence's slot in the in-flight set, and is refused while the applier holds it. It resolves the sequence once its approval went through, so the applier and a route never both approve. The plan approve also refuses a job no longer in `plan_pending_review`, and `reconciliation/apply` refuses when no amendment is pending: an applied sequence may already have approved the plan, and `onPlanApproved` has no state check of its own.
+
+Known gap: a process kill between a reject's commit and its send leaves it recorded but unsent, until the author's next resubmit moves the item on.
+
 ## Adding a store
 
 1. Add a numbered migration, `src/db/migrations/sqlite/NNNN_<name>.sql`. Never edit an applied one; the checksum check refuses it.

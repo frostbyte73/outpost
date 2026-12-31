@@ -50,7 +50,7 @@ export interface DraftHost {
 }
 
 // One sequence per raiser, as a redraft from the same raiser replaces its pending draft
-const draftKey = (jobId: string, stepId: string, r: DraftRaisedBy): DraftKey =>
+export const draftKey = (jobId: string, stepId: string, r: DraftRaisedBy): DraftKey =>
   ({ jobId, stepId, draftKind: 'write_draft', draftRef: `raiser:${r.kind === 'dispatch' ? r.dispatchId : r.kind}` });
 
 function prOf(s: Step | undefined) {

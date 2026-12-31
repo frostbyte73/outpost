@@ -34,6 +34,9 @@ import { LaunchGovernor } from './work/launch-governor.js';
 import { createOutpostDispatch } from './work/outpost-mcp.js';
 import { createDecisionIntake } from './decisions/intake.js';
 import { DecisionStore } from './decisions/store.js';
+import { createDecisionGuard, createDraftAdapters, ENFORCE_DECISIONS } from './decisions/drafts.js';
+import { createDecisionApplier } from './decisions/apply.js';
+import { registerDecisionRoutes } from './routes/decisions.js';
 import type { JobRecord } from './work/work-types.js';
 import { ensureActionsInstalled, bundledRepoDir } from './actions/install.js';
 import { installScreenshotTool, screenshotsDir } from './permissions/screenshot/install.js';
@@ -660,8 +663,9 @@ async function main() {
     setPaused: (paused) => { preferencesStore.merge({ launchQueuePaused: paused }); },
     onChange: () => notifyLaunchStatesChanged(),
   });
+  const decisionStore = new DecisionStore(store.db);
   const decisions = createDecisionIntake({
-    store: new DecisionStore(store.db),
+    store: decisionStore,
     decisionOf: (name) => actionRegistry.getAction(name)?.frontmatter.outpost.decision,
   });
   const engine = new WorkEngine({
@@ -1028,8 +1032,33 @@ async function main() {
   registerFileRoutes(server, { sessionStore, runtimeDir: RUNTIME_DIR, worktreeRecordFor: (id) => engine.worktreeRecordForSession(id) ?? worktreeManager.get(id) });
   registerGitRoutes(server, { sessionStore, worktreeManager, engine, prWatcher, preferencesStore, jobQueue });
   registerProjectsRoutes(server, { sessionStore, projectRegistry });
-  registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes });
-  registerAuthorDraftRoutes(server, { jobQueue, engine });
+  // A Reject or a stage nudge reaches a conversational author exactly as a typed message does
+  const sendSessionTurn = async (id: string, text: string): Promise<void> => {
+    if (!manager.isLive(id)) await manager.wake(id);
+    manager.sendTurn(id, { text });
+    const jobId = engine.jobIdForSession(id);
+    if (jobId) engine.markEngaged(jobId);
+    engine.onConversationalUserMessage(id);
+  };
+  const draftDeps = { jobQueue, store: decisionStore, engine, sendSessionTurn };
+  const draftAdapters = createDraftAdapters(draftDeps);
+  const decisionsInFlight = new Set<string>();
+  const decisionGuard = createDecisionGuard(draftDeps, draftAdapters, { enforce: ENFORCE_DECISIONS, inFlight: decisionsInFlight });
+  const decisionApplier = createDecisionApplier({
+    store: decisionStore, adapters: draftAdapters, sendSessionTurn, inFlight: decisionsInFlight, log: (l) => console.log(l),
+  });
+  // Only once sessions are adopted, since a mid-turn session reads as idle before that; the verdict route waits on the same flag
+  let decisionSweeps: NodeJS.Timeout | undefined;
+  const startDecisionSweeps = (): void => {
+    if (decisionSweeps) return;
+    void decisionApplier.sweep();
+    decisionSweeps = setInterval(() => void decisionApplier.sweep(), 1000).unref();
+  };
+  registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes, decisionGuard });
+  registerAuthorDraftRoutes(server, { jobQueue, engine, decisionGuard });
+  registerDecisionRoutes(server, {
+    store: decisionStore, adapters: draftAdapters, engine, inFlight: decisionsInFlight, ready: () => decisionSweeps !== undefined,
+  });
   registerMockupRoutes(server, { jobQueue, screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) });
   registerPushRoutes(server, { pushStore, pushSender, userPrsWatcher });
   registerMetaRoutes(server, {
@@ -1451,6 +1480,7 @@ async function main() {
     if (shuttingDown) return;
     shuttingDown = true;
     setTimeout(() => process.exit(0), 8000).unref();
+    clearInterval(decisionSweeps);
     updater.stop();
     evalHalt.abort();
     killOneShots();
@@ -1520,6 +1550,7 @@ async function main() {
   let hostAdopted = false;
   let idleAtHello: string[] | undefined;
   function onHostHello(ids: string[], busy: string[] | undefined): void {
+    let adoptionRan = false;
     try {
       const owned = engine.ownedSessionIds();
       const first = !hostAdopted;
@@ -1541,6 +1572,7 @@ async function main() {
           }
         }
       }
+      adoptionRan = true;
       const live = new Set([...ids.filter((id) => manager.isActive(id)), ...remote!.queuedSpawns()]);
       for (const id of owned.keys()) if (!live.has(id)) queue.retireSession(id, 'Approval timed out — permission expired');
       // A turn that ended while detached is in the replay; idle is only decided once the replay is delivered
@@ -1549,6 +1581,9 @@ async function main() {
       void engine.tick();
     } catch (e) {
       console.error(`[host-client] reconciling the session host's sessions failed: ${(e as Error).message}`);
+    } finally {
+      // Not on a hello that threw before adopting: sessions still mid-turn would read as idle
+      if (adoptionRan) startDecisionSweeps();
     }
   }
   function onHostReplayDone(active: ReadonlySet<string>): void {
@@ -1581,6 +1616,7 @@ async function main() {
   engine.reconcileStartDelays();
   engine.reconcilePendingLaunches(hostOwnsSessions);
   void engine.tick();
+  if (!hostClient) startDecisionSweeps();
   // Last, so the attach's adoption and reconcile see a fully loaded engine and the run ledger watching
   hostClient?.start();
   const queued = jobQueue.list().length;

@@ -53,7 +53,7 @@ function revise(cur: SequenceWithItems, t: Taken, retried: boolean): { items: Sa
   const old: OldItem[] = cur.items.map((i) => ({
     authorId: i.authorId, state: i.state, reason: i.stateReason ?? null, choice: i.choice, wasChoice: i.wasChoice ?? null, content: key(i),
   }));
-  // No verdict route can queue a reject yet, so every rejection standing at a resubmit is one it answers
+  // A reject is refused while the author is busy and taken back if its turn can't be sent, so every one standing at a resubmit is one it answers
   const sentRejects = new Set(cur.items.filter((i) => i.state === 'rejected').map((i) => i.authorId));
   const r = reviseItems(old, t.checked.items, t.named, sentRejects, key);
   const byId = new Map(r.items.map((x) => [x.authorId, x]));
