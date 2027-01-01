@@ -355,8 +355,10 @@ const UNSAFE_ASSIGN_SUFFIX = [
 ];
 
 function isSafeAssignName(name: string): boolean {
+  // npm reads its node-options setting in any case and hands it to every script as NODE_OPTIONS
   return !UNSAFE_ASSIGN_EXACT.has(name)
     && !UNSAFE_ASSIGN_PREFIX.some((p) => name.startsWith(p))
+    && !/^npm_config_node[_-]options$/i.test(name)
     && !UNSAFE_ASSIGN_SUFFIX.some((s) => name.endsWith(s));
 }
 

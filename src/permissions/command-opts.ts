@@ -1,9 +1,14 @@
 // Options of the commands inline-code.ts looks through; one outside these tables is reported, never guessed at
 
 export const COMMAND_WRAPPERS: ReadonlySet<string> = new Set([
-  'env', 'xargs', 'nohup', 'time', 'sudo', 'command',
+  'env', 'xargs', 'nohup', 'time', 'sudo', 'command', 'nice', 'timeout', 'stdbuf', 'exec', 'builtin',
+  'gnice', 'gtimeout', 'gstdbuf',
 ]);
+// Homebrew installs GNU coreutils under a g prefix
+const GNU_ALIASES: Record<string, string> = { gnice: 'nice', gtimeout: 'timeout', gstdbuf: 'stdbuf' };
 export const SHELLS: ReadonlySet<string> = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+// Their grammar isn't bash's, so a script under one is escalated rather than split
+export const FOREIGN_SHELLS: ReadonlySet<string> = new Set(['tcsh', 'csh', 'fish', 'ksh93']);
 
 interface OptTable {
   flags: string;
@@ -17,6 +22,8 @@ interface OptTable {
   // Modes in which the wrapper runs no command
   noRun?: string;
   noRunLong?: ReadonlySet<string>;
+  // Words the wrapper takes after its options, before the command
+  operands?: number;
 }
 
 const HELP = new Set(['--help', '--version']);
@@ -55,6 +62,17 @@ const WRAPPER_OPTS: Record<string, OptTable> = {
   },
   command: { flags: 'p', valued: '', noRun: 'vV' },
   nohup: { flags: '', valued: '', long: HELP },
+  nice: { flags: '0123456789', valued: 'n', long: HELP, longValued: new Set(['--adjustment']) },
+  timeout: {
+    flags: 'fpv',
+    valued: 'ks',
+    operands: 1,
+    long: new Set(['--foreground', '--preserve-status', '--verbose', ...HELP]),
+    longValued: new Set(['--kill-after', '--signal']),
+  },
+  stdbuf: { flags: '', valued: 'ioe', long: HELP, longValued: new Set(['--input', '--output', '--error']) },
+  exec: { flags: 'cl', valued: 'a' },
+  builtin: { flags: '', valued: '' },
 };
 
 export type WrapperWalk =
@@ -65,8 +83,10 @@ export type WrapperWalk =
 
 // Walks the options of the wrapper at argv[at] up to the command it runs, at `next`
 export function walkWrapper(argv: readonly string[], at: number, prog: string): WrapperWalk {
-  const t = WRAPPER_OPTS[prog]!;
+  const t = WRAPPER_OPTS[GNU_ALIASES[prog] ?? prog]!;
   const env = prog === 'env';
+  // env and sudo set any NAME=value before the command, not just a shell identifier; sudo runs a word starting with `/` or `=`
+  const assignment = (a: string) => a.includes('=') && (env || (prog === 'sudo' && a[0] !== '/' && a[0] !== '='));
   const xargs = prog === 'xargs';
   const split = (value: string | undefined, next: number) => ({ split: value ?? '', next });
   let replace: string | undefined;
@@ -75,10 +95,16 @@ export function walkWrapper(argv: readonly string[], at: number, prog: string): 
   let i = at + 1;
   for (; i < argv.length; i++) {
     const a = argv[i]!;
+    // sudo's getopt ends its options at the first non-option, so a dash word after an assignment is the command
+    if (!env && assigned.length && a.startsWith('-')) break;
     if (a === '--') { i++; break; }
     if (env && a === '-') continue;
-    // env takes any NAME=value before the command, not just a shell identifier
-    if (env && !a.startsWith('-') && a.includes('=')) { assigned.push(a); continue; }
+    if (!a.startsWith('-') && assignment(a)) {
+      // sudo sets `A+=1/gh` as a variable, where a shell would run it as a path; neither reading is safe to pick
+      if (!env && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(a.slice(0, a.indexOf('=')))) return { unaccounted: `sudo assignment ${a}` };
+      assigned.push(a);
+      continue;
+    }
     if (!a.startsWith('-') || a === '-') break;
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
@@ -121,6 +147,7 @@ export function walkWrapper(argv: readonly string[], at: number, prog: string): 
   }
   // GNU env takes every NAME=value operand before the command as an assignment, after `--` too
   if (env) while (i < argv.length && argv[i]!.includes('=')) assigned.push(argv[i++]!);
+  i += t.operands ?? 0;
   if (shell && i >= argv.length) return { next: i, stdinShell: true };
   if (assigned.length) return { next: i, assigned };
   return replace ? { next: i, replace } : { next: i };

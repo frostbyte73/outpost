@@ -1,7 +1,7 @@
 // Ported from frostbyte73/majula packages/policy/src/inline-code.ts; carry its fixes over.
 
 import { splitShellClauses } from './shell-split.js';
-import { COMMAND_WRAPPERS, NODE_MODULE_OPTS, SHELLS, langOf, walkInterpreter, walkShell, walkWrapper, type Lang } from './command-opts.js';
+import { COMMAND_WRAPPERS, FOREIGN_SHELLS, NODE_MODULE_OPTS, SHELLS, langOf, walkInterpreter, walkShell, walkWrapper, type Lang } from './command-opts.js';
 import { isReplModule, isRunner, presenceHit, runnerReaches } from './inline-presence.js';
 
 export type CodeLang = Lang | 'shell';
@@ -17,6 +17,8 @@ export interface WriteCheck {
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+// Only the shell parsing a clause takes NAME+=value; a wrapper or exec'd argv runs that word as a path
+const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 // Past this much inline code the patterns below would cost too much to run on the gate's hot path
 const MAX_CODE = 4096;
 // A command word the shell computes at run time, so no table can say what it runs
@@ -41,6 +43,9 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
   const prog = baseName(argv[0]);
   if (prog === 'eval') return check.command(argv.slice(1).join(' '));
   if (argv[0] === 'source' || argv[0] === '.') return `${prog} runs a script in the shell`;
+  if (FOREIGN_SHELLS.has(prog)) return `${prog} script ${UNACCOUNTED}`;
+  if (DECLARATIONS.has(argv[0] ?? '')) return declarationHit(argv.slice(1));
+  if (prog === 'find') return findExecHit(argv, check);
   const stdin = `${prog} reading its program from stdin`;
   if (SHELLS.has(prog)) {
     const args = argv.slice(1);
@@ -153,8 +158,7 @@ function peelWrappers(argv: string[]): Peeled | undefined {
       replace = w.replace;
     }
     for (const a of w.assigned ?? []) {
-      // env's operands are ordinary words, so their names expand too (`NODE_OPTION{S,}=…`)
-      const hit = /[{$`]/.test(a.slice(0, a.indexOf('='))) ? `env assignment name ${UNACCOUNTED}` : assignmentHit(a);
+      const hit = operandAssignmentHit(a);
       if (hit) return { hit };
     }
     const after = skipAssignments(argv, w.next);
@@ -213,24 +217,70 @@ function shellQuote(word: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
-function skipAssignments(argv: string[], from: number): { next: number; hit?: string } {
+function skipAssignments(argv: string[], from: number, assignment = ASSIGNMENT): { next: number; hit?: string } {
   let i = from;
-  for (; i < argv.length && ASSIGNMENT.test(argv[i]!); i++) {
+  for (; i < argv.length && assignment.test(argv[i]!); i++) {
     const hit = assignmentHit(argv[i]!);
     if (hit) return { next: i, hit };
   }
   return { next: i };
 }
 
+// A clause's own leading assignments, which the shell takes with NAME+=value too
+export function leadingAssignments(argv: string[]): { next: number; hit?: string } {
+  return skipAssignments(argv, 0, SHELL_ASSIGNMENT);
+}
+
+// Builtins whose NAME=value operands set variables a later command inherits
+const DECLARATIONS = new Set(['export', 'declare', 'typeset', 'readonly', 'local']);
+
+function declarationHit(words: string[]): string | undefined {
+  for (const w of words) {
+    if (w.startsWith('-') || !w.includes('=')) continue;
+    const hit = operandAssignmentHit(w);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+// An assignment passed as an ordinary word, whose name the shell expands and globs too (`NODE_OPTION{S,}=…`)
+function operandAssignmentHit(word: string): string | undefined {
+  return /[{$`*?[]/.test(word.slice(0, word.indexOf('='))) ? `assignment name ${UNACCOUNTED}` : assignmentHit(word);
+}
+
+export const FIND_EXEC: ReadonlySet<string> = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+
+// Every exec primary is checked, since one may be another primary's operand (`-name -exec`) and a real one follows
+function findExecHit(argv: string[], check: WriteCheck): string | undefined {
+  for (let i = 1; i < argv.length; i++) {
+    if (!FIND_EXEC.has(argv[i]!)) continue;
+    let end = i + 1;
+    // find ends the command at `;`, or at `+` only right after `{}`
+    while (end < argv.length && argv[end] !== ';' && !(argv[end] === '+' && argv[end - 1] === '{}')) end++;
+    const cmd = argv.slice(i + 1, end);
+    const peeled = peelWrappers(cmd);
+    const word = peeled && 'argv' in peeled ? peeled.argv[0] : cmd[0];
+    if (word !== undefined && (word.includes('{}') || word.includes(XARGS_OPERAND))) return 'find running a command taken from its input';
+    const hit = cmd.length ? check.argv(cmd) : undefined;
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 // Variables that make node or perl load code before the command runs, or python open a REPL after it
 function assignmentHit(word: string): string | undefined {
   const eq = word.indexOf('=');
-  const name = word.slice(0, eq);
+  const appends = word[eq - 1] === '+';
+  const name = word.slice(0, appends ? eq - 1 : eq);
   const value = word.slice(eq + 1);
+  // npm copies its node-options setting into NODE_OPTIONS for every script it runs, reading the name in any case
+  const node = name === 'NODE_OPTIONS' || /^npm_config_node[_-]options$/i.test(name);
   if (name === 'PYTHONINSPECT') return value ? 'PYTHONINSPECT opens a REPL on stdin' : undefined;
-  if (name !== 'NODE_OPTIONS' && name !== 'PERL5OPT') return undefined;
+  if (!node && name !== 'PERL5OPT') return undefined;
+  // The appended value joins one set earlier, so neither part alone shows what loads
+  if (appends) return `${name} appended to, so its full value isn't visible`;
   if (/[$`{]/.test(value)) return `${name} expanded at run time`;
-  if (name === 'NODE_OPTIONS') return nodeOptionsLoadData(value) ? 'NODE_OPTIONS loading a data: URL' : undefined;
+  if (node) return nodeOptionsLoadData(value) ? `${name} loading a data: URL` : undefined;
   // perl reads each whitespace-separated word of PERL5OPT as its own switch, skipping a bare `-`, and the dash is optional
   const hides = value.split(/\s+/).filter(Boolean).some((w) => {
     const walk = walkInterpreter(['perl', w.startsWith('-') ? w : `-${w}`], 'perl', 'perl');
