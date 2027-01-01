@@ -332,8 +332,11 @@ export interface OrchestratedStep extends StepBase {
   // The batch most recently handed to the controller. Persisted rather than passed as an
   // argument so a cold resume can still show the controller what woke it.
   lastDelivered?: InboxItem[];
+  // `continues`: the round follows straight on from the controller's own work (a self-round, a
+  // policy correction, its fan-out finishing), so the step keeps its launch slot until it fires.
+  // A round that answers a wait — the user, CI, a teammate — queues for a slot instead.
   pendingRound?: { id: string; action: string; note?: string; delivered?: InboxItem[];
-    delivery?: { id: string; state: 'admitted' | 'accepted' } };
+    delivery?: { id: string; state: 'admitted' | 'accepted' }; continues?: true };
   waitingOn?: WaitSpec;
   roundsSpent: number;
   consecutiveSelfRounds: number;

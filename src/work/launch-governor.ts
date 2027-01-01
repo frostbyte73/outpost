@@ -14,6 +14,9 @@ export interface LaunchRequest {
   priority: LaunchPriority;
   enqueuedAt: number;
   jobInProgress: boolean;
+  // The step (or orchestrator) already ran a turn and is coming back from a wait — the user's
+  // answer, CI, a review — that it gave its slot up for. It goes ahead of steps that haven't started.
+  resuming?: boolean;
   label?: string;
   // Performs the actual spawn/send. Returns true if it started a turn (so the occupied slot
   // will be released by that turn's Stop hook), or false if it bailed without starting one
@@ -30,6 +33,10 @@ export interface LaunchGovernorDeps {
   getSnapshot: () => TokenUsageSnapshot | undefined;
   // The configured slot ceiling; usage tapers the live count down from it toward one.
   getConcurrency: () => number;
+  // Units (see launchUnit) carrying straight on between turns — a controller's next round, its
+  // fan-out — keep their slot, so the queue can't hand it to a step that hasn't started yet and
+  // leave this one parked halfway through. A unit waiting on anything lets its slot go.
+  heldUnits?: () => Iterable<string>;
   now?: () => number;
   onChange?: () => void;
 }
@@ -41,8 +48,8 @@ export interface LaunchGovernorDeps {
 export interface LaunchQueueSummary {
   paused: boolean;
   parked: number;
-  // Turns holding a slot right now, and the cap after usage tapering. `active` can exceed `slots`: a user
-  // launch and an `immediate` take a slot without waiting for one.
+  // Steps (and planning orchestrators) holding a slot right now, and the cap after usage tapering.
+  // `active` can exceed `slots`: a user launch and an `immediate` take a slot without waiting for one.
   active: number;
   slots: number;
   reason: string | null;
@@ -58,6 +65,12 @@ export interface LaunchQueueSummary {
 export type UsageWindow = 'five_hour' | 'seven_day';
 const BLOCKER: Partial<Record<string, UsageWindow>> = { 'five-hour-ceiling': 'five_hour', 'over-budget': 'seven_day' };
 
+// What a slot is held by: a step (`${jobId}#${stepId}`) or a job's orchestrator, never a single
+// turn. A fan-out child (`${jobId}#${stepId}#${dispatchId}`) runs in its step's slot.
+export function launchUnit(key: string): string {
+  return key.split('#', 2).join('#');
+}
+
 export type LaunchState =
   | { state: 'running' }
   | { state: 'queued'; reason: string }
@@ -71,6 +84,7 @@ export class LaunchGovernor {
   // early is the safe side to err on.
   private ignoreBudgetUntil = 0;
   private ignoreTimer: ReturnType<typeof setTimeout> | undefined;
+  private refreshQueued = false;
 
   constructor(private deps: LaunchGovernorDeps) {}
 
@@ -100,18 +114,26 @@ export class LaunchGovernor {
     return this.ignoringBudget() ? max : launchSlots(max, this.deps.getSnapshot(), this.now());
   }
 
-  private slotOk(): boolean {
-    return this.active.size < this.slots();
+  private occupied(): Set<string> {
+    const units = new Set(this.deps.heldUnits?.() ?? []);
+    for (const key of this.active.values()) units.add(launchUnit(key));
+    return units;
+  }
+
+  // A launch for a unit that already holds a slot continues in it; anything else needs a free one.
+  private slotOk(req?: LaunchRequest, occupied = this.occupied()): boolean {
+    if (req && occupied.has(launchUnit(req.key))) return true;
+    return occupied.size < this.slots();
   }
 
   private paused(): boolean {
     return this.deps.isPaused?.() ?? false;
   }
 
-  private canLaunch(req: LaunchRequest): boolean {
+  private canLaunch(req: LaunchRequest, occupied?: Set<string>): boolean {
     if (req.priority === 'user') return true;
     if (this.paused()) return false;
-    return req.priority === 'immediate' || (this.headroom().ok && this.slotOk());
+    return req.priority === 'immediate' || (this.headroom().ok && this.slotOk(req, occupied));
   }
 
   setPaused(paused: boolean): void {
@@ -167,6 +189,21 @@ export class LaunchGovernor {
     this.drain();
   }
 
+  // A unit can let go of its slot with no turn ending — a step settling on the user's Approve, a
+  // job abandoned mid-review — so the engine calls this on every job change. Deferred and
+  // coalesced: it fires from inside queue writes, often ones a launch's own run() is making.
+  refresh(): void {
+    if (this.refreshQueued || this.parked.size === 0) return;
+    this.refreshQueued = true;
+    queueMicrotask(() => {
+      this.refreshQueued = false;
+      const before = this.parked.size;
+      this.drain();
+      // A held unit settling changes the occupancy the meter shows even when nothing fired.
+      if (this.parked.size === before && before > 0) this.emit();
+    });
+  }
+
   onUsageSnapshot(): void {
     this.drain();
     // Still holding work: the reason and the opening estimate moved with the usage, even though
@@ -177,7 +214,7 @@ export class LaunchGovernor {
   summary(): LaunchQueueSummary {
     const paused = this.paused();
     const occupancy = {
-      active: this.active.size,
+      active: this.occupied().size,
       slots: this.slots(),
       blocker: this.budget().blocker,
       ignoreBudgetUntil: this.ignoringBudget() ? this.ignoreBudgetUntil : null,
@@ -257,7 +294,8 @@ export class LaunchGovernor {
   // Bare reason — the "Queued — " prefix is added once by the PWA (vm/tracked.js).
   private queuedReason(): string {
     if (this.paused()) return 'Job queue paused';
-    if (!this.slotOk()) return `${this.active.size}/${this.slots()} slots busy`;
+    const occupied = this.occupied();
+    if (!this.slotOk(undefined, occupied)) return `${occupied.size}/${this.slots()} slots busy`;
     return this.headroom().reason;
   }
 
@@ -266,10 +304,15 @@ export class LaunchGovernor {
     this.evaluating = true;
     try {
       // Whatever may go now, in order: an `immediate` held only by a pause goes first and past
-      // the budget, then in-progress jobs before new ones, then FIFO.
+      // the budget, then a step continuing in the slot it holds, then one coming back to take
+      // a slot again, then in-progress jobs before new ones, then FIFO.
       for (;;) {
-        const next = [...this.parked.values()].filter((r) => this.canLaunch(r)).sort(
+        const occupied = this.occupied();
+        const holds = (r: LaunchRequest) => (occupied.has(launchUnit(r.key)) ? 0 : 1);
+        const next = [...this.parked.values()].filter((r) => this.canLaunch(r, occupied)).sort(
           (a, b) => (a.priority === 'immediate' ? 0 : 1) - (b.priority === 'immediate' ? 0 : 1)
+            || holds(a) - holds(b)
+            || (b.resuming ? 1 : 0) - (a.resuming ? 1 : 0)
             || (b.jobInProgress ? 1 : 0) - (a.jobInProgress ? 1 : 0) || a.enqueuedAt - b.enqueuedAt,
         )[0];
         if (!next) break;

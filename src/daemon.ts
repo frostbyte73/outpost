@@ -31,6 +31,7 @@ import { UserPrsWatcher, userPrsImport } from './integrations/user-prs-watcher.j
 import { ReviewIntake } from './integrations/review-intake.js';
 import { WorkEngine } from './work/engine.js';
 import { LaunchGovernor } from './work/launch-governor.js';
+import { heldLaunchUnits } from './work/launch-units.js';
 import { createOutpostDispatch } from './work/outpost-mcp.js';
 import { createDecisionIntake } from './decisions/intake.js';
 import { DecisionStore } from './decisions/store.js';
@@ -660,10 +661,12 @@ async function main() {
   const launchGovernor = new LaunchGovernor({
     getSnapshot: () => latestAccountUsage ?? undefined,
     getConcurrency: () => preferencesStore.getLaunchConcurrency(),
+    heldUnits: () => heldLaunchUnits(jobQueue.list()),
     isPaused: () => preferencesStore.getLaunchQueuePaused(),
     setPaused: (paused) => { preferencesStore.merge({ launchQueuePaused: paused }); },
     onChange: () => notifyLaunchStatesChanged(),
   });
+  jobQueue.subscribe(() => launchGovernor.refresh());
   const decisionStore = new DecisionStore(store.db);
   const decisions = createDecisionIntake({
     store: decisionStore,

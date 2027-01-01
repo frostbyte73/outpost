@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { LaunchGovernor, type LaunchRequest } from '../../src/work/launch-governor.js';
+import { LaunchGovernor, launchUnit, type LaunchRequest } from '../../src/work/launch-governor.js';
 import { evaluateHeadroom, type TokenUsageSnapshot } from '../../src/schedules/headroom.js';
 
 const NOW = 1_700_000_000_000;
@@ -380,5 +380,83 @@ describe('LaunchGovernor — the user pause', () => {
     sub('b', 'immediate');
     expect(gov.forceFireAll()).toBe(2);
     expect(fired.sort()).toEqual(['a', 'b']);
+  });
+});
+
+describe('LaunchGovernor — a slot belongs to a step, not a turn', () => {
+  function stepHarness(concurrency: number) {
+    const held = new Set<string>();
+    const fired: string[] = [];
+    let changes = 0;
+    const gov = new LaunchGovernor({
+      getSnapshot: () => healthy,
+      getConcurrency: () => concurrency,
+      heldUnits: () => held,
+      now: () => NOW,
+      onChange: () => { changes++; },
+    });
+    const sub = (key: string, sessionId: string, extra: Partial<LaunchRequest> = {}) =>
+      gov.submit(req({ key, sessionId, run: () => { fired.push(sessionId); return true; }, ...extra }));
+    return { gov, held, fired, sub, changeCount: () => changes };
+  }
+
+  it('keys a fan-out child to its step', () => {
+    expect(launchUnit('j#s#d')).toBe('j#s');
+    expect(launchUnit('j#s')).toBe('j#s');
+    expect(launchUnit('j#orchestrator')).toBe('j#orchestrator');
+  });
+
+  it('a step carrying on between turns keeps its slot, so a step that has not started does not take it', () => {
+    const { gov, held, fired, sub } = stepHarness(1);
+    sub('j1#a', 'a1');
+    held.add('j1#a');
+    sub('j2#b', 'b1');
+    gov.turnEnded('a1');
+    expect(fired).toEqual(['a1']);
+    expect(gov.describe('j2#b').state).toBe('queued');
+    expect(gov.summary()).toMatchObject({ active: 1, slots: 1 });
+  });
+
+  it('a step continues in the slot it holds even when every slot is taken', () => {
+    const { gov, held, fired, sub } = stepHarness(1);
+    held.add('j1#a');
+    sub('j1#a', 'a2');
+    sub('j1#a#d1', 'a-child');
+    expect(fired).toEqual(['a2', 'a-child']);
+    expect(gov.summary()).toMatchObject({ active: 1 });
+  });
+
+  it('a slot freed by a settled step goes to a waiting step on the next turn end', () => {
+    const { gov, held, fired, sub } = stepHarness(2);
+    held.add('j1#a');
+    held.add('j2#b');
+    sub('j3#c', 'c1', { enqueuedAt: 1, jobInProgress: true });
+    expect(fired).toEqual([]);
+    held.delete('j2#b');
+    gov.turnEnded('nothing');
+    expect(fired).toEqual(['c1']);
+  });
+
+  it('a step coming back from a CI wait goes ahead of one that has not started', () => {
+    const { gov, held, fired, sub } = stepHarness(1);
+    held.add('j1#a');
+    sub('j2#new', 'n1', { enqueuedAt: 1, jobInProgress: true });
+    sub('j3#back', 'b1', { enqueuedAt: 2, resuming: true });
+    held.delete('j1#a');
+    gov.turnEnded('nothing');
+    expect(fired).toEqual(['b1']);
+    expect(gov.describe('j2#new').state).toBe('queued');
+  });
+
+  it('refresh hands a settled step\'s slot to the next waiting step', async () => {
+    const { gov, held, fired, sub } = stepHarness(1);
+    held.add('j1#a');
+    sub('j2#b', 'b1');
+    expect(fired).toEqual([]);
+    held.delete('j1#a');
+    gov.refresh();
+    gov.refresh();
+    await Promise.resolve();
+    expect(fired).toEqual(['b1']);
   });
 });

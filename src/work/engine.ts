@@ -129,7 +129,8 @@ export interface StepEditPatch {
 // apply. A controller's self-round rebound to one of these (the common shape of the reactive
 // workflow) is included by design: submitLaunch reads the BOUND action, so the round that
 // actually fixes the red CI jumps the queue. An unbound self-round routes as `queued` and
-// self-unblocks when the prior turn's Stop frees the slot — see releaseLaunchSlot.
+// continues in the slot its step already holds (heldLaunchUnits) — only the budget or a pause parks it.
+// Every other resume (an approved draft, a gate answer, a wake) queues for a slot, ahead of new steps.
 const REACTIVE_ACTIONS = new Set([
   'code.fix-ci', 'code.resolve-conflicts', 'code.fix-pr-comment', 'code.triage-pr-comments',
 ]);
@@ -1015,9 +1016,12 @@ export class WorkEngine {
     const priority: LaunchPriority = o.userInitiated ? 'user'
       : (job?.highPriority || isReactiveAction(o.action)) ? 'immediate' : 'queued';
     const jobInProgress = !!job && job.steps.some((s) => !!s.sessionId || handlerFor(s).isResolved(s));
+    const resuming = o.stepId
+      ? !!job?.steps.find((s) => s.id === o.stepId)?.sessionId
+      : !!job?.orchestratorSessionId;
     gov.submit({
       key: o.key, jobId: o.jobId, stepId: o.stepId, sessionId: o.sessionId,
-      priority, enqueuedAt: this.ctx.now(), jobInProgress,
+      priority, enqueuedAt: this.ctx.now(), jobInProgress, resuming,
       ...(o.label ? { label: o.label } : {}),
       run,
     });

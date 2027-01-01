@@ -129,7 +129,7 @@ export function applyMove(
       return;
     }
     const item = stamp(host, { kind: 'policy-rejection', reason: verdict.reason });
-    const round = { id: host.newId(), action: step.controller, delivered: [item] };
+    const round = { id: host.newId(), action: step.controller, delivered: [item], continues: true as const };
     host.mutateStep(jobId, stepId, (s) => {
       const updated = recordProgress(s, p);
       return { ...deliverImmediate({ ...updated, inbox: [...s.inbox, item] }, [item]), pendingPolicyStrike: true, pendingRound: round };
@@ -169,7 +169,7 @@ function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: Ne
   switch (move.kind) {
     case 'self-round': {
       const step = host.getStep(jobId, stepId)!;
-      const round = { id: host.newId(), action: move.action ?? step.controller, note: move.note, delivered: step.lastDelivered };
+      const round = { id: host.newId(), action: move.action ?? step.controller, note: move.note, delivered: step.lastDelivered, continues: true as const };
       host.mutateStep(jobId, stepId, (s) => ({
         ...update(s), state: 'running', waitingOn: undefined, pendingRound: round,
         consecutiveSelfRounds: productive ? 0 : s.consecutiveSelfRounds + 1,
@@ -299,7 +299,11 @@ export function deliverInbox(host: OrchestratedHost, jobId: string, stepId: stri
     return;
   }
   const { step: drained } = drainForDelivery(step);
-  const round = { id: host.newId(), action: step.controller, delivered: drained.lastDelivered };
+  const round = {
+    id: host.newId(), action: step.controller, delivered: drained.lastDelivered,
+    // A child finishing is the step's own work coming back, even under a wait that also watches CI.
+    ...(step.inbox.some((i) => i.kind === 'dispatch-done') ? { continues: true as const } : {}),
+  };
   host.mutateStep(jobId, stepId, () => ({ ...drained, pendingRound: round }));
   host.resumeController(jobId, stepId, undefined, undefined, round.id);
 }

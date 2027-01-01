@@ -453,6 +453,22 @@ describe('pushInbox / deliverInbox', () => {
     expect(get().state).toBe('running');
   });
 
+  it('a wake from CI or the user is not a continuation, so it queues for a launch slot', () => {
+    const { h, get } = host(step({ state: 'waiting', waitingOn: { reason: 'ci', events: ['ci'] } }));
+    pushInbox(h, 'j1', 's1', msg);
+    expect(get().pendingRound?.continues).toBeUndefined();
+  });
+
+  it('the round after a child finishes continues in the step\'s slot, even under a wait that also watches CI', () => {
+    const { h, get } = host(step({
+      state: 'waiting', waitingOn: { reason: 'x', events: ['dispatches', 'ci'] },
+      dispatches: [{ id: 'd1', action: 'code.review-diff', brief: '', status: 'done', attempts: 1 } as never],
+    }));
+    pushInbox(h, 'j1', 's1', { kind: 'dispatch-done', dispatchId: 'd1' });
+    expect(h.resumeController).toHaveBeenCalledTimes(1);
+    expect(get().pendingRound?.continues).toBe(true);
+  });
+
   it('accumulates without delivering while the session is mid-turn', () => {
     const { h, get } = host(step(), true);
     pushInbox(h, 'j1', 's1', msg);
