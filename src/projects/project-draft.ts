@@ -4,6 +4,7 @@ import { TOKENS_CSS, tokensCss } from './mockups.js';
 import { checkGate, type FolderView, type Gate } from './map-check.js';
 import { LEVELS, emptyMap, levelRank, parseMap, renderMap, type Level, type ProjectMap } from './map-model.js';
 import { applyOps, type Op } from './map-ops.js';
+import { canonical } from '../decisions/check.js';
 
 // Operation-based drafts (docs/design/project-planning.md D5). A project-model step sends deltas —
 // ops on map.json and whole-file writes of small prose files — and the daemon keeps the materialised
@@ -234,6 +235,14 @@ export function applyProjectDraft(args: ApplyDraftArgs): { output: ProjectOutput
   }
   for (const [path, content] of [...root].sort(([a], [b]) => a.localeCompare(b))) files.push({ path, content });
 
+  // A delta resends the ops behind its map: refs, so the same upstream op arrives once per revision
+  const upstream = [...(previous?.upstream ?? [])];
+  const seen = new Set(upstream.map((u) => canonical(u.op)));
+  for (const u of newUpstream) {
+    const k = canonical(u.op);
+    if (!seen.has(k)) { seen.add(k); upstream.push(u); }
+  }
+
   const warnings = gateWarnings(spec.gate, map, args.milestone, folder, catalog);
   const output: ProjectOutput = {
     slug,
@@ -241,7 +250,7 @@ export function applyProjectDraft(args: ApplyDraftArgs): { output: ProjectOutput
     summary: (input.summary as string | undefined) ?? previous?.summary ?? '',
     gate: spec.gate,
     ops: [...(previous?.ops ?? []), ...ops],
-    upstream: [...(previous?.upstream ?? []), ...newUpstream],
+    upstream,
     warnings,
     changes: diffMaps(baseMap, map),
     checklist: checklistOf(map, catalog),

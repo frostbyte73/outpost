@@ -117,6 +117,21 @@ describe('queued verdicts and declines', () => {
     expect(store.queuedSequenceIds()).toEqual([]);
   });
 
+  it('a fully accepted stage still comes due after an unchanged resubmit; a plain draft waits for its Approve', () => {
+    for (const stage of [true, false]) {
+      const store = new DecisionStore(openScratchDb());
+      const k: DraftKey = { jobId: 'j1', stepId: 's1', draftKind: 'author_draft', draftRef: 'author-draft' };
+      const items = [item('a', 1, 'X'), item('b', 2, 'Y')];
+      const seq = store.save({ ...k, stage, items }, 0);
+      for (const i of seq.items) expect(store.decide({ itemId: i.id, verdict: 'accept', version: 1 }, 1).ok).toBe(true);
+      expect(store.save({ ...k, stage, items: items.map((i) => ({ ...i, bump: false })) }, 2).version).toBe(2);
+      expect(store.due(100_000).map((s) => s.id)).toEqual(stage ? [seq.id] : []);
+      if (!stage) continue;
+      expect(store.decide({ itemId: seq.items[0]!.id, verdict: 'ask', version: 2, note: 'why?' }, 3).ok).toBe(true);
+      expect(store.due(100_000)).toEqual([]);
+    }
+  });
+
   it('an ask does not stand in the way of undoing an accept', () => {
     const { store, ids, decide } = setup();
     decide('a', 'accept', 10);

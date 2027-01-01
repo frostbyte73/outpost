@@ -9,6 +9,7 @@ import type { DecisionItem, DecisionStore, DraftKind, OpenQuery, PlanTarget, Seq
 // How a decision sequence reaches the draft it decides: is it still waiting, approve it, send a Reject back (storage.md D15)
 
 export const DECIDE_FIRST = 'decide its decisions';
+export const STAGE_APPROVE = 'this draft is decided in stages: accept each decision and the author carries on to the next stage';
 
 export type Outcome = { ok: true } | { ok: false; reason: string };
 
@@ -291,6 +292,10 @@ export function createDecisionGuard(
   const pass: GuardResult = { done: () => {} };
   return (q) => {
     const open = openQueryFor(deps, q);
+    // Between stages the last one is resolved, so openFor sees nothing while the live draft is still that stage's version
+    const last = open && deps.store.lastFor(open);
+    const lastLive = last?.stage ? adapters[last.draftKind].live(last) : undefined;
+    if (last && lastLive && binds(last, lastLive)) return { refusal: STAGE_APPROVE };
     const seq = open && deps.store.openFor(open);
     const live = seq && adapters[seq.draftKind].live(seq);
     if (!seq || !live || !binds(seq, live)) return pass;

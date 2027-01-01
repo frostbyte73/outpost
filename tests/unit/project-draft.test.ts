@@ -81,6 +81,11 @@ describe('applyProjectDraft', () => {
     expect(map.goals[0]!.measure).toBe('40%');
     expect(second.ops).toHaveLength(2);
     expect(second.upstream).toEqual([{ reason: 'raised the bar', op: expect.objectContaining({ kind: 'goal' }) }]);
+
+    const third = ok(run({ spec: STRUCTURE, base, previous: second, input: {
+      ops: [{ op: 'upsert', kind: 'goal', id: 'G1', upstream: { reason: 'raised the bar' }, fields: { measure: '40%' } }],
+    } })).output;
+    expect(third.upstream).toHaveLength(1);
   });
 
   it('lists files that differ from the base, plus a gated step\'s map in its base bytes', () => {

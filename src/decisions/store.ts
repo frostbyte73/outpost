@@ -114,6 +114,9 @@ const DECLINED = (seq: string) => `COALESCE((SELECT d.verdict FROM decision_verd
 
 const DECLINE_STANDS = 'Undo the Decline first';
 
+// A stage has no Approve to fall back on, so a resubmit that kept every item accepted comes due on the accepts it already has
+const AT_VERSION = (v: string) => `(s.stage = 1 OR ${v}.sequence_version = s.version)`;
+
 export class DecisionStore {
   // Told after every write that touches a sequence, outside its transaction
   onChange?: (jobId: string) => void;
@@ -185,6 +188,16 @@ export class DecisionStore {
     );
     const seq = row && this.withItems(row);
     return seq && seq.items.some((i) => i.state !== 'dropped') ? seq : undefined;
+  }
+
+  // The newest sequence for the query, resolved or not
+  lastFor(q: OpenQuery): SequenceWithItems | undefined {
+    const byRef = q.draftRef === undefined ? '' : ' AND draft_ref = ?';
+    const row = this.db.get<Row>(
+      `SELECT * FROM decision_sequence WHERE job_id = ? AND step_id IS ? AND draft_kind = ?${byRef} ORDER BY rowid DESC LIMIT 1`,
+      [q.jobId, q.stepId ?? null, q.draftKind, ...(q.draftRef === undefined ? [] : [q.draftRef])],
+    );
+    return row && this.withItems(row);
   }
 
   item(itemId: string): { item: DecisionItem; sequence: SequenceWithItems } | undefined {
@@ -268,18 +281,18 @@ export class DecisionStore {
     this.changed(sequenceId);
   }
 
-  // All non-dropped items accepted, a user accept at this version and after the newest Ask, and past the undo window
+  // All non-dropped items accepted, a user accept at this version (any version on a stage) and after the newest Ask, and past the undo window
   due(now = Date.now(), id?: string): SequenceWithItems[] {
     const rows = this.db.all<Row>(
       `SELECT s.* FROM decision_sequence s WHERE s.resolved_at IS NULL${id === undefined ? '' : ' AND s.id = ?'}
          AND EXISTS (SELECT 1 FROM decision_item i WHERE i.sequence_id = s.id AND i.state <> 'dropped')
          AND NOT EXISTS (SELECT 1 FROM decision_item i WHERE i.sequence_id = s.id AND i.state NOT IN ('accepted', 'reworded', 'dropped'))
          AND EXISTS (SELECT 1 FROM decision_verdict v WHERE v.sequence_id = s.id AND v.by = 'user' AND v.verdict = 'accept'
-           AND v.sequence_version = s.version)
+           AND ${AT_VERSION('v')})
          AND NOT ${DECLINED('s.id')}
          AND NOT EXISTS (SELECT 1 FROM decision_verdict a WHERE a.sequence_id = s.id AND a.verdict = 'ask'
            AND a.at > (SELECT MAX(u.at) FROM decision_verdict u WHERE u.sequence_id = s.id AND u.by = 'user' AND u.verdict = 'accept'
-             AND u.sequence_version = s.version))
+             AND ${AT_VERSION('u')}))
        ORDER BY s.rowid`,
       id === undefined ? [] : [id],
     );

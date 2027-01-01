@@ -153,6 +153,23 @@ describe('decision applier', () => {
     expect(approve).not.toHaveBeenCalled();
   });
 
+  it('nudges a fully accepted stage the author resubmitted unchanged', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const live = { sessionId: 'sess', draftVersion: 1 };
+    const { adapter } = fakeAdapter(live);
+    const sendSessionTurn = vi.fn(async () => {});
+    const applier = applierFor(store, adapter, { sendSessionTurn });
+    const stageKey: DraftKey = { jobId: 'j1', stepId: 's1', draftKind: 'author_draft', draftRef: 'author-draft' };
+    store.save({ ...stageKey, draftVersion: 1, stage: true, items: [item('a', 1)] }, 0);
+    decide(store, stageKey, 'a', 'accept', 0);
+    store.save({ ...stageKey, draftVersion: 2, stage: true, items: [{ ...item('a', 1), bump: false }] }, 1000);
+    live.draftVersion = 2;
+
+    await applier.sweep(11000);
+    expect(sendSessionTurn).toHaveBeenCalledWith('sess', STAGE_NUDGE);
+    expect(store.current(stageKey)!.resolvedAt).toBeDefined();
+  });
+
   it('sends queued verdicts one per idle author, in the order given', async () => {
     const store = new DecisionStore(openScratchDb());
     const { adapter } = fakeAdapter();
