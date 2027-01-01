@@ -6,8 +6,11 @@ import {
 import type { Dispatch, InboxItem, NextMove, OrchestratedStep, WatchedEvent } from './work-types.js';
 import type { EffectivePreapprovals } from './preapprovals.js';
 import type { Size } from '../steps/plan-size.js';
-import { gateRefs, type DecisionIntake } from '../decisions/intake.js';
+import { gateRefs, TRIAGE_ACTION, type DecisionIntake } from '../decisions/intake.js';
+import { threadResolver } from '../decisions/refs.js';
+import { parseDraftedReplies, triageThreads } from '../decisions/triage.js';
 import type { DraftKey } from '../decisions/store.js';
+import { draftKey } from './write-draft-runner.js';
 
 type UpdateRound = (step: OrchestratedStep) => OrchestratedStep;
 
@@ -33,17 +36,39 @@ export interface OrchestratedHost {
   newId(): string;
   now(): number;
   decisions?: DecisionIntake;
+  // An approved triage gate's replies are mid-accept; in memory only, since it guards one in-process await
+  postingReplies?(stepId: string): boolean;
+  appendStepEvent?(jobId: string, stepId: string, body: string): void;
 }
 
-const gateKey = (jobId: string, stepId: string): DraftKey => ({ jobId, stepId, draftKind: 'gate', draftRef: 'gate' });
+export const gateKey = (jobId: string, stepId: string): DraftKey => ({ jobId, stepId, draftKind: 'gate', draftRef: 'gate' });
 
 // Throws a gate's refusal and stores nothing, so a caller with its own side effects can check first
-export function takeGate(host: OrchestratedHost, jobId: string, stepId: string, move: Extract<NextMove, { kind: 'gate' }>) {
+export function takeGate(
+  host: OrchestratedHost, jobId: string, stepId: string, move: Extract<NextMove, { kind: 'gate' }>, artifacts?: Record<string, string>,
+) {
   const s = host.getStep(jobId, stepId)!;
+  const action = s.boundAction ?? s.controller;
+  // Approval checks and posts each decision's one thread
+  if (action === TRIAGE_ACTION && Array.isArray(move.decisions)
+    && move.decisions.some((d) => !Array.isArray((d as { refs?: unknown })?.refs) || (d as { refs: unknown[] }).refs.length !== 1)) {
+    throw new Error('Each triage decision names exactly one thread: refs: ["thread:<commentId>"].');
+  }
   return host.decisions?.take({
-    action: s.boundAction ?? s.controller, key: gateKey(jobId, stepId),
-    args: { decisions: move.decisions, changed: move.changed, reworded: move.reworded }, refs: () => gateRefs(move.draft),
+    action, key: gateKey(jobId, stepId),
+    args: { decisions: move.decisions, changed: move.changed, reworded: move.reworded },
+    refs: () => (action === TRIAGE_ACTION ? triageRefs(s, artifacts) : gateRefs(move.draft)),
   });
+}
+
+// A round that resumes the controller itself takes the supersede notices held for it
+const heldNotices = (s: OrchestratedStep, action: string) => (action === s.controller ? s.supersededNotices ?? [] : []);
+
+// Thread refs only, built from this submit's draftedReplies before recordProgress stores them
+function triageRefs(s: OrchestratedStep, artifacts?: Record<string, string>) {
+  const drafts = parseDraftedReplies(artifacts?.draftedReplies ?? s.artifacts?.draftedReplies);
+  if ('error' in drafts) throw new Error(drafts.error);
+  return { resolve: threadResolver(triageThreads(s.pr?.comments ?? [], drafts)) };
 }
 
 export interface ProgressPayload {
@@ -129,10 +154,14 @@ export function applyMove(
       return;
     }
     const item = stamp(host, { kind: 'policy-rejection', reason: verdict.reason });
-    const round = { id: host.newId(), action: step.controller, delivered: [item], continues: true as const };
+    const delivered = [item, ...heldNotices(step, step.controller)];
+    const round = { id: host.newId(), action: step.controller, delivered, continues: true as const };
     host.mutateStep(jobId, stepId, (s) => {
       const updated = recordProgress(s, p);
-      return { ...deliverImmediate({ ...updated, inbox: [...s.inbox, item] }, [item]), pendingPolicyStrike: true, pendingRound: round };
+      return {
+        ...deliverImmediate({ ...updated, inbox: [...s.inbox, item] }, [item]),
+        lastDelivered: delivered, supersededNotices: undefined, pendingPolicyStrike: true, pendingRound: round,
+      };
     });
     host.resumeController(jobId, stepId, undefined, undefined, round.id);
     return;
@@ -140,12 +169,12 @@ export function applyMove(
 
   return runMove(host, jobId, stepId, verdict.move, productive, (s) => ({
     ...recordProgress(s, p), roundsSpent: s.roundsSpent + 1, pendingRound: undefined, pendingPolicyStrike: false,
-  }));
+  }), p.artifacts);
 }
 
 function openGate(
   host: OrchestratedHost, jobId: string, stepId: string,
-  gate: { draft: string; question: string; choices?: string[] }, update: UpdateRound,
+  gate: { draft: string; question: string; choices?: string[]; raisedBy?: string }, update: UpdateRound,
 ): void {
   host.mutateStep(jobId, stepId, (s) => ({
     ...update(s),
@@ -165,13 +194,20 @@ function openGate(
   }));
 }
 
-function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: NextMove, productive: boolean, update: UpdateRound): string[] | undefined {
+function runMove(
+  host: OrchestratedHost, jobId: string, stepId: string, move: NextMove, productive: boolean, update: UpdateRound,
+  artifacts?: Record<string, string>,
+): string[] | undefined {
   switch (move.kind) {
     case 'self-round': {
       const step = host.getStep(jobId, stepId)!;
-      const round = { id: host.newId(), action: move.action ?? step.controller, note: move.note, delivered: step.lastDelivered, continues: true as const };
+      const action = move.action ?? step.controller;
+      const notices = heldNotices(step, action);
+      const delivered = notices.length ? [...(step.lastDelivered ?? []), ...notices] : step.lastDelivered;
+      const round = { id: host.newId(), action, note: move.note, delivered, continues: true as const };
       host.mutateStep(jobId, stepId, (s) => ({
         ...update(s), state: 'running', waitingOn: undefined, pendingRound: round,
+        ...(notices.length ? { lastDelivered: delivered, supersededNotices: undefined } : {}),
         consecutiveSelfRounds: productive ? 0 : s.consecutiveSelfRounds + 1,
       }));
       host.resumeController(jobId, stepId, move.action, move.note, round.id);
@@ -217,10 +253,36 @@ function runMove(host: OrchestratedHost, jobId: string, stepId: string, move: Ne
 
     case 'gate': {
       // Taken before openGate: a refused gate records nothing, not even this round's memo
-      const taken = takeGate(host, jobId, stepId, move);
+      const taken = takeGate(host, jobId, stepId, move, artifacts);
+      const { boundAction, controller } = host.getStep(jobId, stepId)!;
+      // A pending controller draft here has no card (the step isn't parked on it), and deciding it
+      // during the gate would settle the gate unposted; the gate supersedes it, as a redraft from the same raiser would
+      const superseded = boundAction === TRIAGE_ACTION
+        ? (host.getStep(jobId, stepId)!.drafts ?? []).filter((d) => !d.approvedAt && d.raisedBy.kind === 'controller')
+        : [];
+      // A write-draft gate-resolved, so the controller redecides once it next runs
+      const notices: InboxItem[] = superseded.map((d) => ({
+        id: host.newId(), at: host.now(), kind: 'gate-resolved', approved: false, source: 'write-draft',
+        feedback: [
+          `Your pending ${d.action} draft was superseded when a triage gate opened; the user never decided it.`,
+          `Its calls: ${d.calls.map((c) => c.bash ?? c.tool?.name).join(' ; ')}`,
+          ...(d.feedback?.length ? [`The user's feedback on it: ${d.feedback.join(' / ')}`] : []),
+        ].join('\n'),
+      }));
       openGate(host, jobId, stepId, {
         draft: move.draft, question: move.question, ...(move.choices ? { choices: move.choices } : {}),
-      }, update);
+        ...(boundAction && boundAction !== controller ? { raisedBy: boundAction } : {}),
+      }, superseded.length
+        ? (s) => ({
+          ...update(s),
+          drafts: (s.drafts ?? []).filter((d) => d.approvedAt || d.raisedBy.kind !== 'controller'),
+          supersededNotices: [...(s.supersededNotices ?? []), ...notices],
+        })
+        : update);
+      if (superseded.length) {
+        host.decisions?.settle(draftKey(jobId, stepId, { kind: 'controller' }));
+        for (const d of superseded) host.appendStepEvent?.(jobId, stepId, `${d.action} draft superseded by the triage gate, undecided`);
+      }
       return taken && host.decisions!.save(taken).warnings;
     }
 
@@ -250,10 +312,16 @@ export function resolveGate(
   // A choices gate is answered by a pick or a decline, never a bare approve.
   if (choice !== undefined ? !step.gate?.choices?.includes(choice) : approved && step.gate?.choices?.length) return;
   const item = stamp(host, { kind: 'gate-resolved', approved, ...(feedback ? { feedback } : {}), ...(choice !== undefined ? { choice } : {}) });
-  const round = { id: host.newId(), action: step.controller, delivered: [item] };
+  // A declined gate goes back to the round that opened it, which alone can redraft it
+  const rebind = approved ? undefined : step.gate?.raisedBy;
+  const action = rebind ?? step.controller;
+  const notices = heldNotices(step, action);
+  const delivered = [item, ...notices];
+  const round = { id: host.newId(), action, delivered };
 
   host.mutateStep(jobId, stepId, (s) => ({
     ...deliverImmediate({ ...s, inbox: [...s.inbox, item] }, [item]),
+    ...(notices.length ? { lastDelivered: delivered, supersededNotices: undefined } : {}),
     gate: undefined,
     gateResolvedAt: host.now(),
     // Durable answers to the voluntary gate: decline's reason survives in gateFeedback,
@@ -267,7 +335,7 @@ export function resolveGate(
   }));
   // A decline leaves the sequence open for the redrafted gate to revise
   if (approved || choice !== undefined) host.decisions?.settle(gateKey(jobId, stepId));
-  host.resumeController(jobId, stepId, undefined, undefined, round.id);
+  host.resumeController(jobId, stepId, rebind, undefined, round.id);
 }
 
 export function pushInbox(host: OrchestratedHost, jobId: string, stepId: string, item: NewItem): void {
@@ -288,6 +356,8 @@ export function deliverInbox(host: OrchestratedHost, jobId: string, stepId: stri
     host.mutateStep(jobId, stepId, (s) => ({ ...s, inbox: [...s.inbox, stamp(host, { kind: 'timer' })] }));
     step = host.getStep(jobId, stepId)!;
   }
+  // Held until acceptDraft resumes the reply round, which a delivery's round would otherwise race
+  if (host.postingReplies?.(stepId)) return;
   const working = step.sessionId ? host.sessionWorking(step.sessionId) : false;
   if (!shouldDeliver(step, working, host.now())) {
     // Arm the wake the quiet period is waiting on. Only when the session is idle: a batch held
@@ -298,12 +368,23 @@ export function deliverInbox(host: OrchestratedHost, jobId: string, stepId: stri
     }
     return;
   }
+  // The user's messages go to the round that opened the gate, the one that can redraft it; the rest wait for the controller
+  const settled = step.pr?.prState === 'merged' || step.pr?.prState === 'closed';
+  const opener = step.state === 'gate_pending_approval' && !settled ? step.gate?.raisedBy : undefined;
+  const messages = step.inbox.filter((i) => i.kind === 'user-message');
+  if (opener && messages.length) {
+    const round = { id: host.newId(), action: opener, delivered: messages };
+    host.mutateStep(jobId, stepId, (s) => ({ ...deliverImmediate(s, messages), gate: undefined, consecutiveSelfRounds: 0, pendingRound: round }));
+    host.resumeController(jobId, stepId, opener, undefined, round.id);
+    return;
+  }
   const { step: drained } = drainForDelivery(step);
+  const delivered = [...(drained.lastDelivered ?? []), ...(step.supersededNotices ?? [])];
   const round = {
-    id: host.newId(), action: step.controller, delivered: drained.lastDelivered,
+    id: host.newId(), action: step.controller, delivered,
     // A child finishing is the step's own work coming back, even under a wait that also watches CI.
     ...(step.inbox.some((i) => i.kind === 'dispatch-done') ? { continues: true as const } : {}),
   };
-  host.mutateStep(jobId, stepId, () => ({ ...drained, pendingRound: round }));
+  host.mutateStep(jobId, stepId, () => ({ ...drained, lastDelivered: delivered, supersededNotices: undefined, pendingRound: round }));
   host.resumeController(jobId, stepId, undefined, undefined, round.id);
 }

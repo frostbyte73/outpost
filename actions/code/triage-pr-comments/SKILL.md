@@ -8,6 +8,7 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read]
+  decision: sequence
   timeout_sec: 600
   retries: 0
 ---
@@ -16,7 +17,7 @@ outpost:
 
 This is the same session that implemented the PR, resumed now that review comments have arrived — you already have the full context of the change in this conversation. Your job for this round: for each comment, decide reply / edit / ignore, write a one-line rationale, and pre-draft a reply. The envelope re-states the comments and the original goal so you stay grounded even if the conversation was compacted; lean on your own memory of the code first, and use the envelope as the refresher.
 
-**You only recommend. You do not edit files. You do not post comments.** Editing is the `code.fix-pr-comment` round's job; posting replies is `code.reply-pr-comments`'s, once the user has approved them at the gate the daemon forces on that round. `code.orchestrate-pr` can do neither — it has no write grant at all.
+**You only recommend. You do not edit files. You do not post comments.** The user decides each comment's handling at this round's own gate, one decision per comment. Once every decision is accepted, the daemon posts the accepted replies itself through a `code.reply-pr-comments` round, and `code.fix-pr-comment` applies the accepted edits.
 
 ## Step 1 — Read the envelope
 
@@ -121,8 +122,28 @@ ToolSearch({ query: "select:mcp__outpost__submit_step_progress,mcp__outpost__sub
 
 If the tool doesn't come back, halt. The daemon will not scrape the transcript.
 
-Report the drafts as a markdown artifact — one section per comment, each carrying the
-comment id, your recommendation, the rationale, and the drafted reply verbatim:
+End the round at a gate the user decides one comment at a time. The same submit carries
+two things:
+
+- **`artifacts.draftedReplies`** — the Step 2 drafts as a **JSON array**, serialised to a
+  string. The daemon parses it to build each comment's thread, so a malformed array refuses
+  the gate. The array replaces the earlier one, so carry earlier rounds' entries over
+  unchanged and append this round's. Only this round's comments get decisions.
+- **`next: {kind: "gate"}`** — `draft` is markdown with one section per comment: the comment
+  quoted, your recommendation, the rationale and the reply verbatim. `question` is "Accept the
+  handling of each comment?". `decisions[]` has one entry per drafted comment, riskiest first
+  (low confidence and disputes before affirmations):
+
+| Field | Value |
+|---|---|
+| `id` | `c1`, `c2`, … |
+| `title` | ≤ 120 chars naming the comment: `<author> on <file>:<line>`, or `<author>, PR conversation` |
+| `choice` | `reply: <the reply's first sentence>`, `edit: <the change>`, or `ignore` |
+| `alternatives` | the other two handlings, each with a `whyNot` |
+| `reasoning` | the rationale |
+| `refs` | `["thread:<commentId verbatim>"]` |
+
+A submit without `decisions[]` is refused.
 
 ```
 mcp__outpost__submit_step_progress({
@@ -130,12 +151,50 @@ mcp__outpost__submit_step_progress({
   stepId: "<$STEP_ID>",
   phase: "pr_comments",
   memo: "<how many comments, the split by recommendation, anything you're unsure of>",
-  artifacts: { draftedReplies: "<your drafts as markdown>" },
-  next: { kind: "self-round" }
+  artifacts: { draftedReplies: "[{\"commentId\":\"review:PRRC_abc\",\"recommendation\":\"reply\",…}]" },
+  next: {
+    kind: "gate",
+    draft: "<one section per comment>",
+    question: "Accept the handling of each comment?",
+    decisions: [{
+      id: "c1",
+      title: "avichalp on src/cache.ts:40",
+      choice: "reply: Skipping the cache here — this path runs once per session startup.",
+      alternatives: [
+        { option: "edit: add the cache", whyNot: "invalidation through the config-reload listener costs more than ~3ms per startup" },
+        { option: "ignore", whyNot: "the reviewer asked a direct question and would be left without the trade-off" }
+      ],
+      reasoning: "Pushback: the call rate doesn't justify a cache.",
+      refs: ["thread:review:PRRC_abc"]
+    }]
+  }
 })
 ```
 
-`next: {kind:"self-round"}` with no `action` hands the session back to `code.orchestrate-pr` for a decision turn. It owns the ladder — which round runs next, and whether the user is asked to approve anything — so do not pick that yourself.
+Once every decision is accepted and its undo window closes, the daemon posts the accepted
+replies with the text exactly as accepted. A comment that gains a reply in the meantime hands
+the gate back instead, with the changed threads named. Triage those again.
+
+**Nothing to triage** (every comment answered or already covered): open no gate. Hand back
+with `next: {kind: "self-round"}` and no `action`.
+
+Whatever hands the gate back resumes **this round**, with the reason in `delivered`:
+
+- **A Reject** arrives as a declined gate with `Decision n "…" rejected: <reason>`. Redo that
+  comment's draft, then resubmit the whole array and the same gate. Name its id in `changed[]`,
+  or in `reworded[]` when only the wording moved, so the accepted ones keep their verdicts.
+- **A decline of the whole gate** (`Declined the whole draft: …`, or any other decline
+  feedback) means redrafting against that feedback and opening the gate again.
+- **`Threads changed since triage`** names threads that gained a comment. Redraft those
+  entries against the new comments and open the gate again.
+- **`Accepted replies not posted`** says why the daemon couldn't post. Fix the entry it
+  names if it can be fixed (a reply it couldn't route), then open the gate again.
+- **An Ask** arrives as a user message naming a decision. Answer it with `answer_decision`,
+  then open the same gate again.
+- **Any other user message** (including `The user declined the whole draft: …`) also comes
+  here. Redraft against it and open the gate again. If it asks for something triage can't do
+  (merge, stop replying, change code), hand back with `next: {kind: "self-round"}` and no
+  gate: the controller's next turn sees the message in `delivered`.
 
 Then write a one-line summary in chat: how many decisions, breakdown by kind, any uncertainty for the human.
 
@@ -163,9 +222,9 @@ Reviewer-specific lessons are gold ("@avichalp consistently asks for benchmarks 
 
 ## Step 5 — Exit
 
-This round doesn't wait for approval. `code.orchestrate-pr` takes the next decision turn on this same session: it binds a `code.reply-pr-comments` round for the `reply` drafts (the daemon gates that round, showing the user the exact bodies before anything is posted) and a `code.fix-pr-comment` round for the ones that need code changes.
+The gate parks the step for the user. Accepted replies post themselves and are recorded in `artifacts.postedReplies`. `code.orchestrate-pr` then takes its next decision turn on this same session and binds a `code.fix-pr-comment` round for the accepted `edit` handlings.
 
-That makes `artifacts.draftedReplies` the payload a human reads and approves verbatim, not a note to a teammate. Put each comment's id, recommendation, rationale and drafted reply in it plainly — the reply body must be postable exactly as written.
+That makes every `draftReply` the text a human reads and accepts verbatim, not a note to a teammate. It must be postable exactly as written.
 
 ## Failure modes
 

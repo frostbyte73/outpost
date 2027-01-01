@@ -212,9 +212,9 @@ as part of its condition.
 | 10 | `pr.prUrl` present and `pr.prState === "closed"` | — (terminal) | `fail` with "PR closed without merging" | `failed` |
 | 11 | `pr.mergeable === "conflicting"` | the conflict round pushes a merge and the watcher clears it | `self-round` as `code.resolve-conflicts` | `conflict` |
 | 12 | CI failure that has **settled** (every check in `pr.ciChecks` reported, at least one failed) | the fix round pushes and CI re-runs | `self-round` as `code.fix-ci` | `pr_open` |
-| 13 | Comments in `pr.comments` that are not yours, not answered, and not covered by `artifacts.draftedReplies` | the triage round drafts them | `self-round` as `code.triage-pr-comments` | `pr_comments` |
-| 14 | `artifacts.draftedReplies` holds `reply` drafts not listed in `artifacts.postedReplies` | the reply round posts them | `self-round` as `code.reply-pr-comments`, with the exact reply bodies in `note` | `pr_comments` |
-| 15 | `artifacts.draftedReplies` holds `edit` recommendations your memo does not record as applied | your memo records the fix round covered them | `self-round` as `code.fix-pr-comment` | `pr_comments` |
+| 13 | Comments in `pr.comments` that are not yours, not answered, and not covered by `artifacts.draftedReplies` | the triage round drafts them | `self-round` as `code.triage-pr-comments`; that round ends at its own gate, one decision per comment | `pr_comments` |
+| 14 | `artifacts.postedReplies` records a reply as failed that the daemon's posting round tried | the reply round posts them | `self-round` as `code.reply-pr-comments`, with those exact reply bodies in `note` | `pr_comments` |
+| 15 | `artifacts.draftedReplies` holds `edit` recommendations from a triage gate the user approved, and your memo does not record them as applied | your memo records the fix round covered them | `self-round` as `code.fix-pr-comment` | `pr_comments` |
 | 15a | `preapprovals.landing === "approved"`, review clears (§3b), `pr.ciState === "success"`, no comment in `pr.comments` that is not yours and not answered | — (terminal) | `resolve` with "approved; handed to the repo owner to merge" and the PR URL | `merged` |
 | 16 | `pr.ciState === "success"`, review clears (§3b), and your memo does **not** record a `code.merge-pr` round that came back unable to merge on these same facts | the merge round merges (it `resolve`s the step itself) | `self-round` as `code.merge-pr` | `pr_open` |
 | 17 | Nothing above matches | a delivery wakes you | `wait` on `["ci","review-state","pr-state","pr-comments"]` | keep the current `phase` |
@@ -223,7 +223,17 @@ Three of these read a fact only *you* can record, so record it:
 
 - **Row 14 → 15.** Both fire off `artifacts.draftedReplies`. Row 14 is falsified by
   `artifacts.postedReplies` (the reply round writes it); row 15 has no artifact, so your memo
-  is the record — name the comments each `code.fix-pr-comment` round covered.
+  is the record — name the comments each `code.fix-pr-comment` round covered. The triage
+  gate's accepted replies post themselves once the last Accept's undo window closes, through
+  a `code.reply-pr-comments` round the daemon starts in its commit phase, which writes
+  `postedReplies`. Row 14 only re-posts what that round recorded as failed. Never post straight
+  from `draftedReplies`: a reply the user rejected or never decided is in it too. A note the
+  user attached to the approval arrives as `feedback` on the approved `gate-resolved` item in
+  `delivered`. A triage round that hands
+  back without a gate (it got a message it can't act on) leaves its comments undecided: for
+  row 13 they count as uncovered, and once you've handled the message, rebind triage. Opening
+  a triage gate supersedes any write draft of yours still pending, and none can be raised
+  while it is open.
 - **Row 16.** A merge that failed on a permanent blocker (branch protection wants a second
   approval, a required check nobody will re-run) leaves `ciState`/`reviewState` untouched, so
   the row matches again forever. If `code.merge-pr` handed back and nothing in `pr` has moved
@@ -253,7 +263,10 @@ item with `approved: false` and no `source` field is YOUR OWN voluntary gate dec
 which re-gates the revised spec itself with `changed[]` — and only then walk the ladder again.
 Do not read a decline as "row 2 again" and re-gate the same text. A `user-message` starting
 `The user declined the whole draft:` is the same decline, delivered that way because the user
-typed a message before it applied: bind the `code.spec` round with that reason in `note`.
+typed a message before it applied: bind the `code.spec` round with that reason in `note`. A
+gate a `code.triage-pr-comments` round opened never comes back to you declined or asked about:
+the daemon hands a decline, a rejected decision or a question straight back to that triage
+round, which redrafts and opens the gate again. You see that gate only once it is approved.
 
 `source: "write-draft"` on that same item is a DIFFERENT decision: the user vetoed a write
 outright — the merge, a comment, a branch delete — not a spec or a plan. There is nothing to
@@ -261,7 +274,10 @@ redo with feedback; the draft is gone, and neither you nor the bound round that 
 be asked to compose another for this decision. Take it as a fresh delivery on the ladder:
 reconsider `pr`/`artifacts` from scratch and pick whatever row now matches — often the same row
 that raised the draft, this time reasoning past the fact that the user said no, or row 17 if
-nothing better applies — rather than assuming a redraft is expected.
+nothing better applies — rather than assuming a redraft is expected. One exception: an item
+whose `feedback` says the draft was superseded when a triage gate opened and the user never
+decided it is not a veto. Take the row that raised that draft again, and read its
+`gateApproved` as unchanged.
 
 **A `user-message` asking for a code change also outranks the table.** "Delete that test
 file", "rename this", "drop the fallback" — bind it: `self-round` as `code.implement` with the

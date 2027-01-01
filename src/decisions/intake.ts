@@ -110,6 +110,7 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       if (bound && !declined) deps.store.recordVerdict({ sequenceId: cur.id, verdict: 'decline', note, by: 'user' });
       deps.store.resolve(key);
     },
+    current: (key: DraftKey) => deps.store.current(key),
     // The author's answer to a question the user asked about one decision; throws the refusal the author reads
     answer(a: { jobId: string; stepId?: string; itemId: string; text: unknown }): void {
       const found = deps.store.item(a.itemId);

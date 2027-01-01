@@ -689,7 +689,7 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
       res.statusCode = 400; res.end('this gate takes a choice, or a decline with feedback'); return;
     }
     const { approved, feedback, choice } = payload;
-    const resolve = () => { engine.resolveStepGate(jobId!, stepId!, approved, feedback, choice); return true; };
+    const resolve = () => engine.resolveStepGate(jobId!, stepId!, approved, feedback, choice);
     if (approved && choice === undefined) {
       if (!await guardedApproval(res, decisionGuard, { kind: 'gate', jobId: jobId!, stepId: stepId! }, resolve)) return;
     } else resolve();

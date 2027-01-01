@@ -436,9 +436,28 @@ function bodyHtml(v, item, passage, figure) {
 
 export function refHtml(r) {
   if (r.text === undefined) return '';
+  const comment = commentHtml(r);
+  if (comment) return `<div class="dc-ref">${comment}</div>`;
   const where = r.path ? `${r.path}${r.line ? `:${r.line}` : ''}` : r.ref;
   const body = r.path?.endsWith('.md') ? `<div class="md-body">${renderMarkdown(r.text)}</div>` : `<pre class="md-pre"><code>${escapeHtml(r.text)}</code></pre>`;
   return `<div class="dc-ref"><span class="dc-where">${escapeHtml(where)}</span>${body}</div>`;
+}
+
+// A comment: or thread: ref's text is the canonical JSON the daemon hashed; undefined falls back to the raw passage
+function commentHtml(r) {
+  const scheme = r.ref?.split(':')[0];
+  if (scheme !== 'comment' && scheme !== 'thread') return undefined;
+  let v;
+  try { v = JSON.parse(r.text); } catch { return undefined; }
+  if (scheme === 'comment') {
+    if (typeof v?.path !== 'string' || typeof v.body !== 'string') return undefined;
+    const where = `${v.path}:${v.start_line ? `${v.start_line}-${v.line}` : v.line}`;
+    return `<span class="dc-where">${escapeHtml(where)}</span><div class="md-body">${renderMarkdown(v.body)}</div>`;
+  }
+  if (!Array.isArray(v?.comments) || typeof v.proposedReply !== 'string') return undefined;
+  const thread = v.comments.map((b) => `<blockquote class="md-body">${renderMarkdown(String(b))}</blockquote>`).join('');
+  const reply = v.proposedReply ? `<div class="md-body">${renderMarkdown(v.proposedReply)}</div>` : '<p class="dc-note">No reply</p>';
+  return `${thread}<span class="o-microhead">Proposed reply</span>${reply}`;
 }
 
 function threadHtml(v, thread) {

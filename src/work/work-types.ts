@@ -277,6 +277,8 @@ export interface GateRequest {
   question: string;
   // Labels the user picks between in place of Approve; the pick arrives as gate-resolved.choice.
   choices?: string[];
+  // The bound action that opened it, when not the controller: a triage gate posts its accepted replies
+  raisedBy?: string;
   requestedAt: number;
 }
 
@@ -329,6 +331,8 @@ export interface OrchestratedStep extends StepBase {
   artifacts?: Record<string, string>;
   dispatches: Dispatch[];
   inbox: InboxItem[];
+  // Kept off the inbox so it never triggers a delivery itself; ridden along the controller's next round
+  supersededNotices?: InboxItem[];
   // The batch most recently handed to the controller. Persisted rather than passed as an
   // argument so a cold resume can still show the controller what woke it.
   lastDelivered?: InboxItem[];

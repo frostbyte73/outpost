@@ -8,6 +8,7 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read, pull, push]
+  decision: sequence
   timeout_sec: 600
   retries: 0
 ---
@@ -131,9 +132,26 @@ mcp__outpost__submit_write_draft({
     label: "post review",
     bash: "gh api --method POST \"repos/{owner}/{repo}/pulls/<PR_NUMBER>/reviews\" --input /tmp/outpost-review-<PR_NUMBER>.json",
     files: { "/tmp/outpost-review-<PR_NUMBER>.json": "<the payload from Step 3>" }
+  }],
+  decisions: [{
+    id: "r1",
+    title: "src/work/orchestrator.ts:412 — retry loop never backs off",
+    choice: "<the point the comment makes>",
+    alternatives: [
+      { option: "drop it", whyNot: "<why the defect matters>" },
+      { option: "ask it as a question", whyNot: "<why it is a defect, not a doubt>" }
+    ],
+    reasoning: "<why it matters>",
+    refs: ["comment:1"]
   }]
 })
 ```
+
+`decisions[]` has one entry per element of the payload's `comments` array, in that array's
+order, so the user accepts or rejects each comment on its own. `id` is `r1`, `r2`, …;
+`title` is `<path>:<line> — <gist>`; `refs` is `["comment:<n>"]`, with `n` the 1-based
+position in `comments`. Give `alternatives`, or `noAlternative` with one line on why there is
+none. A draft without `decisions[]` is refused.
 
 `{owner}` and `{repo}` are `gh api`'s own placeholders, filled from the remote of the repo
 your cwd sits in — write them literally, exactly as spelled above. A spelled-out
@@ -144,7 +162,9 @@ it. Do not `cd` out of the worktree before drafting or before Step 5.
 
 Then stop. If `writeGate.feedback` is non-empty (the user wants a comment reworded or
 dropped — every round, oldest first), revise `boundNote`'s content, update `files`, and draft
-again — the payload changes, the command doesn't.
+again — the payload changes, the command doesn't. A redraft always resends the full
+`decisions[]`, naming each revised comment's id in `changed[]` (or `reworded[]` when only its
+wording moved), so the accepted ones keep their verdicts.
 
 ## Step 5 — Commit: post the review
 
@@ -171,7 +191,11 @@ it lands.
    changed payload against the same path is exactly the "changed since the draft was
    approved" case the hook exists to deny, unapproved-and-silent is not an option here anyway.
    Go back to Step 4 with the reshaped payload as the new `files` value (same command, same
-   `/tmp/` path, moved comments) and get it approved before Step 5 runs again.
+   `/tmp/` path, moved comments) and get it approved before Step 5 runs again. A moved
+   comment is no longer in `comments`, so its `comment:<n>` ref would not resolve: drop its
+   decision, renumber the rest's refs to their new positions, and name those ids in `changed[]`.
+   When every comment moved, the redraft carries one decision with `refs: ["call:1"]`, for the
+   review body as a whole.
 4. Record every degraded comment in `postedReview` (Step 7a) as `degraded-to-body` with the
    reason.
 

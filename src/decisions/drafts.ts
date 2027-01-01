@@ -204,7 +204,9 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
       },
       // An Ask waits in the inbox until the controller ends the turn that opened the gate
       busy: (live) => (live.heldQuestion ? 'wait for the controller to take your question' : undefined),
-      async approve(seq) { engine.resolveStepGate(seq.jobId, seq.stepId!, true); return OK; },
+      async approve(seq) {
+        return engine.resolveStepGate(seq.jobId, seq.stepId!, true) ? OK : { ok: false, reason: 'a triage gate settles its own decisions once its replies are accepted' };
+      },
       async sendBack(seq, _live, text) { engine.resolveStepGate(seq.jobId, seq.stepId!, false, text); return OK; },
       // A user message is the one delivery a gated step takes: the controller answers, then binds the round that re-opens the gate
       async ask(seq, _live, text) { engine.pushStepInbox(seq.jobId, seq.stepId!, { kind: 'user-message', body: text }); return OK; },

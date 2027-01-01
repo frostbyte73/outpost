@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { JobQueue } from './work-queue.js';
 import type { DraftVerdictDetail } from './draft-verdict.js';
-import type { DecisionArgs, DecisionIntake } from '../decisions/intake.js';
+import { TRIAGE_ACTION, type DecisionArgs, type DecisionIntake } from '../decisions/intake.js';
+import type { DecisionItem } from '../decisions/store.js';
+import { approveTriageGate as approveTriageGateImpl } from '../decisions/triage.js';
 import type { SessionManager, SessionExit } from '../session/session-manager.js';
 import type { WorktreeManager, WorktreeRecord } from '../git/worktree-manager.js';
 import type { LinearWriter } from '../integrations/linear-writer.js';
@@ -47,7 +49,7 @@ import { handlerFor, initialStateForType, isTerminalStep } from '../steps/index.
 import { orchestratedHandler } from '../steps/orchestrated.js';
 import type { Action, HandlerCtx } from '../steps/types.js';
 import {
-  applyMove, deliverInbox, pushInbox, resolveGate, takeGate,
+  applyMove, deliverInbox, gateKey, pushInbox, resolveGate, takeGate,
   type NewItem, type OrchestratedHost, type ProgressPayload,
 } from './orchestrated-runner.js';
 import { deliverImmediate } from '../steps/orchestrated-inbox.js';
@@ -941,6 +943,7 @@ export class WorkEngine {
   // unset) so decide() + reconcilePendingLaunches recreate it after a daemon restart.
   private readonly pendingBindings = new Map<string, string>();
   private readonly acceptingDrafts = new Set<string>();
+  private readonly postingReplies = new Set<string>();
 
   private submitLaunch(o: {
     key: string; jobId: string; stepId?: string; sessionId: string;
@@ -2281,6 +2284,10 @@ export class WorkEngine {
   // outcome (rather than swallowing it, as before) so the MCP handler can tell the calling
   // session its draft was refused instead of reporting success regardless.
   onWriteDraftReady(jobId: string, stepId: string, draft: Omit<WriteDraft, 'id' | 'requestedAt'>, decisions?: DecisionArgs): Promise<SubmitDraftResult> {
+    // Deciding such a draft settles or clears the triage gate without posting its accepted replies
+    if (draft.raisedBy.kind !== 'dispatch' && this.orchestratedHost().getStep(jobId, stepId)?.gate?.raisedBy === TRIAGE_ACTION) {
+      return Promise.resolve({ ok: false, reason: 'a triage gate is open on this step; no write draft can be raised until the user decides it' });
+    }
     return submitDraft(this.draftHost(), jobId, stepId, draft, decisions);
   }
 
@@ -2750,6 +2757,8 @@ export class WorkEngine {
     return {
       preapprovalsFor: (jobId, stepId) => this.preapprovalsFor(jobId, stepId),
       decisions: this.opts.decisions,
+      postingReplies: (stepId) => this.postingReplies.has(stepId),
+      appendStepEvent: (jobId, stepId, body) => this.mutate(jobId, (j) => this.appendEvent(j, { kind: 'state_changed', who: 'system', stepId, body })),
       getStep: (jobId, stepId) => {
         const s = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
         return s?.type === 'orchestrated' ? s : undefined;
@@ -2817,7 +2826,7 @@ export class WorkEngine {
     const measure = step?.type === 'orchestrated' && startsReviewPass(step, p.next);
     if (!cwd && !measure) return this.applyProgress(jobId, stepId, p);
     // A refused gate must not leave the snapshot below behind
-    if (p.next.kind === 'gate') takeGate(this.orchestratedHost(), jobId, stepId, p.next);
+    if (p.next.kind === 'gate') takeGate(this.orchestratedHost(), jobId, stepId, p.next, p.artifacts);
     let diffSize: Size | undefined;
     // Chained per step so each snapshot reads the ids the previous one allocated.
     const run = (this.uiSnapshotChain.get(stepId) ?? Promise.resolve())
@@ -2907,9 +2916,43 @@ export class WorkEngine {
     this.syncOrchestratedWake(jobId, stepId);
   }
 
-  resolveStepGate(jobId: string, stepId: string, approved: boolean, feedback?: string, choice?: string): void {
-    if (!this.jobAcceptsStepWork(jobId)) return;
-    resolveGate(this.orchestratedHost(), jobId, stepId, approved, feedback, choice);
+  // False when a triage gate's approval settles its own decision sequence, so the caller must not resolve it
+  resolveStepGate(jobId: string, stepId: string, approved: boolean, feedback?: string, choice?: string): boolean {
+    if (!this.jobAcceptsStepWork(jobId)) return true;
+    const host = this.orchestratedHost();
+    // Both the applier and the Approve route land here, so neither can approve a triage gate without posting its replies
+    if (approved && choice === undefined && host.getStep(jobId, stepId)?.gate?.raisedBy === TRIAGE_ACTION) {
+      const seq = host.decisions?.current(gateKey(jobId, stepId));
+      this.approveTriageGate(jobId, stepId, seq && seq.resolvedAt === undefined ? seq.items : [], feedback).catch((e) =>
+        this.onStepFailed(jobId, stepId, `posting accepted replies failed: ${(e as Error).message ?? e}`, { journal: false }));
+      return false;
+    }
+    resolveGate(host, jobId, stepId, approved, feedback, choice);
+    this.syncOrchestratedWake(jobId, stepId);
+    return true;
+  }
+
+  // Runs synchronously up to acceptDraft, so the gate is already cleared or handed back when resolveStepGate returns
+  private async approveTriageGate(jobId: string, stepId: string, items: DecisionItem[], feedback?: string): Promise<void> {
+    const host = this.orchestratedHost();
+    this.postingReplies.add(stepId);
+    try {
+      await approveTriageGateImpl({
+        stepId,
+        getStep: () => host.getStep(jobId, stepId),
+        mutateStep: (fn) => host.mutateStep(jobId, stepId, fn),
+        now: () => host.now(),
+        newId: () => host.newId(),
+        resolveGate: (approved, feedback) => {
+          resolveGate(host, jobId, stepId, approved, feedback);
+          this.syncOrchestratedWake(jobId, stepId);
+        },
+        settleGate: () => host.decisions?.settle(gateKey(jobId, stepId)),
+        acceptDraft: (draftId, calls) => this.acceptDraft(jobId, stepId, draftId, calls),
+      }, items, feedback);
+    } finally {
+      this.postingReplies.delete(stepId);
+    }
     this.syncOrchestratedWake(jobId, stepId);
   }
 
@@ -3324,7 +3367,7 @@ export class WorkEngine {
       // A round left undelivered by the dead attempt would make onStepProgress refuse every
       // move the respawned session reports.
       ...(s.type === 'orchestrated'
-        ? { boundAction: undefined, roundsSpent: 0, consecutiveSelfRounds: 0, pendingRound: undefined, pendingPolicyStrike: false }
+        ? { boundAction: undefined, roundsSpent: 0, consecutiveSelfRounds: 0, pendingRound: undefined, pendingPolicyStrike: false, supersededNotices: undefined }
         : {}),
       ...(s.type === 'action' && s.action === 'meta.job' ? { childJobId: undefined } : {}),
     } as Step;

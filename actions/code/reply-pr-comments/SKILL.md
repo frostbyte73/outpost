@@ -55,8 +55,10 @@ jq -r '.recentLessons[]? | "[\(.outcome)] \(.lesson)"' "$OUTPOST_ENVELOPE"
 | `writeGate.feedback` | Anything the user wrote when proposing changes, once you've drafted. If it asks for a wording change, apply it — that becomes the approved text once accepted. |
 | `writeGate.skippedCalls` | Replies the user reviewed and chose not to post. Final for this draft — see Step 4. |
 
-If `PR_URL` or `boundNote` is empty there is nothing to post — skip to Step 6b and hand it
-back.
+If `writeGate.phase === "commit"` and `boundNote` is empty, the daemon built this draft itself
+from replies the user accepted one decision at a time on the triage gate. Go straight to
+Step 4 and post `writeGate.approvedCalls` verbatim. Outside that case, if `PR_URL` or
+`boundNote` is empty there is nothing to post — skip to Step 6b and hand it back.
 
 ## Step 2 — Work out where each reply goes
 
