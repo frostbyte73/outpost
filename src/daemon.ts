@@ -38,6 +38,7 @@ import { DecisionStore } from './decisions/store.js';
 import { createDecisionGuard, createDraftAdapters, ENFORCED_KINDS } from './decisions/drafts.js';
 import { createDecisionApplier } from './decisions/apply.js';
 import { createDecisionBroadcaster } from './decisions/snapshot.js';
+import { rebaseOpenPlan } from './decisions/plan-edits.js';
 import { registerDecisionRoutes } from './routes/decisions.js';
 import type { JobRecord } from './work/work-types.js';
 import { ensureActionsInstalled, bundledRepoDir } from './actions/install.js';
@@ -1061,7 +1062,8 @@ async function main() {
     void decisionApplier.sweep();
     decisionSweeps = setInterval(() => void decisionApplier.sweep(), 1000).unref();
   };
-  registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes, decisionGuard, decisionsFor });
+  registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes, decisionGuard, decisionsFor,
+    onPlanEdited: (jobId, before) => rebaseOpenPlan(decisionStore, jobQueue.get(jobId), before) });
   registerAuthorDraftRoutes(server, { jobQueue, engine, decisionGuard });
   registerDecisionRoutes(server, {
     store: decisionStore, adapters: draftAdapters, engine, jobs: jobQueue, inFlight: decisionsInFlight, ready: () => decisionSweeps !== undefined,

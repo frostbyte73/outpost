@@ -8,8 +8,8 @@ export interface Revised { authorId: string; state: ItemState; reason: string | 
 
 type Content = Pick<CheckedDecision, 'title' | 'choice' | 'alternatives' | 'noAlternative' | 'reasoning' | 'refs' | 'dependsOn'>;
 
-// call:<n> and comment:<n> name a position, which shifts when an earlier one goes; what they resolve to is what counts
-const positional = /^(call|comment):/;
+// call:<n>, comment:<n> and step:<n> name a position, which shifts when an earlier one goes; what they resolve to is what counts
+const positional = /^(call|comment|step):/;
 
 // What a verdict was given for: every field the author wrote, and each ref with what it resolved to
 export function contentKey(d: Content): string {

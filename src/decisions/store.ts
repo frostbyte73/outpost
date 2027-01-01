@@ -80,6 +80,11 @@ export type SequenceWithItems = DecisionSequence & { items: DecisionItem[] };
 // How long an Accept that completes a sequence can be undone before the draft is approved (storage.md D15)
 export const UNDO_MS = 5000;
 
+// What a user's plan edit does to an open plan sequence
+export interface PlanRebase { rewrites: { authorId: string; refs: CheckedDecision['refs'] }[]; drops: string[] }
+
+export const STEP_REMOVED = 'Its step was removed from the plan';
+
 export type UserVerdict = 'accept' | 'reject' | 'ask' | 'undo';
 
 export interface QueuedVerdict { id: string; verdict: 'reject' | 'ask'; note: string; itemId: string }
@@ -174,6 +179,37 @@ export class DecisionStore {
     return saved;
   }
 
+  // A drop that leaves every decision accepted moves the sequence version, so the applier can't approve on the user's cancel
+  rebase(sequenceId: string, r: PlanRebase, now = Date.now()): void {
+    this.db.write((tx) => {
+      for (const w of r.rewrites) {
+        const item = tx.get<{ id: string; version: number }>('SELECT id, version FROM decision_item WHERE sequence_id = ? AND author_id = ?', [sequenceId, w.authorId]);
+        if (!item) continue;
+        tx.run('UPDATE decision_item SET refs = ?, version = version + 1 WHERE id = ?', [JSON.stringify(w.refs), item.id]);
+        // Same words under new refs: a queued verdict stays live, while a card's detail cached by version reloads
+        tx.run('UPDATE decision_verdict SET item_version = item_version + 1 WHERE item_id = ? AND sent_at IS NULL AND item_version = ?', [item.id, item.version]);
+      }
+      for (const authorId of r.drops) {
+        tx.run("UPDATE decision_item SET state = 'dropped', state_reason = ?, version = version + 1 WHERE sequence_id = ? AND author_id = ? AND state <> 'dropped'",
+          [STEP_REMOVED, sequenceId, authorId]);
+      }
+      if (!r.drops.length) return;
+      const left = tx.all<{ state: ItemState }>("SELECT state FROM decision_item WHERE sequence_id = ? AND state <> 'dropped'", [sequenceId]);
+      if (!left.length || !left.every((i) => isAccepted(i.state))) return;
+      const s = tx.get<Row>('SELECT version, version_events, draft_version FROM decision_sequence WHERE id = ?', [sequenceId])!;
+      const version = Number(s.version) + 1;
+      const events = [...JSON.parse(String(s.version_events)) as VersionEvent[], event(version, now, s.draft_version === null ? null : Number(s.draft_version))];
+      tx.run('UPDATE decision_sequence SET version = ?, version_events = ? WHERE id = ?', [version, JSON.stringify(events), sequenceId]);
+      // A Decline standing on the replaced version still applies, and its Undo leaves no accept here; a stale one stays stale
+      tx.run(
+        `UPDATE decision_verdict SET sequence_version = ? WHERE verdict = 'decline' AND sequence_version = ? AND id = (
+           SELECT d.id FROM decision_verdict d WHERE d.sequence_id = ? AND d.item_id IS NULL ORDER BY d.at DESC, d.rowid DESC LIMIT 1)`,
+        [version, Number(s.version), sequenceId],
+      );
+    });
+    this.changed(sequenceId);
+  }
+
   current(key: DraftKey): SequenceWithItems | undefined {
     const row = latest(this.db, key);
     return row ? this.withItems(row) : undefined;
@@ -187,7 +223,12 @@ export class DecisionStore {
       [q.jobId, q.stepId ?? null, q.draftKind, ...(q.draftRef === undefined ? [] : [q.draftRef])],
     );
     const seq = row && this.withItems(row);
-    return seq && seq.items.some((i) => i.state !== 'dropped') ? seq : undefined;
+    return seq && this.decides(seq) ? seq : undefined;
+  }
+
+  // A sequence whose every decision dropped decides nothing, unless a Decline on it still stands
+  private decides(seq: SequenceWithItems): boolean {
+    return seq.items.some((i) => i.state !== 'dropped') || this.declined(seq.id);
   }
 
   // The newest sequence for the query, resolved or not
@@ -421,7 +462,8 @@ export class DecisionStore {
   }
 
   openForJob(jobId: string): SequenceWithItems[] {
-    return this.db.all<Row>('SELECT * FROM decision_sequence WHERE job_id = ? AND resolved_at IS NULL ORDER BY rowid', [jobId]).map((r) => this.withItems(r));
+    return this.db.all<Row>('SELECT * FROM decision_sequence WHERE job_id = ? AND resolved_at IS NULL ORDER BY rowid', [jobId])
+      .map((r) => this.withItems(r)).filter((s) => this.decides(s));
   }
 
   lastMessageAt(sequenceId: string): Map<string, number> {

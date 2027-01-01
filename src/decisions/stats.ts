@@ -115,7 +115,9 @@ function outcomeOf(seq: SeqRow, items: ItemRow[], vs: VerdictRow[], self: boolea
   if (seq.resolvedAt === undefined) return 'open';
   if (declined(vs)) return 'declined';
   if (self) return 'resolved';
-  return items.filter((i) => i.state !== 'dropped').every((i) => isAccepted(i.state)) ? 'resolved' : 'superseded';
+  const live = items.filter((i) => i.state !== 'dropped');
+  // Every decision dropped by the user's plan edits: nothing was decided, so the plan's approval isn't timed here
+  return live.length && live.every((i) => isAccepted(i.state)) ? 'resolved' : 'superseded';
 }
 
 // Each item counted once, by the reason it was reopened with: on a verdict given while it stood reopened, or standing now

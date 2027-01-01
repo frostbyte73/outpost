@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { openScratchDb } from '../../src/db/store.js';
-import { DecisionStore, type DraftKey, type SavedItem } from '../../src/decisions/store.js';
+import { DecisionStore, STEP_REMOVED, type DraftKey, type SavedItem } from '../../src/decisions/store.js';
 
 const key: DraftKey = { jobId: 'j1', stepId: 's1', draftKind: 'gate', draftRef: 'spec' };
 
@@ -158,5 +158,69 @@ describe('queued verdicts and declines', () => {
     expect(store.undoDecline(seq.id, 25_001)).toMatchObject({ ok: false, reason: 'too late to undo' });
     expect(store.dueDeclines(25_000)).toEqual([]);
     expect(store.dueDeclines(25_001)).toMatchObject([{ sequence: { id: seq.id }, reason: 'really' }]);
+  });
+});
+
+describe('DecisionStore.rebase', () => {
+  it("a user's cancel that drops the last undecided decision doesn't approve the plan", () => {
+    const store = new DecisionStore(openScratchDb());
+    const k: DraftKey = { jobId: 'j1', draftKind: 'plan', draftRef: 'plan:0' };
+    const seq = store.save({ ...k, items: [item('a', 1, 'X'), item('b', 2, 'Y')] }, 0);
+    expect(store.decide({ itemId: seq.items[0]!.id, verdict: 'accept', version: 1 }, 1).ok).toBe(true);
+
+    store.rebase(seq.id, { rewrites: [], drops: ['b'] }, 2);
+
+    expect(store.due(100_000)).toEqual([]);
+    expect(store.current(k)!.items[1]).toMatchObject({ state: 'dropped', stateReason: STEP_REMOVED });
+
+    // With nothing left to decide, no card shows it and the plan's own Approve does
+    store.rebase(seq.id, { rewrites: [], drops: ['a'] }, 3);
+    expect(store.current(k)!.resolvedAt).toBeUndefined();
+    expect(store.openForJob('j1')).toEqual([]);
+  });
+
+  it('a queued reject still goes out after its step moves', () => {
+    const store = new DecisionStore(openScratchDb());
+    const k: DraftKey = { jobId: 'j1', draftKind: 'plan', draftRef: 'plan:0' };
+    const seq = store.save({ ...k, items: [item('a', 1, 'X', { refs: [{ ref: 'step:2', hash: 'h' }] })] }, 0);
+    expect(store.decide({ itemId: seq.items[0]!.id, verdict: 'reject', version: 1, note: 'no' }, 1).ok).toBe(true);
+
+    store.rebase(seq.id, { rewrites: [{ authorId: 'a', refs: [{ ref: 'step:1', hash: 'h' }] }], drops: [] }, 2);
+
+    expect(store.current(k)!.items[0]!.version).toBe(seq.items[0]!.version + 1);
+    expect(store.nextQueued(seq.id)?.itemId).toBe(seq.items[0]!.id);
+  });
+
+  it('a Decline carries over a cancel: it still applies, and undoing it approves nothing', () => {
+    const store = new DecisionStore(openScratchDb());
+    const k: DraftKey = { jobId: 'j1', draftKind: 'plan', draftRef: 'plan:0' };
+    const seq = store.save({ ...k, items: [item('a', 1, 'X'), item('b', 2, 'Y')] }, 0);
+    expect(store.decide({ itemId: seq.items[0]!.id, verdict: 'accept', version: 1 }, 1).ok).toBe(true);
+    expect(store.decline(seq.id, 1, 'no', 2).ok).toBe(true);
+
+    store.rebase(seq.id, { rewrites: [], drops: ['b'] }, 3);
+
+    expect(store.dueDeclines(10_000)).toMatchObject([{ version: 2 }]);
+    expect(store.undoDecline(seq.id, 4).ok).toBe(true);
+    expect(store.due(100_000)).toEqual([]);
+
+    // A standing Decline keeps a sequence with nothing left to decide in view, with its Undo
+    expect(store.decline(seq.id, 2, 'no', 5).ok).toBe(true);
+    store.rebase(seq.id, { rewrites: [], drops: ['a'] }, 6);
+    expect(store.openForJob('j1').map((s) => s.id)).toEqual([seq.id]);
+  });
+
+  it('a Decline a resubmit already made stale stays stale through a cancel', () => {
+    const store = new DecisionStore(openScratchDb());
+    const k: DraftKey = { jobId: 'j1', draftKind: 'plan', draftRef: 'plan:0' };
+    const items = [item('a', 1, 'X'), item('b', 2, 'Y')];
+    const seq = store.save({ ...k, items }, 0);
+    expect(store.decline(seq.id, 1, 'no', 1).ok).toBe(true);
+    store.save({ ...k, items: [item('a', 1, 'X', { state: 'accepted' }), items[1]!] }, 2);
+
+    store.rebase(seq.id, { rewrites: [], drops: ['b'] }, 3);
+
+    expect(store.current(k)!.version).toBe(3);
+    expect(store.dueDeclines(10_000)).toMatchObject([{ version: 1 }]);
   });
 });

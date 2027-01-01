@@ -296,7 +296,8 @@ export function createDecisionGuard(
     const last = open && deps.store.lastFor(open);
     const lastLive = last?.stage ? adapters[last.draftKind].live(last) : undefined;
     if (last && lastLive && binds(last, lastLive)) return { refusal: STAGE_APPROVE };
-    const seq = open && deps.store.openFor(open);
+    // One the user's plan edits dropped every decision of decides nothing, but its approval still resolves it
+    const seq = open && (deps.store.openFor(open) ?? (last && last.resolvedAt === undefined ? last : undefined));
     const live = seq && adapters[seq.draftKind].live(seq);
     if (!seq || !live || !binds(seq, live)) return pass;
     if (opts.inFlight.has(seq.id)) return { refusal: 'this draft is being acted on — try again in a moment' };

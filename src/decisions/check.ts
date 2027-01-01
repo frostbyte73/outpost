@@ -25,7 +25,8 @@ export interface CheckedDecision {
   noAlternative?: string;
   reasoning: string;
   // The first ref also keeps the text it resolved to (the passage the card shows) and that text's whole line count
-  refs: { ref: string; hash: string; text?: string; lines?: number; path?: string; line?: number }[];
+  // edited: the user's plan edit changed what the ref names, so its hash is the pre-edit one
+  refs: { ref: string; hash: string; text?: string; lines?: number; path?: string; line?: number; edited?: true }[];
   dependsOn: string[];
   renderAs?: RenderAs;
 }

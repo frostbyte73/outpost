@@ -13,8 +13,10 @@ import type { JobQueue } from './work-queue.js';
 import type { JobEvent, JobRecord, Step } from './work-types.js';
 import { draftNotificationTag, parseDraftCalls, type DraftRaisedBy } from './write-draft.js';
 
-const endsPlanReview = (e: JobEvent) =>
-  e.kind === 'plan_approved' || e.kind === 'plan_reconciled' || (e.kind === 'state_changed' && e.body === 'job reset');
+// The plan editor's own edits are plan_reconciled too, but leave the plan under review, so the resubmit revises the same sequence
+const manualEdit = (e: JobEvent) => e.kind === 'plan_reconciled' && e.who === 'user' && / manually$/.test(e.body ?? '');
+const endsPlanReview = (e: JobEvent) => !manualEdit(e)
+  && (e.kind === 'plan_approved' || e.kind === 'plan_reconciled' || (e.kind === 'state_changed' && e.body === 'job reset'));
 
 export interface OutpostMcpDeps {
   engine: WorkEngine;
@@ -56,9 +58,13 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
         const jobId = a.jobId as string;
         // Each ended review starts a new plan sequence; a resubmit under review revises the open one.
         // Counted from job_events: the record's own events keep only the newest few.
-        const ended = jobQueue.readEvents(jobId, -1).filter(endsPlanReview).length;
+        const priorEnds = jobQueue.readEvents(jobId, -1).filter(endsPlanReview);
+        const ended = priorEnds.length;
+        // n never drops below the newest plan sequence's, and passes it once a review has ended since that save
+        const last = decisions.lastPlan(jobId);
+        const n = !last ? ended : Math.max(ended, (priorEnds.at(-1)?.at ?? 0) > last.at ? last.n + 1 : last.n);
         const taken = decisions.take({
-          action: 'meta.orchestrate', key: { jobId, draftKind: 'plan', draftRef: `plan:${ended}` }, args: a,
+          action: 'meta.orchestrate', key: { jobId, draftKind: 'plan', draftRef: `plan:${n}` }, args: a,
           refs: () => planRefs(Array.isArray(a.steps) ? a.steps : []),
         });
         checkWorkLaunch(caller, jobId);

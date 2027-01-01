@@ -36,6 +36,7 @@ export interface JobsRoutesDeps {
   runtimes?: RuntimeRegistry;
   decisionGuard?: DecisionGuard;
   decisionsFor?: (jobId: string) => unknown;
+  onPlanEdited?: (jobId: string, before: Step[]) => void;
 }
 
 const DEFAULT_EVENT_LIMIT = 500;
@@ -139,6 +140,17 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
       (id) => interactive.isInteractive(id), (id) => engine.hasProjectSteps(id), decisionsFor);
 
   const engagedRoute = engagedRouter(server, engine);
+
+  // Each plan-editor edit rebases the open plan's decisions onto it, once the edit has landed
+  const planEdit = <T>(jobId: string, run: () => T): T => {
+    const before = jobQueue.get(jobId)?.steps;
+    const done = run();
+    if (done && before) {
+      try { deps.onPlanEdited?.(jobId, before); }
+      catch (e) { console.warn(`[work] plan-edit rebase failed for ${jobId}: ${(e as Error).message}`); }
+    }
+    return done;
+  };
 
   server.route('GET', '/api/work/jobs', (_req, res) => {
     res.statusCode = 200;
@@ -512,11 +524,11 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     const { afterStepId, ...stepFields } = payload;
     let step;
     try {
-      step = engine.addStepManually(
+      step = planEdit(m[1]!, () => engine.addStepManually(
         m[1]!,
         stepFields as never,
         typeof afterStepId === 'string' ? { afterStepId } : undefined,
-      );
+      ));
     } catch (e) {
       res.statusCode = 400;
       res.end((e as Error).message);
@@ -536,7 +548,7 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     const patch: Record<string, unknown> = {};
     for (const field of EDITABLE_FIELDS) if (field in payload) patch[field] = payload[field];
     let ok: boolean;
-    try { ok = engine.editStepManually(m[1]!, m[2]!, patch as never); }
+    try { ok = planEdit(m[1]!, () => engine.editStepManually(m[1]!, m[2]!, patch as never)); }
     catch (e) { res.statusCode = 400; res.end((e as Error).message); return; }
     if (!ok) {
       res.statusCode = 409;
@@ -589,7 +601,7 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
   engagedRoute('POST', '/api/work/jobs/:id/steps/:stepId/cancel', async (req, res) => {
     const m = (req.url ?? '').match(/^\/api\/work\/jobs\/([\w-][\w.-]*)\/steps\/([\w-]+)\/cancel$/);
     if (!m) { res.statusCode = 404; res.end('not found'); return; }
-    const ok = engine.cancelStepManually(m[1]!, m[2]!);
+    const ok = planEdit(m[1]!, () => engine.cancelStepManually(m[1]!, m[2]!));
     if (!ok) {
       res.statusCode = 409;
       res.end('step cannot be cancelled (already running, resolved, or merged)');
@@ -608,7 +620,7 @@ export function registerJobsRoutes(server: Server, deps: JobsRoutesDeps): void {
     if (!Array.isArray(payload.ids) || !payload.ids.every((x) => typeof x === 'string')) {
       res.statusCode = 400; res.end('body.ids must be string[]'); return;
     }
-    const ok = engine.reorderSteps(m[1]!, payload.ids as string[]);
+    const ok = planEdit(m[1]!, () => engine.reorderSteps(m[1]!, payload.ids as string[]));
     if (!ok) {
       res.statusCode = 409;
       res.end('reorder rejected (ids mismatch or moves a started step)');

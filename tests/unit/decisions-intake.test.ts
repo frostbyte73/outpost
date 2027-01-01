@@ -78,6 +78,27 @@ describe('decision intake', () => {
     expect(store.current(key)!.items.map((i) => i.state)).toEqual(['reopened', 'reopened']);
   });
 
+  // The planner restating a step the user edited is the user's own change, not one made without notice
+  it('keeps an accepted decision on a step the user edited when the resubmit restates it, renumbered', () => {
+    for (const edited of [true, false]) {
+      const store = new DecisionStore(openScratchDb());
+      const intake = createDecisionIntake({ store, decisionOf: () => 'sequence' });
+      const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
+      const decision = (ref: string) => ({ id: 'd', title: 'd', choice: 'X', reasoning: 'r', refs: [ref], noAlternative: 'only one' });
+      const seq = intake.save(intake.take({
+        action: 'meta.orchestrate', key, args: { decisions: [decision('step:2')] }, refs: () => planRefs([{ title: 'a' }, { title: 'b' }]),
+      })!).sequence;
+      expect(store.decide({ itemId: seq.items[0]!.id, verdict: 'accept', version: seq.version }).ok).toBe(true);
+      if (edited) store.rebase(seq.id, { rewrites: [{ authorId: 'd', refs: [{ ...seq.items[0]!.refs[0]!, ref: 'step:1', edited: true }] }], drops: [] });
+
+      intake.save(intake.take({
+        action: 'meta.orchestrate', key, args: { decisions: [decision('step:1')] }, refs: () => planRefs([{ title: 'b, as the user edited it' }]),
+      })!);
+
+      expect(store.current(key)!.items[0]).toMatchObject(edited ? { state: 'accepted' } : { state: 'reopened', stateReason: 'Changed without notice' });
+    }
+  });
+
   // A map: ref hashes the op that made its entity, then the entity itself once no op touches it; only a stored hash bridges the two
   describe('a resent map: decision', () => {
     const key: DraftKey = { jobId: 'j', stepId: 's', draftKind: 'author_draft', draftRef: 'author-draft' };

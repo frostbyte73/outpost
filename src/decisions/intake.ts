@@ -10,7 +10,7 @@ import {
 } from './refs.js';
 import type { WriteHooks } from './calls.js';
 import { contentKey, refsKey, reviseItems, type OldItem } from './revise.js';
-import type { DecisionStore, DraftKey, PlanTarget, SavedItem, SequenceWithItems } from './store.js';
+import type { DecisionItem, DecisionStore, DraftKey, PlanTarget, SavedItem, SequenceWithItems } from './store.js';
 
 // Taken before the host stores the draft and saved after, so a refused submit or draft leaves no sequence behind
 
@@ -67,8 +67,14 @@ export interface Taken { key: DraftKey; action: string; stage: boolean; checked:
 // retried: a Retry's fresh author, whose items keep their verdicts on matching ref hashes alone
 function revise(store: DecisionStore, cur: SequenceWithItems, t: Taken, retried: boolean): { items: SavedItem[]; dropped: string[] } {
   const key = retried ? refsKey : contentKey;
+  const next = new Map(t.checked.items.map((d) => [d.authorId, d]));
+  // A ref the user's plan edit changed has no hash the planner could match: it takes the resubmit's, at the same index
+  const asSent = (i: DecisionItem): DecisionItem => {
+    const d = next.get(i.authorId);
+    return d && i.refs.some((r) => r.edited) ? { ...i, refs: i.refs.map((r, k) => (r.edited && d.refs[k] ? { ...r, hash: d.refs[k]!.hash } : r)) } : i;
+  };
   const old: OldItem[] = cur.items.map((i) => ({
-    authorId: i.authorId, state: i.state, reason: i.stateReason ?? null, choice: i.choice, wasChoice: i.wasChoice ?? null, content: key(i),
+    authorId: i.authorId, state: i.state, reason: i.stateReason ?? null, choice: i.choice, wasChoice: i.wasChoice ?? null, content: key(asSent(i)),
   }));
   // A reject still queued behind the author's turn isn't one this resubmit answers, unless a Retry's fresh author answers them all
   const sentRejects = retried ? new Set(cur.items.filter((i) => i.state === 'rejected').map((i) => i.authorId)) : store.sentRejectIds(cur.id);
@@ -79,7 +85,7 @@ function revise(store: DecisionStore, cur: SequenceWithItems, t: Taken, retried:
     const x = byId.get(d.authorId)!;
     const p = prev.get(d.authorId);
     // A kept verdict still moves the version when the words changed, so a card showing the old words can't decide the new ones
-    const bump = x.bump || (retried && !!p && contentKey(p) !== contentKey(d));
+    const bump = x.bump || (retried && !!p && contentKey(asSent(p)) !== contentKey(d));
     return { ...d, state: x.state, ...(x.reason !== null ? { stateReason: x.reason } : {}), wasChoice: x.wasChoice, bump };
   });
   // A stage submit sends only its own decisions; the earlier stages' items are not omitted
@@ -164,6 +170,12 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       deps.store.reopen(reopen.map((i) => i.id), note);
     },
     current: (key: DraftKey) => deps.store.current(key),
+    // The job's newest plan:<n> sequence, resolved or not: its n and when it was last saved
+    lastPlan(jobId: string): { n: number; at: number } | undefined {
+      const seq = deps.store.lastFor({ jobId, draftKind: 'plan' });
+      const m = seq && /^plan:(\d+)$/.exec(seq.draftRef);
+      return m ? { n: Number(m[1]), at: seq.versionEvents.at(-1)?.at ?? seq.createdAt } : undefined;
+    },
     // The author's answer to a question the user asked about one decision; throws the refusal the author reads
     answer(a: { jobId: string; stepId?: string; itemId: string; text: unknown }): void {
       const found = deps.store.item(a.itemId);
