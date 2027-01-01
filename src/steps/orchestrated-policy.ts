@@ -137,9 +137,9 @@ function specGateBlocks(step: OrchestratedStep, pre: EffectivePreapprovals, acti
   return pre.spec === 'gate' && SPEC_GATED_ACTIONS.includes(action) && step.specApprovedAt === undefined;
 }
 
-const SPEC_GATE_REASON = 'the spec has not been approved, and this step gates its spec. Write it with a '
-  + '`code.spec` round if you have not, then `gate` it with the spec as `draft`; plan and implement '
-  + 'once the user approves.';
+const SPEC_GATE_REASON = 'the spec has not been approved, and this step gates its spec. Take a `code.spec` '
+  + 'round with note `gate: raise the spec gate with decisions[]`: it writes the spec if there is none and '
+  + 'opens the gate with its decisions. Do not gate it yourself. Plan and implement once the user approves.';
 
 // The user always wants blockers fixed, yet controllers kept gating "fix, land as is, or
 // defer?" after a few passes — the row-7 prose alone didn't hold. Reads the two artifacts'

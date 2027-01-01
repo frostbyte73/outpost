@@ -8,6 +8,7 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read]
+  decision: sequence
   timeout_sec: 1800
   retries: 0
 ---
@@ -81,6 +82,16 @@ Order tasks so dependencies flow forward. If two tasks are genuinely independent
 
 End the plan with a final task (or a short closing section) for whole-plan verification: the full test suite, typecheck, and any manual smoke test the change warrants — mirroring what a human would do right before opening a PR, minus the PR itself.
 
+## Step 2a — Decisions
+
+A plan's real choices are decisions, in the same shape as a spec's (`code.spec` Step 2a: `id`, `title`, `choice`, `alternatives` or `noAlternative`, `reasoning`, `refs`, `dependsOn`), with refs `draft:#<heading-anchor>` into the plan. A decision in a plan is one of:
+
+- **a task split** — why these tasks, and where one concern ends;
+- **an ordering with risk** — a task placed first because it retires a risk, or last because it depends on one;
+- **a deferred piece** — something the spec asks for that the plan leaves out or pushes to a later step.
+
+The task list itself, file names and step wording are not decisions. Riskiest first, 12 or fewer.
+
 ## Step 3 — Self-review before submitting
 
 Read your own draft end-to-end before calling the submit tool. Check for:
@@ -102,6 +113,8 @@ The outpost MCP tools are deferred behind ToolSearch — load the schema first:
 ToolSearch({ query: "select:mcp__outpost__submit_step_progress", max_results: 1 })
 ```
 
+The ladder has no plan gate, so under every `preapprovals.spec` end the plan with a `## Decisions` section headed `Accepted: auto (no plan gate)`, one numbered line per decision with its choice and the alternatives it beat. When `boundNote` asks this round to gate its plan, drop that section and gate it the way `code.spec` Step 5 gates a spec, with `decisions[]`, since the user's card decides them: this action declares a sequence, so the daemon refuses that gate without them.
+
 Then report the plan as this step's `implPlan` artifact:
 
 ```
@@ -115,7 +128,7 @@ mcp__outpost__submit_step_progress({
 })
 ```
 
-`next: {kind:"self-round"}` with no `action` hands the session back to `code.orchestrate-pr` for a decision turn. It owns the ladder — which round runs next, and whether the user is asked to approve anything — so do not pick that yourself.
+`next: {kind:"self-round"}` with no `action` hands the session back to `code.orchestrate-pr` for a decision turn. It owns the ladder — which round runs next, and every gate but a plan gate its `boundNote` asks you for — so do not pick that yourself.
 
 Do NOT write the plan to any file in the repo or worktree — the daemon stores it as step state, not a repo artifact, so the eventual PR diff stays pure implementation. Do NOT submit the plan as your final chat message; the daemon does not scrape transcripts. The implement round runs on this same session and inherits everything you and the spec round reasoned through — leave that reasoning legible in the conversation, then stop.
 

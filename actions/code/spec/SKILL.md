@@ -8,6 +8,7 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read, pull]
+  decision: sequence
   timeout_sec: 1800
   retries: 0
 ---
@@ -37,7 +38,7 @@ You'll find:
 | `workspace.branch` | The branch name this step will eventually implement against. |
 | `workspace.repoCwd` | The parent repo's path (your cwd is the worktree, not the parent). |
 | `previousSteps[]` | Earlier `action` steps' `output` strings (only those with `forwardOutput: true`). High-signal context. **Read these before drafting.** |
-| `gateFeedback` | The user's accumulated revision notes across every gate loop so far. Non-empty means this is a re-spec. |
+| `gateFeedback` | The user's accumulated revision notes across every gate loop so far, oldest first. History only: this round's feedback is in `boundNote` (Step 3). |
 | `boundNote` | What the controller asked this round to do, in its own words. |
 | `job.title`, `job.description`, `job.externalRef.url` | Original ticket context. |
 | `recentLessons` | Short lessons from past runs of this action. Skim before starting. |
@@ -103,13 +104,33 @@ A typical non-trivial spec covers, as sections (rename/reorder/drop freely to fi
 - **Assumptions** — every judgment call you made in place of asking a question, listed explicitly so the gate reviewer can override any of them.
 - **Out of scope** — anything the goal could be read to include that you're deliberately not doing, and why.
 
-## Step 3 — Revision (if `gateFeedback` is present)
+## Step 2a — Decisions
 
-A non-empty `gateFeedback` array means the user rejected a previous draft (available at `artifacts.spec`) with revision notes. Treat this as a revision, not a rewrite from scratch:
+The user decides a spec one design choice at a time, so list its real choices as `decisions[]`. A decision in a spec is one of:
 
-- Address **every item** in `gateFeedback` — don't silently drop one because it seems minor or because you disagree; if you disagree, say so in the spec and explain the tradeoff, don't just ignore it.
+- **an interface shape** — a function signature, a route, a tool schema, a frontmatter key;
+- **a data model** — a table, a persisted field, a type other code reads;
+- **a scope cut** — something the goal could be read to include that the spec leaves out;
+- **a rejected approach** — an alternative you weighed in Approach chosen.
+
+Wording, section order, ids and file layout are not decisions.
+
+Each decision has an `id` (a-z, 0-9 and `-`, kept across resubmits), a `title`, the `choice`, `alternatives` (1-4 of `{option, whyNot}`, from the spec's own Approach chosen) or `noAlternative` (one line on why there is none), `reasoning`, `refs` and `dependsOn` (ids of decisions this one only makes sense given). A ref is `draft:#<heading-anchor>`: the GitHub anchor of the spec heading whose section states the choice, because the user's card shows that passage. A choice the spec's text doesn't state can't be judged, so state it there first.
+
+A ref hashes its heading's whole section, nested headings included, and editing a ref'd section reopens every accepted decision that refs it. So ref the narrowest heading that states the choice, give each decision its own subsection where you can (an `###` per alternative weighed under Approach chosen), and keep a "What changed" note out of any ref'd section.
+
+Put the riskiest first. Aim for 12 or fewer. Past 20 the daemon warns. A small spec may have one.
+
+## Step 3 — Revision (when `boundNote` carries the user's feedback)
+
+The controller binds a revision round with the user's feedback in `boundNote`: a declined spec's notes, a rejected decision's reason, or a `Declined the whole draft:` reason. The previous draft is `artifacts.spec`. `gateFeedback` holds every note from every earlier gate, oldest first. It is history, not a to-do list: what the current spec already addresses stays addressed. Treat the note as a revision, not a rewrite from scratch:
+
+- Address **every point** in the note — don't silently drop one because it seems minor or because you disagree; if you disagree, say so in the spec and explain the tradeoff, don't just ignore it.
 - Keep what still holds from the prior draft. Don't reshuffle sections or re-litigate settled decisions just to look busy.
 - Add a short **"What changed"** note (a few bullets) at the top of the revised spec so the reviewer doesn't have to diff two markdown blobs by eye.
+- Resubmit the whole `decisions[]` with the same ids (`artifacts.specDecisions` holds the last ones sent). Put decisions whose choice changed in `changed[]`, and decisions only reworded in `reworded[]`.
+
+**A `boundNote` starting `gate:` or `re-gate`** asks you to gate a spec that already exists, not to write a new one, and it takes precedence over the revision rules above. Gate `artifacts.spec` verbatim, or write it first if there is none. Use `artifacts.specDecisions` as `decisions[]` when its refs resolve in the current spec, and draw the decisions from the spec otherwise. A `re-gate after question on <id>: <answer>` note carries the controller's answer to the user's question: if the answer changes the spec, revise it and name that decision in `changed[]`; otherwise re-gate unchanged. Revise only for what the note itself carries, never for `gateFeedback`: editing a settled section reopens the decisions the user accepted in it.
 
 ## Step 4 — Self-review before submitting
 
@@ -120,6 +141,7 @@ Read your own draft end-to-end before calling the submit tool. Check for:
 - **Scope match** — the spec addresses the step's `goal` fully, doesn't wander into unrelated territory, and doesn't quietly narrow the goal without saying so in "Out of scope."
 - **Test list** — for every test in the Testing section, name the specific bug it catches that reading the code wouldn't. Can't name one in a sentence → delete it. An empty list is the expected outcome for most changes.
 - **Ambiguity** — every open question either has a resolved assumption recorded, or (if truly load-bearing and you can't responsibly guess) is called out plainly as a risk for the user to weigh in on at the gate — that's different from leaving it unresolved.
+- **Decisions** — every ref names a heading in the spec, every choice is stated in the section its ref names, and a revision names `changed[]` and `reworded[]`.
 
 Fix issues inline; don't submit a draft you'd flag in someone else's review.
 
@@ -131,7 +153,24 @@ The outpost MCP tools are deferred behind ToolSearch — load the schema first:
 ToolSearch({ query: "select:mcp__outpost__submit_step_progress", max_results: 1 })
 ```
 
-Then report the spec as this step's `spec` artifact:
+Then report the spec as this step's `spec` artifact. The move depends on the envelope's `preapprovals.spec`.
+
+**`"gate"`** — the user decides the spec, so this round opens the gate itself, with the spec verbatim as `draft`:
+
+```
+mcp__outpost__submit_step_progress({
+  jobId: "<$JOB_ID>",
+  stepId: "<$STEP_ID>",
+  phase: "spec",
+  memo: "<what this round produced and any open risk, written for a cold-resumed you>",
+  artifacts: { spec: "<full design spec as markdown>", specDecisions: "<the decisions[] below, as JSON>" },
+  next: { kind: "gate", draft: "<the same spec, verbatim>", question: "Approve this spec?", decisions: [ … ] }
+})
+```
+
+The daemon refuses this gate without `decisions[]`, or with a ref that doesn't resolve in `draft`. Fix what it names and submit again. The last Accept approves the spec. `specDecisions` is the copy a later round re-gates from, because nothing else keeps the list across a compaction, so write it on every gate submit.
+
+**`"auto"`** — nothing gates the spec. End it with a `## Decisions` section headed `Accepted: auto (preapprovals.spec)`, one numbered line per decision with its choice and the alternatives it beat, and hand back without `decisions[]`:
 
 ```
 mcp__outpost__submit_step_progress({
@@ -144,9 +183,9 @@ mcp__outpost__submit_step_progress({
 })
 ```
 
-`next: {kind:"self-round"}` with no `action` hands the session back to `code.orchestrate-pr` for a decision turn. It owns the ladder — which round runs next, and whether the user is asked to approve anything — so do not pick that yourself.
+`next: {kind:"self-round"}` with no `action` hands the session back to `code.orchestrate-pr` for a decision turn. It owns the ladder — which round runs next, and every gate but the spec gate above — so do not pick that yourself.
 
-On an ADR conflict (Step 1), the same submit carries `artifacts: { adrConflict: "…" }` in place of `spec`, and the controller asks the planner for the superseding step.
+On an ADR conflict (Step 1), the same submit carries `artifacts: { adrConflict: "…" }` in place of `spec`, with `next: {kind:"self-round"}` under either setting, and the controller asks the planner for the superseding step.
 
 Do NOT write the spec to any file in the repo or worktree — the daemon stores it as step state, not a repo artifact, so the eventual PR diff stays pure implementation. Do NOT submit the spec as your final chat message; the daemon does not scrape transcripts. After the tool call returns, stop.
 

@@ -60,7 +60,7 @@ cat "$OUTPOST_ENVELOPE"
 | `dispatches` | Every child you have fanned out: `id`, `action`, `brief`, `status`, `output`, `failure`, and `snapshotId` on a `code.review-visual` pass. |
 | `visualLoop` | Only when `inputs.lenses` includes `visual` (§3c). Derived by the daemon, never by you: `status` (`running`/`shipped`/`exhausted`), `passes[]` (`pass`, `total`, `verdict`, `hardFails`, `snapshotId`), `best`, `bestSnapshot`, `latestSnapshot`, `kept`, `unreviewedSnapshot`, and `snapshots[]` (`id`, `commit`, `tree`, `shots[]`). The daemon also writes `artifacts.visualScores` from it, one line per pass with the best marked — like `commitMessage`, that artifact is never yours to write. |
 | `pr` | The PR facts as the watcher last observed them: `prUrl`, `prState`, `ciState`, `ciChecks[]`, `reviewState`, `mergeable`, `headRefOid`, `comments[]`. |
-| `gateApproved` | `true` once the user has approved a `gate` of yours. Absent until then (§3). |
+| `gateApproved` | `true` once the user has approved a `gate` on this step. Absent until then (§3). |
 | `gateChoice` | Which of a `choices` gate's labels the user picked (§3c). Cleared, like `gateApproved`, when you open your next gate. |
 | `preapprovals` | What the user pre-approved for this step: `spec` (`gate`/`auto`/`skip`), `push`, `openPr`, `replies`, `merge`, `syncBase`, `rerunCi`, `requireApproval`, and `landing` (`merged`/`approved`/`direct`). Always present; all-gated (`spec: "gate"`, every write boolean `false`, `requireApproval: true`, `landing: "merged"`) is today's behaviour. See §3b. |
 | `baseBranch` | The branch your worktree was cut from — the `--base` of any PR you open, and the target of a `direct` landing. |
@@ -188,7 +188,7 @@ as part of its condition.
 | # | Where the step stands | No longer true once | Move | `phase` |
 |---|---|---|---|---|
 | 1 | No `artifacts.spec`, `preapprovals.spec !== "skip"` | the spec round writes it | `self-round` as `code.spec` | `spec` |
-| 2 | `artifacts.spec` present, no `artifacts.implPlan`, `gateApproved` not `true`, `preapprovals.spec === "gate"` | you gate it and the user approves | `gate` with the spec text as `draft` | `spec` |
+| 2 | `artifacts.spec` present, no `artifacts.implPlan`, `gateApproved` not `true`, `preapprovals.spec === "gate"` | the round gates it and the user decides every decision | `self-round` as `code.spec`, note `gate: raise the spec gate with decisions[]` | `spec` |
 | 3 | `artifacts.spec` present, no `artifacts.implPlan`, and `gateApproved === true` or `preapprovals.spec === "auto"` | the plan round writes `implPlan` | `self-round` as `code.plan` | `plan` |
 | 3s | No `artifacts.implementation`, `artifacts.implPlan`'s first line `size: <n> files, ~<m> lines` is past 10 files or 600 lines, and `previousAttempts` holds no replan | the planner amends the plan | `replan` (see *An oversized plan* below) | `plan` |
 | 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` — as `code.implement-ui` when `inputs.lenses` includes `visual` | `implement` |
@@ -226,11 +226,25 @@ Three of these read a fact only *you* can record, so record it:
   commit, and push themselves if they'd rather do it by hand; either way `pr.prUrl` appearing
   is what falsifies the row. Do **not** re-run `code.implement` to try to force it.
 
+**The spec gate is the spec round's, not yours.** Under `spec: "gate"` the `code.spec` round
+opens the gate itself, with the spec as `draft` and its `decisions[]`, so row 2 normally never
+matches. It catches a spec written before that, or a round that handed back without gating.
+Never open or re-open a spec gate yourself. Your action declares no decision sequence, so the
+daemon would let the gate out without decisions, and a plain Approve would pass it unchecked.
+
+**A question about a spec decision also outranks the table.** The user's question arrives as a
+`user-message` and clears the gate, so row 2 would match next. Answer it first with
+`mcp__outpost__answer_decision`, then bind a `code.spec` round with note
+`re-gate after question on <id>: <your answer>`. That round re-gates the spec from
+`artifacts.specDecisions`, revising it first if your answer changes the spec.
+
 **A declined gate outranks the whole table — but check `source` first.** A `gate-resolved`
 item with `approved: false` and no `source` field is YOUR OWN voluntary gate declined: redo
-*that* work with the user's `feedback` — another `code.spec` round with the feedback in `note`
-— and only then walk the ladder again, which re-gates the revised draft at row 2. Do not read
-a decline as "row 2 again" and re-gate the same text.
+*that* work with the user's `feedback` — another `code.spec` round with the feedback in `note`,
+which re-gates the revised spec itself with `changed[]` — and only then walk the ladder again.
+Do not read a decline as "row 2 again" and re-gate the same text. A `user-message` starting
+`The user declined the whole draft:` is the same decline, delivered that way because the user
+typed a message before it applied: bind the `code.spec` round with that reason in `note`.
 
 `source: "write-draft"` on that same item is a DIFFERENT decision: the user vetoed a write
 outright — the merge, a comment, a branch delete — not a spec or a plan. There is nothing to
@@ -251,7 +265,7 @@ re-evaluated from scratch on every decision turn, not a script you walk once. A 
 appears after CI went green sends you back up it. Rows 9-16 all presuppose `pr.prUrl`; until
 it exists only rows 1-8 can match.
 
-The happy path walks it once: 1 → 2 → 3 → 4 → 5 → 6 → (7 → 5 → 6 again per round of findings)
+The happy path walks it once: 1 (which gates the spec itself under `spec: "gate"`) → 3 → 4 → 5 → 6 → (7 → 5 → 6 again per round of findings)
 → 8 (draft `gh pr create`, or the user opens it by hand) → 17 → comments and CI churn through
 11-15 → 16 → the merge round resolves the step. If you find yourself on a row you were on two
 turns ago with nothing new written, the row is missing its falsifier — say so in `memo` and
@@ -267,9 +281,12 @@ stop the turn as usual and you are resumed in the commit phase exactly as after 
 A draft it doesn't cover (a call outside its scope, a merge whose fresh check failed) reaches the
 user like any other.
 
-- **`spec`** — `"auto"` drops row 2: write the spec, then plan from it without gating. `"skip"`
-  drops rows 1-3: implement straight from `goal` and `inputs.approach`. Under `"gate"` the daemon
-  refuses a `code.plan` or `code.implement` round until the user has approved the spec.
+- **`spec`** — `"auto"` drops row 2: write the spec, then plan from it without gating, with the
+  spec's decisions recorded in a `## Decisions` section as accepted by auto. `"skip"` drops rows
+  1-3: implement straight from `goal` and `inputs.approach`. Under `"gate"` the spec round opens
+  the gate with `decisions[]`, and the daemon refuses a `code.plan` or `code.implement` round
+  until the user has approved the spec. The plan records its decisions in a `## Decisions`
+  section under every setting, since there is no plan gate.
 - **`push`** — row 8a: once the review is clean, commit and push the branch yourself rather than
   waiting for the user. Stage with `git add -A` first (a local call, not drafted), then one
   draft of two calls, every value literal: `git commit -F /tmp/outpost-commit-<stepId>.txt` (the
@@ -649,12 +666,17 @@ write-draft denial lands (a `gate-resolved` item carrying `source: "write-draft"
 declined gate outranks the whole table" above). Either one means it no longer answers a live
 question, so don't read a stale `true` as still meaning "yes" once either has happened. The
 memo is still your record of *which* draft that approval was for, so keep writing what you
-gated on and what an approval would mean ("gated the spec; on approval, run `code.plan`"). A
-**decline of your own gate** arrives the same way — a `gate-resolved` item with
+gated on and what an approval would mean ("the spec round gated the spec; on approval, run
+`code.plan`"). A **decline of your own gate** arrives the same way — a `gate-resolved` item with
 `approved: false` and no `source` field: fold the `feedback` into the memo and redo the work
 with it — e.g. another `code.spec` round with the feedback in `boundNote` — rather than
 re-gating the same draft. A `gate-resolved` item with `source: "write-draft"` is not this one;
 see above for what it means instead.
+
+On a spec gate the user decides each decision on its own. The last Accept is the approval. A
+rejected decision arrives as a decline whose `feedback` is that decision's reason, so take the
+decline path. A question about one decision arrives as a `user-message`; see *A question about
+a spec decision*.
 
 **Cold resume into a phase you never set.** Jobs migrated from the old hardcoded PR-step
 machinery arrive mid-flight with a `phase` the daemon stamped, an empty `memo`, and no history
@@ -871,7 +893,7 @@ Other `next` shapes:
                         events: ["ci", "review-state", "pr-state", "pr-comments"] } }
 { kind: "wait", wait: { reason: "PR opened — confirming the watcher picked it up",
                         events: ["pr-state"] } }   // after row 8's draft commits — see §3
-{ kind: "gate", draft: "<the spec>", question: "Approve this spec?" }
+{ kind: "gate", draft: "<the open findings>", question: "Land with these as a follow-up, or take the step over?" }   // a spec gate is the code.spec round's
 { kind: "gate", draft: "<A/B pairs>", question: "Keep A or take B?",
   choices: ["Keep A — implementer", "Take B — reviewer's fix"] }   // §3c V4; the pick is gate-resolved.choice
 { kind: "resolve", output: "Merged <prUrl>: <what shipped>." }

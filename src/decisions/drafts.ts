@@ -64,7 +64,7 @@ export const rejectText = (item: DecisionItem, reason: string) => `Decision ${it
 export function askText(seq: SequenceWithItems, item: DecisionItem, text: string): string {
   const where = `jobId: "${seq.jobId}"${seq.stepId ? `, stepId: "${seq.stepId}"` : ''}`;
   const tail = seq.draftKind === 'gate'
-    ? `If the answer changes the draft, name ${item.authorId} in changed[]. Then open the same gate again with submit_step_progress next {kind: "gate"}: the same draft and the whole decisions[].`
+    ? `Don't open the gate again yourself. Bind the round that opened it (code.spec for a spec gate) with note \`re-gate after question on ${item.authorId}: <your answer>\`; it re-opens the gate with the whole decisions[], naming ${item.authorId} in changed[] if the answer changes the draft.`
     : `If the answer changes the draft, resubmit it with ${item.authorId} in changed[].`;
   return `Question on decision ${item.position} "${item.title}" (\`${item.authorId}\`): ${text}\n\n`
     + `Answer it with answer_decision({${where}, itemId: "${item.id}", text}). ${tail}`;
@@ -178,7 +178,7 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
       busy: (live) => (live.heldQuestion ? 'wait for the controller to take your question' : undefined),
       async approve(seq) { engine.resolveStepGate(seq.jobId, seq.stepId!, true); return OK; },
       async sendBack(seq, _live, text) { engine.resolveStepGate(seq.jobId, seq.stepId!, false, text); return OK; },
-      // A user message is the one delivery a gated step takes: the controller answers, then opens the gate again
+      // A user message is the one delivery a gated step takes: the controller answers, then binds the round that re-opens the gate
       async ask(seq, _live, text) { engine.pushStepInbox(seq.jobId, seq.stepId!, { kind: 'user-message', body: text }); return OK; },
       async decline(seq, _live, reason) {
         engine.resolveStepGate(seq.jobId, seq.stepId!, false, `Declined the whole draft: ${reason}`);
