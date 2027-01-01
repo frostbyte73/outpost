@@ -328,12 +328,12 @@ export function threadResolver(threads: Record<string, { comments: { body: strin
 }
 
 // The first call file holding a review payload ({comments: [...]}), as code.post-pr-review drafts it
-function reviewComments(calls: PinnedCall[]): unknown[] | undefined {
-  for (const c of calls) {
+export function reviewPayload(calls: PinnedCall[]): { call: number; comments: unknown[] } | undefined {
+  for (const [call, c] of calls.entries()) {
     for (const content of Object.values(c.files ?? {})) {
       try {
         const payload = JSON.parse(content) as Record<string, unknown> | null;
-        if (payload && Array.isArray(payload.comments)) return payload.comments;
+        if (payload && Array.isArray(payload.comments)) return { call, comments: payload.comments };
       } catch {
         continue;
       }
@@ -342,14 +342,14 @@ function reviewComments(calls: PinnedCall[]): unknown[] | undefined {
   return undefined;
 }
 
-const isReviewComment = (c: unknown) => {
+export const isReviewComment = (c: unknown) => {
   const r = (c ?? {}) as Record<string, unknown>;
   return typeof r.path === 'string' && Number.isInteger(r.line) && (r.line as number) >= 1 && typeof r.body === 'string';
 };
 
 // comment:<n> is the n-th comment of the draft's review payload
 export function commentResolver(calls: PinnedCall[]): Resolve {
-  const comments = reviewComments(calls);
+  const comments = reviewPayload(calls)?.comments;
   return (ref) => {
     const c = nth('comment', ref, comments);
     return isReviewComment(c) ? canonical(c) : undefined;

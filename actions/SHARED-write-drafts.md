@@ -62,6 +62,21 @@ names the wrong record) rather than silently drafting under the wrong identity.
   write tool, on the same turn or in the belief that "just this once" is faster.** The hook
   denies any write that doesn't match an approved pin regardless of what you intended.
 
+## Decided call by call
+
+A draft of 2-20 calls reaches the user one call at a time, and nothing runs until the last call
+is accepted, unless the step's pre-approval covers the draft, which approves it at once (but never
+your redraft of a draft the user asked to change, until they approve one themselves). Send no `decisions[]` and the daemon makes
+one decision per call, titled with the call's `label` and reasoned with your `summary`, so label
+each call with what it does; a draft of more than 20 calls sent that way is approved whole. If you
+do send `decisions[]` (at most 40 decisions), cover every call with `call:<n>`, one call per decision
+(a call posting a review whose comments each have a path, line and body instead takes one
+`comment:<k>` decision per comment). While a draft is decided call by call its calls are read-only
+on the card, so the user asks for a change with Reject, and your redraft keeps the verdict on
+every call it didn't change, as long as it is decided the same way as before (switching between
+sending `decisions[]` and not reopens the calls). `code.reply-pr-comments` drafts stay one
+approval: their replies were already decided at triage.
+
 ## File-referencing payloads: draft the content, don't write the file
 
 If a `bash` call's payload is too big for a command-line literal — `gh api ... --input`,

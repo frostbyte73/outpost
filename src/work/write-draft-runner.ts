@@ -7,6 +7,7 @@ import { duplicatePrCreate, unkeptVisualLoop } from '../steps/orchestrated-polic
 import { anyPreapproved, effectivePreapprovals, type EffectivePreapprovals } from './preapprovals.js';
 import { classifyDraft, prNumberOf } from './preapproval-classify.js';
 import { draftEdit, factsFingerprint, type DraftVerdictDetail } from './draft-verdict.js';
+import { writeDecisionHooks } from '../decisions/calls.js';
 import { writeRefs, type DecisionArgs, type DecisionIntake } from '../decisions/intake.js';
 import type { DraftKey } from '../decisions/store.js';
 import {
@@ -55,6 +56,20 @@ export interface DraftHost {
 // One sequence per raiser, as a redraft from the same raiser replaces its pending draft
 export const draftKey = (jobId: string, stepId: string, r: DraftRaisedBy): DraftKey =>
   ({ jobId, stepId, draftKind: 'write_draft', draftRef: `raiser:${r.kind === 'dispatch' ? r.dispatchId : r.kind}` });
+
+// Kept on the step, not a draft, so removing another draft can't lose it; a Retry or a kept re-run starts a new session, which ends it
+export function changesAskedOf(s: Step): string[] {
+  return s.type === 'orchestrated' && s.changesAsked && s.changesAsked.sessionId === s.sessionId ? s.changesAsked.actions : [];
+}
+
+export function withChangesAsked<S extends Step>(s: S, actions: string[]): S {
+  if (s.type !== 'orchestrated') return s;
+  return { ...s, changesAsked: actions.length ? { sessionId: s.sessionId, actions: [...new Set(actions)] } : undefined };
+}
+
+// A draft nothing will run, denied or superseded, ends the hold on its action
+export const releaseChangesAsked = <S extends Step>(s: S, actions: string[]): S =>
+  withChangesAsked(s, changesAskedOf(s).filter((a) => !actions.includes(a)));
 
 function prOf(s: Step | undefined) {
   return s?.type === 'orchestrated' ? s.pr : undefined;
@@ -150,9 +165,19 @@ export async function submitDraft(
     if (unkept) return { ok: false, reason: unkept };
   }
 
+  const key = draftKey(jobId, stepId, raisedBy);
+  const hooks = writeDecisionHooks(incoming.action, incoming.calls, incoming.summary);
+  // Every controller round drafts under one raiser key: only the same action redrafting its pending draft carries verdicts over
+  const pending = (step.drafts ?? []).find((d) => !d.approvedAt && sameRaiser(d.raisedBy, raisedBy));
+  const otherAction = pending !== undefined && pending.action !== incoming.action;
+  const fresh = !!hooks && (otherAction || !pending);
+  // Read before the settle below can close it
+  const priorHold = raisedBy.kind === 'controller' && changesAskedOf(step).includes(incoming.action)
+    ? 'you asked for changes to this draft, so approve it yourself'
+    : !pending || otherAction ? undefined : host.decisions?.held(key);
   let taken;
   try {
-    taken = host.decisions?.take({ action: incoming.action, key: draftKey(jobId, stepId, raisedBy), args, refs: () => writeRefs(incoming.calls) });
+    taken = host.decisions?.take({ action: incoming.action, key, args, refs: () => writeRefs(incoming.calls), hooks, fresh });
   } catch (e) {
     return { ok: false, reason: (e as Error).message };
   }
@@ -183,20 +208,24 @@ export async function submitDraft(
   });
 
   host.appendStepEvent(jobId, stepId, 'session', `${incoming.action} — draft ready for your approval`);
+  // Settled only once the draft is stored, so a refused submit leaves the draft it replaced still held by its sequence
+  if (otherAction || (hooks && (fresh || !taken))) host.decisions?.settle(key);
   // Saved before the auto-approve, whose acceptDraft settles it
   const warnings = taken ? host.decisions!.save(taken).warnings : [];
   const extra = warnings.length ? { warnings } : {};
-  if (await tryAutoApprove(host, jobId, stepId, draft.id)) return { ok: true, autoApproved: true, ...extra };
+  if (await tryAutoApprove(host, jobId, stepId, draft.id, priorHold)) return { ok: true, autoApproved: true, ...extra };
   return { ok: true, ...extra };
 }
 
 // Controllers only: a dispatch is a read-only child, and no pre-approval covers an action step's writes.
-async function tryAutoApprove(host: DraftHost, jobId: string, stepId: string, draftId: string): Promise<boolean> {
+async function tryAutoApprove(host: DraftHost, jobId: string, stepId: string, draftId: string, priorHold?: string): Promise<boolean> {
   const step = host.getStep(jobId, stepId);
   const draft = step?.drafts?.find((d) => d.id === draftId);
   if (step?.type !== 'orchestrated' || !draft || draft.raisedBy.kind !== 'controller') return false;
   const pre = effectivePreapprovals(host.preapprovalDefaults?.(), host.getJob(jobId)?.preapprovals, step.preapprovals);
   if (!anyPreapproved(pre)) return false;
+  const held = priorHold ?? host.decisions?.held(draftKey(jobId, stepId, draft.raisedBy));
+  if (held) return recordMiss(host, jobId, stepId, draftId, held);
   if (step.workspace.kind === 'readonly' && step.controller === 'code.orchestrate-review') {
     return tryAutoApproveReview(host, jobId, stepId, step, draft, pre);
   }
@@ -222,6 +251,7 @@ async function tryAutoApprove(host: DraftHost, jobId: string, stepId: string, dr
   if (miss === undefined && coverage.covered) {
     const res = await acceptDraft(host, jobId, stepId, draftId, draft.calls, {
       approvedBy: 'preapproval',
+      feedbackSeen: draft.feedback?.length ?? 0,
       event: `auto-approved (${coverage.settings.join(', ')}): ${describeCalls(draft.calls)}`,
     });
     if (res.ok) return true;
@@ -255,6 +285,7 @@ async function tryAutoApproveReview(
   if (miss === undefined && coverage.covered) {
     const res = await acceptDraft(host, jobId, stepId, draft.id, draft.calls, {
       approvedBy: 'preapproval',
+      feedbackSeen: draft.feedback?.length ?? 0,
       event: `auto-approved (approvePr): ${describeCalls(draft.calls)}`,
     });
     if (res.ok) return true;
@@ -293,7 +324,8 @@ async function rerunMiss(host: DraftHost, jobId: string, stepId: string, runId: 
 // obviously need — each call site should read as "refuse if terminal, THEN look up the draft."
 export async function acceptDraft(
   host: DraftHost, jobId: string, stepId: string, draftId: string, calls: PinnedCall[],
-  opts: { approvedBy?: 'preapproval'; event?: string } = {},
+  // feedbackSeen: how much feedback the draft carried when a pre-approval chose to approve it
+  opts: { approvedBy?: 'preapproval'; event?: string; feedbackSeen?: number } = {},
 ): Promise<DraftDecisionResult> {
   const step = host.getStep(jobId, stepId);
   if (!step) return { ok: false, reason: `no step ${stepId} on job ${jobId}`, status: 404 };
@@ -408,6 +440,16 @@ export async function acceptDraft(
     }
     pinned.push({ ...c, fileDigests });
   }
+  // A redraft landing during the writes above replaced this draft, and its sequence isn't this approval's to settle
+  const after = host.getStep(jobId, stepId);
+  if (!after || isTerminal(after) || !findPendingDraft(after, draftId, stepId).found) {
+    return { ok: false, reason: 'the draft changed while it was being approved; decide the new one', status: 409 };
+  }
+  // A Propose changes that landed while the pre-approval awaited its checks outranks it
+  const feedbackNow = after.drafts?.find((d) => d.id === draftId)?.feedback?.length ?? 0;
+  if (opts.feedbackSeen !== undefined && feedbackNow > opts.feedbackSeen) {
+    return { ok: false, reason: 'you asked for changes while it was being approved', status: 409 };
+  }
 
   if (opts.approvedBy !== 'preapproval') {
     host.noteVerdict?.(jobId, stepId, {
@@ -434,13 +476,16 @@ export async function acceptDraft(
           d.id === dispatchId ? { ...d, status: 'running' as const } : d),
       };
     }
-    return { ...withDraft, state: 'running' as const };
+    const running = { ...withDraft, state: 'running' as const };
+    return draft.raisedBy.kind === 'controller' && opts.approvedBy !== 'preapproval' ? withChangesAsked(running, []) : running;
   });
 
   host.appendStepEvent(jobId, stepId, opts.approvedBy ? 'system' : 'user', opts.event ?? (skippedCalls.length
     ? `approved ${pinned.length} of ${calls.length} calls; skipped ${describeCalls(skippedCalls)}`
     : 'approved the write payload'));
-  host.decisions?.settle(draftKey(jobId, stepId, draft.raisedBy));
+  const key = draftKey(jobId, stepId, draft.raisedBy);
+  // A pre-approval left the user nothing to decide, so what they never decided is recorded as the daemon's
+  if (opts.approvedBy !== 'preapproval' || !host.decisions?.settleBySession(key).ok) host.decisions?.settle(key);
   host.resumeRaiser(jobId, stepId, draft.raisedBy, draft.action);
   return { ok: true };
 }
@@ -463,9 +508,11 @@ export function reviseDraft(
   host.noteVerdict?.(jobId, stepId, { feedbackText: note, stale: isStale(host, jobId, stepId, draft) });
   const revise = host.newId();
   host.mutateStep(jobId, stepId, (s) => {
-    const withFeedback = { ...replaceDraft(s, draftId, (d) => ({
-      ...d, feedback: [...(d.feedback ?? []), note], revising: { id: revise },
-    })), updatedAt: host.now() };
+    const revised = replaceDraft(s, draftId, (d) => ({ ...d, feedback: [...(d.feedback ?? []), note], revising: { id: revise } }));
+    const withFeedback = {
+      ...(draft.raisedBy.kind === 'controller' ? withChangesAsked(revised, [...changesAskedOf(revised), draft.action]) : revised),
+      updatedAt: host.now(),
+    };
     if (draft.raisedBy.kind === 'dispatch') {
       const dispatchId = draft.raisedBy.dispatchId;
       if (withFeedback.type !== 'orchestrated') return withFeedback;
@@ -501,9 +548,10 @@ function settleDraftUnrun(
   host: DraftHost, jobId: string, stepId: string, draft: WriteDraft,
   record: { event: string; note: string; lessons: DraftLesson[] },
 ): DraftDecisionResult {
-  host.mutateStep(jobId, stepId, (s) => ({
-    ...s, drafts: (s.drafts ?? []).filter((d) => d.id !== draft.id), updatedAt: host.now(),
-  }));
+  host.mutateStep(jobId, stepId, (s) => {
+    const dropped = { ...s, drafts: (s.drafts ?? []).filter((d) => d.id !== draft.id), updatedAt: host.now() };
+    return draft.raisedBy.kind === 'controller' ? releaseChangesAsked(dropped, [draft.action]) : dropped;
+  });
   host.decisions?.decline(draftKey(jobId, stepId, draft.raisedBy), record.event, draft.requestedAt);
   host.appendStepEvent(jobId, stepId, 'user', record.event);
 

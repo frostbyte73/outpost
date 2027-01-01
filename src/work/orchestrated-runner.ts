@@ -10,7 +10,7 @@ import { gateRefs, TRIAGE_ACTION, type DecisionIntake } from '../decisions/intak
 import { threadResolver } from '../decisions/refs.js';
 import { parseDraftedReplies, triageThreads } from '../decisions/triage.js';
 import type { DraftKey } from '../decisions/store.js';
-import { draftKey } from './write-draft-runner.js';
+import { draftKey, releaseChangesAsked } from './write-draft-runner.js';
 import { dropControllerRevising } from './draft-revise.js';
 
 type UpdateRound = (step: OrchestratedStep) => OrchestratedStep;
@@ -274,11 +274,11 @@ function runMove(
         draft: move.draft, question: move.question, ...(move.choices ? { choices: move.choices } : {}),
         ...(boundAction && boundAction !== controller ? { raisedBy: boundAction } : {}),
       }, superseded.length
-        ? (s) => ({
+        ? (s) => releaseChangesAsked({
           ...update(s),
           drafts: (s.drafts ?? []).filter((d) => d.approvedAt || d.raisedBy.kind !== 'controller'),
           supersededNotices: [...(s.supersededNotices ?? []), ...notices],
-        })
+        }, superseded.map((d) => d.action))
         : update);
       if (superseded.length) {
         host.decisions?.settle(draftKey(jobId, stepId, { kind: 'controller' }));

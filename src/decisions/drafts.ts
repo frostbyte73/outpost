@@ -21,6 +21,8 @@ export interface DraftAdapter {
   live(seq: SequenceWithItems): Live | undefined;
   // No draft to decide yet, but one is coming that this sequence should carry over to (a Retry's next attempt)
   waiting?(seq: SequenceWithItems): boolean;
+  // Nothing will ever run this sequence's draft, so the applier closes it rather than leave it open for good
+  orphaned?(seq: SequenceWithItems): boolean;
   // A refusal that clears on its own, so a verdict or an apply waits rather than fails
   busy(live: Live): string | undefined;
   approve(seq: SequenceWithItems, live: Live): Promise<Outcome>;
@@ -142,6 +144,13 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
   };
   const pendingDraft = (seq: SequenceWithItems, step: Step) =>
     (step.drafts ?? []).find((d) => !d.approvedAt && draftKey(seq.jobId, step.id, d.raisedBy).draftRef === seq.draftRef);
+  // Only once the draft can never be approved: a draft still on its step keeps the guard in force, even a dead dispatch's
+  const writeDraftGone = (seq: SequenceWithItems): boolean => {
+    const step = liveJob(seq.jobId)?.steps.find((s) => s.id === seq.stepId);
+    if (!step || !pendingDraft(seq, step)) return true;
+    // An action step that lost its session comes back with its draft on Resume
+    return isTerminalStep(step) && !(step.failure?.resumable && !step.cancelled);
+  };
   const turn = async (sessionId: string | undefined, text: string, none: string): Promise<Outcome> => {
     if (!sessionId) return { ok: false, reason: none };
     await deps.sendSessionTurn(sessionId, text);
@@ -253,6 +262,10 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
         const sessionId = by.kind === 'dispatch' ? dispatch?.sessionId : step.sessionId;
         return { postedAt: d.requestedAt, draftId: d.id, calls: d.calls, raiserRunning, sessionId };
       },
+      orphaned: writeDraftGone,
+      waiting: (seq) => !writeDraftGone(seq),
+      // Resume brings the draft back, and the Decline applies to it then
+      declineWithdrawn: async () => ({ ok: false, reason: 'the step is waiting to be resumed' }),
       // After a Reject's reviseDraft the raiser is revising, and a second one would land mid-turn; a session still mid-turn may redraft
       busy: (live) => (live.raiserRunning || engine.isSessionWorking(live.sessionId) ? 'wait for the author to finish its turn' : undefined),
       async approve(seq, live) {

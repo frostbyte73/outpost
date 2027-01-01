@@ -313,7 +313,10 @@ export class DecisionStore {
       const id = String(cur.id);
       const items = tx.all<{ id: string; state: ItemState; state_reason: string | null }>(
         "SELECT id, state, state_reason FROM decision_item WHERE sequence_id = ? AND state <> 'dropped'", [id]);
-      if (items.some((i) => i.state === 'rejected')) { reason = 'a decision the user rejected is still waiting on the author'; return; }
+      if (items.some((i) => i.state === 'rejected') || heldByReject(tx, id)) {
+        reason = 'a decision the user rejected is still waiting on the author';
+        return;
+      }
       if (this.standingDeclineAt(tx, id) !== undefined) { reason = 'the user declined this draft'; return; }
       // Resolving drops an unsent Ask or Reject: queuedSequenceIds only sweeps open sequences
       if (this.queued(id).length) { reason = 'a verdict is still on its way to the author'; return; }
@@ -347,6 +350,10 @@ export class DecisionStore {
 
   thread(itemId: string): DecisionMessage[] {
     return this.db.all<Row>('SELECT * FROM decision_message WHERE item_id = ? ORDER BY at, rowid', [itemId]).map(toMessage);
+  }
+
+  heldByReject(sequenceId: string): boolean {
+    return heldByReject(this.db, sequenceId);
   }
 
   verdicts(sequenceId: string): DecisionVerdict[] {
@@ -391,6 +398,10 @@ export class DecisionStore {
     if (this.declined(sequenceId)) return [];
     return this.db.all<UnsentRow>(`${UNSENT} AND v.sequence_id = ? ORDER BY v.at, v.rowid`, [sequenceId]).filter((r) => this.isLive(r))
       .map((row) => ({ id: row.id, verdict: row.verdict, note: row.note ?? '', itemId: row.item_id }));
+  }
+
+  openIds(kind: DraftKind): string[] {
+    return this.db.all<{ id: string }>('SELECT id FROM decision_sequence WHERE draft_kind = ? AND resolved_at IS NULL ORDER BY rowid', [kind]).map((r) => String(r.id));
   }
 
   openForJob(jobId: string): SequenceWithItems[] {
@@ -514,6 +525,23 @@ export function deleteJobDecisions(tx: OutpostDb, jobId: string): void {
   tx.run(`DELETE FROM decision_verdict WHERE sequence_id IN (${seqs})`, [jobId]);
   tx.run(`DELETE FROM decision_item WHERE sequence_id IN (${seqs})`, [jobId]);
   tx.run('DELETE FROM decision_sequence WHERE job_id = ?', [jobId]);
+}
+
+// A user Reject no later user Accept answers, whatever the item's state now: a redraft that keeps the call reopens it
+function heldByReject(db: OutpostDb, sequenceId: string): boolean {
+  const rows = db.all<{ item_id: string; verdict: Verdict }>(
+    `SELECT v.item_id, v.verdict FROM decision_verdict v JOIN decision_item i ON i.id = v.item_id
+      WHERE v.sequence_id = ? AND v.by = 'user' AND i.state <> 'dropped' AND v.verdict IN ('accept', 'reject', 'undo') ORDER BY v.at, v.rowid`,
+    [sequenceId]);
+  const given = new Map<string, Verdict[]>();
+  for (const r of rows) {
+    const stack = given.get(r.item_id) ?? [];
+    // An undo takes back the verdict before it
+    if (r.verdict === 'undo') stack.pop();
+    else stack.push(r.verdict);
+    given.set(r.item_id, stack);
+  }
+  return [...given.values()].some((s) => s.at(-1) === 'reject');
 }
 
 function latest(db: OutpostDb, key: DraftKey): Row | undefined {

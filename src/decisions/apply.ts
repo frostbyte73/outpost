@@ -42,6 +42,12 @@ export function createDecisionApplier(deps: ApplierDeps) {
     warnOnce(`${seq.id}@${seq.version}`, `${seq.draftKind} on ${seq.jobId} not applied: ${r.reason}`);
   }
 
+  // A write draft dropped by any path (a settle, a Retry, an abandoned job) leaves its sequence to close here
+  function closeOrphan(id: string): void {
+    const seq = deps.store.sequence(id);
+    if (seq && seq.resolvedAt === undefined && deps.adapters[seq.draftKind].orphaned?.(seq)) deps.store.resolve(seq);
+  }
+
   const warnOnce = (key: string, line: string): void => {
     if (!warned.has(key)) { warned.add(key); deps.log?.(`[decisions] ${line}`); }
   };
@@ -97,6 +103,7 @@ export function createDecisionApplier(deps: ApplierDeps) {
         for (const id of deps.store.queuedSequenceIds()) await locked(id, 'sending a queued verdict on', () => sendQueued(id));
         for (const { id } of deps.store.due(now)) await locked(id, 'applying', () => applyOne(id, now));
         for (const { sequence } of deps.store.dueDeclines(now)) await locked(sequence.id, 'declining', () => declineOne(sequence.id, now));
+        for (const id of deps.store.openIds('write_draft')) await locked(id, 'closing', async () => closeOrphan(id));
       } catch (e) {
         // Its callers don't await it, so a throw here would be an unhandled rejection every second
         deps.log?.(`[decisions] sweep: ${(e as Error).message}`);

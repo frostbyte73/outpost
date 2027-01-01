@@ -8,6 +8,7 @@ import {
 import {
   callResolver, commentResolver, draftResolver, fileResolver, mapResolver, mapUntouched, mockupResolver, stepResolver, threadResolver,
 } from './refs.js';
+import type { WriteHooks } from './calls.js';
 import { contentKey, refsKey, reviseItems, type OldItem } from './revise.js';
 import type { DecisionStore, DraftKey, PlanTarget, SavedItem, SequenceWithItems } from './store.js';
 
@@ -72,16 +73,28 @@ function revise(store: DecisionStore, cur: SequenceWithItems, t: Taken, retried:
 export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (action: string) => 'sequence' | undefined }) {
   return {
     // Throws the refusal the authoring session reads; stores nothing
-    take(p: { action: string; key: DraftKey; args: DecisionArgs; refs: () => Refs; carried?: Carried }): Taken | undefined {
+    // fresh: the draft starts a new sequence, so the open one's items aren't carried over
+    take(p: { action: string; key: DraftKey; args: DecisionArgs; refs: () => Refs; carried?: Carried; hooks?: WriteHooks; fresh?: boolean }):
+      Taken | undefined {
       const sent = sentDecisions(p.args.decisions);
       const stage = p.args.stage === true;
       if (sent === undefined) {
         if (stage) throw new Error('stage: true needs decisions[]: a stage is accepted decision by decision.');
         if (deps.decisionOf(p.action) === 'sequence') throw new Error(sequenceRefusal(p.action));
-        return undefined;
+        const cur = p.fresh ? undefined : deps.store.current(p.key);
+        const made = p.hooks?.fallback(cur && cur.resolvedAt === undefined ? cur.items : []);
+        if (made === undefined) return undefined;
+        const refs = p.refs();
+        const checked = checkDecisionsOrThrow(made.decisions, refs.resolve, p.carried ?? refs.carried, limitsFor(p.action));
+        // A server-made list isn't the author's to shorten
+        return {
+          key: p.key, action: p.action, stage: false, checked: { ...checked, warnings: [] },
+          named: { changed: new Set(made.changed), reworded: new Set() },
+        };
       }
       const refs = p.refs();
       const checked = checkDecisionsOrThrow(sent, refs.resolve, p.carried ?? refs.carried, limitsFor(p.action));
+      p.hooks?.check(checked);
       return { key: p.key, action: p.action, stage, checked, named: namedOrThrow(p.args, checked.sent) };
     },
     // auto: why the daemon already approved the draft, which leaves nothing for the user to decide
@@ -100,6 +113,15 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       return { sequence, warnings: t.checked.warnings };
     },
     settle: (key: DraftKey) => deps.store.resolve(key),
+    // Why the open sequence can't be accepted on the user's behalf: the refusals acceptOpenAndResolve makes
+    held(key: DraftKey): string | undefined {
+      const cur = deps.store.current(key);
+      if (!cur || cur.resolvedAt !== undefined) return undefined;
+      if (cur.items.some((i) => i.state === 'rejected') || deps.store.heldByReject(cur.id)) return 'a call you rejected is still waiting on the author';
+      if (deps.store.declined(cur.id)) return 'you declined this draft';
+      if (deps.store.nextQueued(cur.id)) return 'a verdict is still on its way to the author';
+      return undefined;
+    },
     settleBySession: (key: DraftKey) => deps.store.acceptOpenAndResolve(key),
     // A denied write draft is the user's Decline, unless the card already recorded one or the sequence is an older draft's (binds(), drafts.ts)
     decline(key: DraftKey, note: string, requestedAt: number): void {

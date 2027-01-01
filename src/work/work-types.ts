@@ -333,6 +333,8 @@ export interface OrchestratedStep extends StepBase {
   inbox: InboxItem[];
   // Kept off the inbox so it never triggers a delivery itself; ridden along the controller's next round
   supersededNotices?: InboxItem[];
+  // Actions whose draft the user asked to change and hasn't approved a draft since, for the session that was asked
+  changesAsked?: { sessionId?: string; actions: string[] };
   // The batch most recently handed to the controller. Persisted rather than passed as an
   // argument so a cold resume can still show the controller what woke it.
   lastDelivered?: InboxItem[];

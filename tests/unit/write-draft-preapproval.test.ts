@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { submitDraft, type DraftHost } from '../../src/work/write-draft-runner.js';
+import { denyDraft, reviseDraft, submitDraft, type DraftHost } from '../../src/work/write-draft-runner.js';
 import type { JobRecord, OrchestratedStep, Preapprovals, Step } from '../../src/work/work-types.js';
 import type { PinnedCall, WriteDraft } from '../../src/work/write-draft.js';
 import { openScratchDb } from '../../src/db/store.js';
@@ -107,7 +107,70 @@ describe('a covered draft', () => {
     h.host.decisions = createDecisionIntake({ store, decisionOf: () => undefined });
     const decisions = [{ id: 'push', title: 'Push', choice: 'c', reasoning: 'r', refs: ['call:1'], noAlternative: 'none' }];
     expect(await submitDraft(h.host, 'j1', 's1', draft([push]), { decisions })).toEqual({ ok: true, autoApproved: true });
-    expect(store.current({ jobId: 'j1', stepId: 's1', draftKind: 'write_draft', draftRef: 'raiser:controller' })?.resolvedAt).toBeDefined();
+    const seq = store.current({ jobId: 'j1', stepId: 's1', draftKind: 'write_draft', draftRef: 'raiser:controller' });
+    expect(seq?.resolvedAt).toBeDefined();
+    expect(seq?.items.map((i) => i.state)).toEqual(['accepted']);
+  });
+
+  describe('after the user rejects a call', () => {
+    const HELD = 'you asked for changes to this draft, so approve it yourself';
+    const rejectPush = async () => {
+      const store = new DecisionStore(openScratchDb());
+      const h = harness(step(), { push: true, openPr: true });
+      h.host.decisions = createDecisionIntake({ store, decisionOf: () => undefined });
+      expect(await submitDraft(h.host, 'j1', 's1', draft([push, merge]))).toEqual({ ok: true });
+      const seq = store.current({ jobId: 'j1', stepId: 's1', draftKind: 'write_draft', draftRef: 'raiser:controller' })!;
+      const rejected = store.decide({ itemId: seq.items[0]!.id, verdict: 'reject', version: seq.version, note: 'not yet' });
+      if (!rejected.ok) throw new Error(rejected.reason);
+      expect(reviseDraft(h.host, 'j1', 's1', h.step().drafts![0]!.id, 'not yet')).toEqual({ ok: true });
+      store.markSent(rejected.verdict.id);
+      h.resumeRaiser.mockClear();
+      return h;
+    };
+    const redraft = async (h: Awaited<ReturnType<typeof rejectPush>>, calls: PinnedCall[]) => {
+      expect(await submitDraft(h.host, 'j1', 's1', draft(calls))).toEqual({ ok: true });
+      expect(h.step().drafts!.at(-1)!.autoApproveMiss).toBe(HELD);
+    };
+
+    it('holds a redraft past 20 calls and the redraft after it', async () => {
+      const h = await rejectPush();
+      await redraft(h, Array.from({ length: 21 }, (_, i) => ({ ...push, id: `p${i}` })));
+      await redraft(h, [push, prCreate]);
+      expect(h.resumeRaiser).not.toHaveBeenCalled();
+    });
+
+    it('holds the rejected call when a redraft drops it and a later one adds it back', async () => {
+      const h = await rejectPush();
+      await redraft(h, [prCreate]);
+      await redraft(h, [push, prCreate]);
+      expect(h.resumeRaiser).not.toHaveBeenCalled();
+    });
+
+    it('still pre-approves another action\'s draft under the same raiser', async () => {
+      const h = await rejectPush();
+      expect(await submitDraft(h.host, 'j1', 's1', draft([push], 'code.fix-ci'))).toEqual({ ok: true, autoApproved: true });
+    });
+
+    it('pre-approves another action\'s redraft after its first draft missed', async () => {
+      const h = await rejectPush();
+      const issue: PinnedCall = { id: 'c9', label: 'comment issue', bash: 'gh issue comment 5 --body hi' };
+      expect(await submitDraft(h.host, 'j1', 's1', draft([push, issue], 'code.fix-ci'))).toEqual({ ok: true });
+      expect(await submitDraft(h.host, 'j1', 's1', draft([push], 'code.fix-ci'))).toEqual({ ok: true, autoApproved: true });
+    });
+
+    it('holds the asked-to-change action after another action\'s draft in between', async () => {
+      const h = await rejectPush();
+      expect(await submitDraft(h.host, 'j1', 's1', draft([push], 'code.fix-ci'))).toEqual({ ok: true, autoApproved: true });
+      await redraft(h, [push, prCreate]);
+    });
+
+    it('still holds it after the user denies another action\'s draft in between', async () => {
+      const h = await rejectPush();
+      const issue: PinnedCall = { id: 'c9', label: 'comment issue', bash: 'gh issue comment 5 --body hi' };
+      expect(await submitDraft(h.host, 'j1', 's1', draft([push, issue], 'code.fix-ci'))).toEqual({ ok: true });
+      expect(denyDraft(h.host, 'j1', 's1', h.step().drafts!.at(-1)!.id, 'no')).toEqual({ ok: true });
+      await redraft(h, [push, prCreate]);
+    });
   });
 
   it('honours a step override that turns a job setting off', async () => {
