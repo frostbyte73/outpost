@@ -1,3 +1,4 @@
+import { dropStaleAmendment, planTargetOf } from '../decisions/drafts.js';
 import { planRefs, type DecisionIntake } from '../decisions/intake.js';
 import type { McpDispatch } from '../mcp-server.js';
 import type { PushSender } from '../push-sender.js';
@@ -70,7 +71,19 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
           a.feedback as string | undefined,
           a.findings as never,
         );
-        const warnings = taken ? decisions.save(taken).warnings : [];
+        // onPlanReady approves a pre-approved plan before it returns, so a review that ended in it ended without the user
+        const events = jobQueue.readEvents(jobId, -1);
+        const ends = events.filter(endsPlanReview);
+        const auto = ends.length > ended ? ends.at(-1)?.body ?? 'plan review pre-approved' : undefined;
+        // An approved amendment is gone from the job, so what was posted is read from its event
+        const posted = events.filter((e) => e.kind === 'plan_posted').at(-1);
+        const planTarget = auto !== undefined && posted
+          ? { kind: posted.body === 'amendment proposed' ? 'reconciliation' as const : 'initial' as const, at: posted.at }
+          : planTargetOf(jobQueue.get(jobId));
+        if (auto !== undefined && planTarget?.kind === 'initial') dropStaleAmendment(jobQueue, jobId);
+        const warnings = taken
+          ? decisions.save(taken, undefined, { planTarget, ...(auto !== undefined ? { auto } : {}) }).warnings
+          : [];
         return { ok: true, ...(warnings.length ? { warnings } : {}) };
       },
       submit_journal: async (a) => {

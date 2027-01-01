@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { openScratchDb } from '../../src/db/store.js';
 import { DecisionStore, type DraftKey, type SavedItem } from '../../src/decisions/store.js';
 import { createDecisionApplier, STAGE_NUDGE, type ApplierDeps } from '../../src/decisions/apply.js';
-import type { DraftAdapter, DraftAdapters } from '../../src/decisions/drafts.js';
+import { createDraftAdapters, type DraftAdapter, type DraftAdapters } from '../../src/decisions/drafts.js';
 
 const item = (authorId: string, position: number): SavedItem => ({
   authorId, position, title: `${authorId} title`, choice: 'X',
@@ -254,5 +254,40 @@ describe('decision applier', () => {
     await applier.sweep(7000);
     expect(decline).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'not this');
     expect(store.current(key)!.resolvedAt).toBeDefined();
+  });
+});
+
+describe('plan adapter target', () => {
+  const key: DraftKey = { jobId: 'j1', draftKind: 'plan', draftRef: 'plan:0' };
+  const engineFake = () => ({
+    onPlanApproved: vi.fn(), onReconciliationApproved: vi.fn(), onPlanRejected: vi.fn(), onReconciliationDiscarded: vi.fn(),
+    isSessionWorking: () => false,
+  });
+
+  // A wholesale replan leaves the amendment it replaced on the job
+  it.each([
+    { name: 'posted plan past a stale amendment', postedAt: 200, proposedAt: 100, target: { kind: 'initial', at: 200 }, acts: 'plan' },
+    { name: 'the replaced amendment', postedAt: 200, proposedAt: 100, target: { kind: 'reconciliation', at: 100 }, acts: 'none' },
+    { name: 'a live amendment', postedAt: 100, proposedAt: 200, target: { kind: 'reconciliation', at: 200 }, acts: 'reconciliation' },
+  ] as const)('acts on $name', async ({ postedAt, proposedAt, target, acts }) => {
+    const store = new DecisionStore(openScratchDb());
+    const seq = store.save({ ...key, planTarget: target, items: [item('a', 1)] }, 300);
+    let job: Record<string, unknown> = { id: 'j1', state: 'plan_pending_review', steps: [], plan: { postedAt, iterationsRejected: [] },
+      pendingReconciliation: { proposed: [], drops: [], feedback: '', proposedAt } };
+    const engine = engineFake();
+    const jobQueue = { get: () => job, mutate: (_id: string, fn: (j: typeof job) => typeof job) => (job = fn(job)) };
+    const plan = createDraftAdapters({ jobQueue: jobQueue as never, store, engine: engine as never, sendSessionTurn: async () => {} }).plan;
+
+    expect(plan.live(seq) !== undefined).toBe(acts !== 'none');
+    expect((await plan.approve(seq, { postedAt: 0 })).ok).toBe(acts !== 'none');
+    // Approving the posted plan drops the stale amendment from the job, with no engine discard whose tick would race the approval's
+    expect('pendingReconciliation' in job).toBe(acts !== 'plan');
+    expect(engine.onPlanApproved).toHaveBeenCalledTimes(acts === 'plan' ? 1 : 0);
+    expect(engine.onReconciliationApproved).toHaveBeenCalledTimes(acts === 'reconciliation' ? 1 : 0);
+    expect(engine.onReconciliationDiscarded).not.toHaveBeenCalled();
+
+    expect((await plan.sendBack(seq, { postedAt: 0 }, 'no')).ok).toBe(acts !== 'none');
+    expect(engine.onPlanRejected).toHaveBeenCalledTimes(acts === 'plan' ? 1 : 0);
+    expect(engine.onReconciliationDiscarded).toHaveBeenCalledTimes(acts === 'reconciliation' ? 1 : 0);
   });
 });

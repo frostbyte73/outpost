@@ -129,9 +129,18 @@ it is non-empty, your move is `replan`, and nothing else: don't plan, implement 
 
 - `reason`: `conflicts with accepted ADR NNNN (<title>): <step needs>`
 - `evidence`: `<ADR path>: "<clause>"`
-- `suggestion`: `Insert a code.orchestrate-pr step before this one that lands <new path> byte
-  for byte and adds only "- Superseded by <new NNNN>" under <old path>'s Status line; keep this
-  step unchanged.`, then a blank line and the proposed ADR verbatim.
+- `suggestion`, in one of two forms. When the ADR is outside `docs/projects/` and the proposed
+  ADR decides the same question, only changing how the decision works: `Insert a
+  code.orchestrate-pr step before this one that lands the edited <old path> below byte for byte;
+  keep this step, reading origin/<base>'s copy of <old path> as authoritative.`, then a blank
+  line and the edited ADR verbatim. Build it from `git show origin/<base>:<old path>`, not the
+  worktree copy, which can predate a newer edit on the base: its Decision and Consequences
+  rewritten to the proposed ADR's, everything else (Status included) unchanged, and a last line
+  `- YYYY-MM-DD: <what changed and why> (<job title>)` under `## History` at its end, added when
+  absent. Otherwise, and always for a project ADR: `Insert a code.orchestrate-pr step before
+  this one that lands <new path> byte for byte and adds only "- Superseded by <new NNNN>" under
+  <old path>'s Status line; keep this step unchanged.`, then a blank line and the proposed ADR
+  verbatim.
 
 With a dispatch in flight, `wait` with `untilAllDispatchesDone` first. The one exception is the
 user's go-ahead for that ADR, from any source `code.spec` honours (*An explicit override*): a

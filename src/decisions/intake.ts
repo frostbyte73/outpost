@@ -9,7 +9,7 @@ import {
   callResolver, commentResolver, draftResolver, fileResolver, mapResolver, mapUntouched, mockupResolver, stepResolver, threadResolver,
 } from './refs.js';
 import { contentKey, refsKey, reviseItems, type OldItem } from './revise.js';
-import type { DecisionStore, DraftKey, SavedItem, SequenceWithItems } from './store.js';
+import type { DecisionStore, DraftKey, PlanTarget, SavedItem, SequenceWithItems } from './store.js';
 
 // Taken before the host stores the draft and saved after, so a refused submit or draft leaves no sequence behind
 
@@ -84,12 +84,19 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       const checked = checkDecisionsOrThrow(sent, refs.resolve, p.carried ?? refs.carried, limitsFor(p.action));
       return { key: p.key, stage, checked, named: namedOrThrow(p.args, checked.sent) };
     },
-    save(t: Taken, draftVersion?: number, opts: { retried?: boolean } = {}): { sequence: SequenceWithItems; warnings: string[] } {
+    // auto: why the daemon already approved the draft, which leaves nothing for the user to decide
+    save(t: Taken, draftVersion?: number, opts: { retried?: boolean; planTarget?: PlanTarget; auto?: string } = {}):
+      { sequence: SequenceWithItems; warnings: string[] } {
       const cur = deps.store.current(t.key);
       const revised = cur && cur.resolvedAt === undefined ? revise(deps.store, cur, t, !!opts.retried) : { items: t.checked.items, dropped: [] };
-      const sequence = deps.store.save({
-        ...t.key, ...(draftVersion !== undefined ? { draftVersion } : {}), stage: t.stage, items: revised.items, dropped: revised.dropped,
+      let sequence = deps.store.save({
+        ...t.key, ...(draftVersion !== undefined ? { draftVersion } : {}), ...(opts.planTarget ? { planTarget: opts.planTarget } : {}),
+        stage: t.stage, items: revised.items, dropped: revised.dropped,
       });
+      if (opts.auto !== undefined) {
+        deps.store.acceptAll(sequence.id, `auto: ${opts.auto}`);
+        sequence = deps.store.resolve(t.key) ?? sequence;
+      }
       return { sequence, warnings: t.checked.warnings };
     },
     settle: (key: DraftKey) => deps.store.resolve(key),

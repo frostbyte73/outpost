@@ -15,11 +15,15 @@ export interface DraftKey { jobId: string; stepId?: string; draftKind: DraftKind
 
 export interface VersionEvent { version: number; at: number; draftVersion?: number }
 
+// The plan a plan sequence decides: the posted plan or a pending amendment, by when it was posted
+export interface PlanTarget { kind: 'initial' | 'reconciliation'; at: number }
+
 export interface DecisionSequence extends DraftKey {
   id: string;
   version: number;
   draftVersion?: number;
   stage: boolean;
+  planTarget?: PlanTarget;
   createdAt: number;
   resolvedAt?: number;
   versionEvents: VersionEvent[];
@@ -120,9 +124,13 @@ export class DecisionStore {
   }
 
   // A resubmit revises the newest unresolved sequence for the draft; items it omits stay as they were unless listed in dropped
-  save(input: DraftKey & { draftVersion?: number; stage?: boolean; items: SavedItem[]; dropped?: string[] }, now = Date.now()): SequenceWithItems {
+  save(
+    input: DraftKey & { draftVersion?: number; stage?: boolean; planTarget?: PlanTarget; items: SavedItem[]; dropped?: string[] },
+    now = Date.now(),
+  ): SequenceWithItems {
     const draftVersion = input.draftVersion ?? null;
     const stage = input.stage ? 1 : 0;
+    const planTarget = input.planTarget ? JSON.stringify(input.planTarget) : null;
     this.db.write((tx) => {
       const cur = latest(tx, input);
       let seqId: string;
@@ -131,17 +139,20 @@ export class DecisionStore {
         seqId = randomUUID();
         version = 1;
         tx.run(
-          `INSERT INTO decision_sequence (id, job_id, step_id, draft_kind, draft_ref, version, draft_version, stage, created_at, version_events)
-           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+          `INSERT INTO decision_sequence (id, job_id, step_id, draft_kind, draft_ref, version, draft_version, stage, created_at, version_events,
+             plan_target)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
           [seqId, input.jobId, input.stepId ?? null, input.draftKind, input.draftRef, draftVersion, stage, now,
-            JSON.stringify([event(1, now, draftVersion)])],
+            JSON.stringify([event(1, now, draftVersion)]), planTarget],
         );
       } else {
         seqId = String(cur.id);
         version = Number(cur.version) + 1;
         const events = [...JSON.parse(String(cur.version_events)) as VersionEvent[], event(version, now, draftVersion)];
-        tx.run('UPDATE decision_sequence SET version = ?, draft_version = ?, stage = ?, version_events = ? WHERE id = ?',
-          [version, draftVersion, stage, JSON.stringify(events), seqId]);
+        tx.run(
+          'UPDATE decision_sequence SET version = ?, draft_version = ?, stage = ?, version_events = ?, plan_target = COALESCE(?, plan_target) WHERE id = ?',
+          [version, draftVersion, stage, JSON.stringify(events), planTarget, seqId],
+        );
       }
       for (const item of input.items) upsertItem(tx, seqId, version, item, now);
       for (const authorId of input.dropped ?? []) {
@@ -218,6 +229,20 @@ export class DecisionStore {
       const cur = itemNow(tx, itemId);
       sequenceId = cur.sequence_id;
       undoLast(tx, itemId, randomUUID(), cur, 'session', now, note);
+    });
+    this.changed(sequenceId);
+  }
+
+  // A plan the daemon approved itself: every undecided item is accepted by session, the note saying why; one the user rejected stays rejected
+  acceptAll(sequenceId: string, note: string, now = Date.now()): void {
+    this.db.write((tx) => {
+      const rows = tx.all<{ id: string; state: ItemState; state_reason: string | null }>(
+        "SELECT id, state, state_reason FROM decision_item WHERE sequence_id = ? AND state NOT IN ('accepted', 'reworded', 'dropped', 'rejected')",
+        [sequenceId]);
+      for (const r of rows) {
+        insertVerdict(tx, randomUUID(), { sequenceId, itemId: r.id, verdict: 'accept', note, by: 'session', prior: r }, now);
+        tx.run("UPDATE decision_item SET state = 'accepted', decided_at = ?, decided_by = 'session' WHERE id = ?", [now, r.id]);
+      }
     });
     this.changed(sequenceId);
   }
@@ -550,6 +575,7 @@ function toSequence(r: Row): DecisionSequence {
     id: String(r.id), jobId: String(r.job_id), stepId: opt(r.step_id), draftKind: r.draft_kind as DraftKind, draftRef: String(r.draft_ref),
     version: Number(r.version), draftVersion: opt(r.draft_version), stage: r.stage === 1, createdAt: Number(r.created_at),
     resolvedAt: opt(r.resolved_at), versionEvents: JSON.parse(String(r.version_events)),
+    ...(r.plan_target != null ? { planTarget: JSON.parse(String(r.plan_target)) as PlanTarget } : {}),
   };
 }
 

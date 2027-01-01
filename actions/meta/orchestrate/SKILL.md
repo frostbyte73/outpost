@@ -8,6 +8,7 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read, pull]
+  decision: sequence
   timeout_sec: 1800
   retries: 0
 ---
@@ -114,7 +115,7 @@ A step that found the plan itself wrong asked for this replan. It is not a failu
 
 - **Read `replanRequest` first.** `reason` is the step's case, `evidence` is what it cites and `suggestion` is the change it wants. Check the evidence before you act on it: the step can be wrong too.
 - **Every `currentSteps` entry with `state: "replan_requested"` needs a disposition.** Usually that is the one in `replanRequest`, but two steps can ask at once and each carries its own `replanRequest`. Either drop it, or keep it with `keepId`. Keep it patched with what the request said it needed, or unchanged when the fix is a new step you insert before it. A kept step re-runs from scratch, and the request reaches it in `previousAttempts` — except a conversational step, which the engine resets in place and which resumes from its newest `previousAttempts[].lastDraft`.
-- **An ADR-conflict request** (its `reason` starts `conflicts with accepted ADR` and its `evidence` names a `decisions/` path) says the step contradicts an accepted decision. Check that the ADR reads accepted with no `Superseded by` line, and that the clause really rules the step out. If both hold, insert a `code.orchestrate-pr` step in the same repo, ordered before the requester and never parallel with it. Its goal is to land the proposed ADR from `suggestion` byte for byte and to append only `- Superseded by NNNN` under the old ADR's Status line, and its approach forbids any other edit to the old file. Keep the requester with `keepId` and no patch. If the ADR should stand, patch the requester to comply with it or drop it, and say which in the preview. If the user wants to go ahead without superseding it, keep the requester patched so its `approach` records `The user overrides ADR NNNN: <their words>`; its spec or plan round honours that. The preview quotes the proposed ADR in full, since approving the amendment is how the user accepts it, and says so when the plan will auto-approve.
+- **An ADR-conflict request** (its `reason` starts `conflicts with accepted ADR` and its `evidence` names a `decisions/` path) says the step contradicts an accepted decision. Check that the ADR reads accepted with no `Superseded by` line, and that the clause really rules the step out. If both hold, insert a `code.orchestrate-pr` step in the same repo, ordered before the requester and never parallel with it, in one of two shapes. **In place** applies only to an ADR outside `docs/projects/` whose conflict changes how the decision works (a refinement, a new case, a changed parameter, the same question still decided the same way): the step's goal is to land the edited ADR from `suggestion` byte for byte over the old file, its Status line unchanged and its last line `- YYYY-MM-DD: <what changed and why> (<job title>)` under a `## History` section at its end, and no new ADR file is written. Keep the requester with `keepId`, patched so its `approach` records `ADR NNNN is amended in place by the step before this one; read origin/<base>'s copy of <path> as authoritative`, since its worktree still holds the old text. **Supersede** covers everything else, including every project ADR, which the project reviews treat as immutable: the step's goal is to land the proposed ADR from `suggestion` byte for byte and to append only `- Superseded by NNNN` under the old ADR's Status line, its approach forbids any other edit to the old file, and the requester is kept with `keepId` and no patch. Take the shape `suggestion` names: the controller chose it by these same rules, and the suggestion carries only that shape's text. If the ADR should stand, patch the requester to comply with it or drop it, and say which in the preview. If the user wants to go ahead without superseding it, keep the requester patched so its `approach` records `The user overrides ADR NNNN: <their words>`; its spec or plan round honours that. The preview quotes the proposed ADR in full, since approving the amendment is how the user accepts it, and says so when the plan will auto-approve.
 - **An oversized-plan request** (its `reason` starts `oversized:`) comes from a PR step whose plan round measured it past 10 hand-written files or 600 lines, before any code was written. Split it along the request's `suggestion`, checked against *Sizing PR steps*: keep the requester with `keepId`, patched so its `goal`, `description` and `approach` cover only its first concern, and insert the rest as new `code.orchestrate-pr` steps after it, each on its own branch, ordered so each builds on merged code. Move each feature id to the step that now builds it in `findings`. The daemon drops the kept step's spec and plan, so it re-plans the narrower goal; the size check doesn't run on it again, so make the kept part small. Never keep it unpatched: that builds the oversized plan anyway.
 - **A request from a project planning step** (`project.plan`, `project.design`, `project.elaborate`, `project.explore`, or the legacy `project.frame`, `project.structure`, `design.language`, `design.mockups`) means the conversation can't settle something by editing — those edit any earlier level themselves, as upstream changes the user approves in the step. It asks for evidence first (a question only a prototype answers → insert a `project.spike`, or a game's feel only the user can judge by playing → a `project.explore` `{slug, mode: "feel"}`, before the requester), or for the plan itself to change (split the project, stop it): do what its `suggestion` asks if the evidence holds. Keep the requester with `keepId` and no patch; it resumes from its newest draft.
 - **A legacy job** — its plan holds `arch.design`, `arch.review` or `project.decompose` steps from before the project map — has no older shaping actions left to re-run. Keep the requester, patched so its `inputs.context` carries the request's `reason` and `suggestion` verbatim, and it settles the fix in its own conversation with the user.
@@ -439,6 +440,19 @@ If `mode === "replan"`, explicitly call out the deltas from `currentSteps` — "
 
 If the job is clearly out of scope, POST `steps: []` — the user can abandon the job from the PWA.
 
+## Plan decisions
+
+Every `submit_plan` carries `decisions[]`: initial plans, replans and step-review amendments alike. The user decides a plan one decision at a time, and a plan sent without them is refused. List the plan's non-obvious choices, riskiest first:
+
+- the **category** you chose — always present, so no plan sends an empty list;
+- a **split or merge** of PR steps;
+- **repo routing** — which repo or branch a step runs against, when more than one could;
+- a **step left out** that the job text might seem to call for;
+- **parallelism** — steps run side by side, or one held until another lands;
+- a **proposed pre-approval** on a step.
+
+A plain consequence of the job text is not a decision: the ticket asks for a bump, so there is a bump step. Each decision's `refs` point into `steps`: `step:<n>` for the step a choice shaped (1-based), `step:after-<n>` for a gap where a step was left out between step n and the next (`step:after-0` is before the first, and is the ref for a category on `steps: []`). Give `alternatives` (`{option, whyNot}`) or, when there is genuinely none, `noAlternative`. On a resubmit under review, keep each `id` stable and list the ids whose choice changed in `changed` and the ones only reworded in `reworded`. A plan the user pre-approved still sends them; they are recorded as accepted automatically.
+
 ## Step 7 — Submit the plan
 
 The outpost MCP tools are deferred behind ToolSearch — load `submit_plan` and `submit_journal` first:
@@ -457,6 +471,11 @@ mcp__outpost__submit_plan({
   mode: "initial" | "replan",
   steps: [ /* your steps array, native JSON — the schema tool call handles all encoding */ ],
   drops: [ /* replan-only: ids of currentSteps to remove; omit or [] otherwise */ ],
+  decisions: [                      // required — see Plan decisions
+    { id: "category", title: "Single code change", choice: "One PR step in server", refs: ["step:1"],
+      reasoning: "The fix is one handler; no consumer reads the field.",
+      alternatives: [{ option: "Multi-repo change", whyNot: "protocol already carries the field" }] }
+  ],
   findings: {                       // optional — your up-front investigation
     summary: "Ticket's bug is real but already fixed in agents-js 1.7.0; plan posts that finding back on the ticket.",  // 50-200 chars, always visible
     findings: "## The ticket\n…markdown…\n\n## The code path\n…",

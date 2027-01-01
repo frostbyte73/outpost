@@ -4,7 +4,7 @@ import type { WorkEngine } from '../work/engine.js';
 import type { PinnedCall } from '../work/write-draft.js';
 import { draftKey } from '../work/write-draft-runner.js';
 import { isTerminalStep } from '../steps/index.js';
-import type { DecisionItem, DecisionStore, DraftKind, OpenQuery, SequenceWithItems } from './store.js';
+import type { DecisionItem, DecisionStore, DraftKind, OpenQuery, PlanTarget, SequenceWithItems } from './store.js';
 
 // How a decision sequence reaches the draft it decides: is it still waiting, approve it, send a Reject back (storage.md D15)
 
@@ -37,7 +37,7 @@ export interface DraftAdapter {
 export type DraftAdapters = Record<DraftKind, DraftAdapter>;
 
 export interface DraftDeps {
-  jobQueue: Pick<JobQueue, 'get'>;
+  jobQueue: Pick<JobQueue, 'get' | 'mutate'>;
   store: DecisionStore;
   engine: Pick<WorkEngine, 'approveAuthorDraft' | 'resolveStepGate' | 'onPlanApproved' | 'onReconciliationApproved'
     | 'onPlanRejected' | 'onReconciliationDiscarded' | 'acceptDraft' | 'reviseDraft' | 'isSessionWorking'
@@ -112,6 +112,24 @@ export function binds(seq: SequenceWithItems, live: Live): boolean {
   return seq.draftKind === 'author_draft' ? savedFor && seq.draftVersion === live.draftVersion : savedFor;
 }
 
+// A wholesale replan leaves the old amendment on the job, so an amendment is the plan only while it is newer than the posted one
+export function planTargetOf(job: JobRecord | undefined): PlanTarget | undefined {
+  const recon = job?.pendingReconciliation;
+  const postedAt = job?.plan?.postedAt;
+  if (recon && (postedAt === undefined || recon.proposedAt >= postedAt)) return { kind: 'reconciliation', at: recon.proposedAt };
+  return postedAt === undefined ? undefined : { kind: 'initial', at: postedAt };
+}
+
+// Left on the approved job, the replaced amendment's Apply would land it over the plan. Dropped in the queue, since an engine discard ticks and races the approval's own tick
+export function dropStaleAmendment(jobQueue: Pick<JobQueue, 'get' | 'mutate'>, jobId: string): void {
+  const job = jobQueue.get(jobId);
+  if (job?.pendingReconciliation && planTargetOf(job)?.kind === 'initial') {
+    jobQueue.mutate(jobId, ({ pendingReconciliation: _, ...rest }) => rest);
+  }
+}
+
+const PLAN_MOVED = 'the plan changed since these decisions were made';
+
 export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
   const { engine } = deps;
   const liveJob = (jobId: string): JobRecord | undefined => {
@@ -129,9 +147,19 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
     await deps.sendSessionTurn(sessionId, text);
     return OK;
   };
+  // The kind of plan to act on, or undefined once the job's plan is no longer the one decided; a NULL target falls back to whether an amendment is pending
+  const planKind = (seq: SequenceWithItems): PlanTarget['kind'] | undefined => {
+    const job = liveJob(seq.jobId);
+    if (job?.state !== 'plan_pending_review') return undefined;
+    if (!seq.planTarget) return job.pendingReconciliation ? 'reconciliation' : 'initial';
+    const now = planTargetOf(job);
+    return now?.kind === seq.planTarget.kind && now.at === seq.planTarget.at ? now.kind : undefined;
+  };
   // An amendment's reject must not go through onPlanRejected, which replaces the executing job's steps
   const sendPlanBack = (seq: SequenceWithItems, text: string): Outcome => {
-    if (deps.jobQueue.get(seq.jobId)?.pendingReconciliation) engine.onReconciliationDiscarded(seq.jobId, text);
+    const kind = planKind(seq);
+    if (!kind) return { ok: false, reason: PLAN_MOVED };
+    if (kind === 'reconciliation') engine.onReconciliationDiscarded(seq.jobId, text);
     else engine.onPlanRejected(seq.jobId, text);
     return OK;
   };
@@ -193,14 +221,20 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
     plan: {
       live(seq) {
         const job = liveJob(seq.jobId);
-        if (job?.state !== 'plan_pending_review') return undefined;
-        return { postedAt: job.pendingReconciliation?.proposedAt ?? job.plan?.postedAt ?? 0, sessionId: job.orchestratorSessionId };
+        if (!job || !planKind(seq)) return undefined;
+        return {
+          postedAt: seq.planTarget?.at ?? job.pendingReconciliation?.proposedAt ?? job.plan?.postedAt ?? 0,
+          sessionId: job.orchestratorSessionId,
+        };
       },
       // A reject while the planner is mid-turn would start a second planner beside it
       busy: (live) => (engine.isSessionWorking(live.sessionId) ? 'wait for the planner to finish this turn' : undefined),
       async approve(seq) {
-        if (deps.jobQueue.get(seq.jobId)?.pendingReconciliation) engine.onReconciliationApproved(seq.jobId);
-        else engine.onPlanApproved(seq.jobId);
+        const kind = planKind(seq);
+        if (!kind) return { ok: false, reason: PLAN_MOVED };
+        if (kind === 'reconciliation') { engine.onReconciliationApproved(seq.jobId); return OK; }
+        dropStaleAmendment(deps.jobQueue, seq.jobId);
+        engine.onPlanApproved(seq.jobId);
         return OK;
       },
       sendBack: async (seq, _live, text) => sendPlanBack(seq, text),
