@@ -1,6 +1,6 @@
 ---
 name: design.mockups
-description: Legacy — kept only for jobs planned before project.plan/project.design; new planning uses project.design, which draws every screen once at full scope. After a milestone is elaborated, draw every screen it touches as a high-fidelity HTML mockup (docs/projects/<slug>/mockups/<S-id>.html) — built from the component kit and tokens only, real copy and realistic data, one data-state section per state the screen lists — so the user approves the actual screens, at 375/768/1440 px in light and dark, before any code is written. A component or token the slice needs and the kit lacks is added to the kit as an upstream change. Inputs slug and milestone. Conversational; its files land through a later code.orchestrate-pr step and become what code.implement-ui builds to and code.review-visual checks against.
+description: Legacy — kept only for jobs planned before project.plan/project.design; new planning uses project.design, which draws the entry and important screens in stages, and project.elaborate, which draws the rest a milestone builds. After a milestone is elaborated, draw every screen it touches as a high-fidelity HTML mockup (docs/projects/<slug>/mockups/<S-id>.html) — built from the component kit and tokens only, real copy and realistic data, one data-state section per state the screen lists — so the user approves the actual screens, at 375/768/1440 px in light and dark, before any code is written. A component or token the slice needs and the kit lacks is added to the kit as an upstream change. Inputs slug and milestone. Conversational; its files land through a later code.orchestrate-pr step and become what code.implement-ui builds to and code.review-visual checks against.
 outpost:
   kind: action
   category: design
@@ -11,6 +11,7 @@ outpost:
   retries: 0
   plannable: false
   conversational: true
+  decision: sequence
   project_model:
     levels: [L3]
     gate: mockups
@@ -39,24 +40,28 @@ Read `DESIGN.md`, `tokens.json`, `mockups/_kit.html`, `experience.md`, the touch
 `screens/<S-id>.md`, and `SHARED-profile-<profile>.md`. No kit or no tokens means
 `design.language` hasn't run: fail with `submit_step_failed` naming the missing file.
 
-## Step 2 — Ask first
+## Step 2 — Decide one screen at a time
 
-Before drawing, send one message with 3-5 questions about the slice's screens, most consequential
-first, each with what you'd pick and why in a line (`SHARED-project-folder.md`, *Conversational
-steps*). Choose them from:
+Every submit, a self-fix delta included, is a decision sequence: `decisions[]`, riskiest first, aim
+for 12 or fewer, each with your pick as `choice`, 1-4 alternatives (`{option, whyNot}`) or
+`noAlternative`, and `refs`; a submit without it is refused. Draw one touched screen per version,
+the main one first, and wait for it to be accepted before drawing the next. Every version but the
+last carries `stage: true`; the last screen's version has none, and its last Accept approves the
+step. Each screen's decisions come from, with refs repo-relative:
 
-1. **Layout of the main screen** — what leads, and how the rest is arranged (list or grid, one
-   pane or two, what collapses at 375 px). Recommend one, in a sentence.
-2. **Content priority** — what a person must see first, and what can hide behind a tap.
+1. **Layout** — what leads, and how the rest is arranged (list or grid, one pane or two, what
+   collapses at 375 px). Refs the region it governs:
+   `mockup:docs/projects/<slug>/mockups/<S-id>.html#<selector>`.
+2. **Content priority** — what a person must see first, and what can hide behind a tap. Refs the
+   region, as Layout does.
 3. **A state that could go two ways** — an empty state that teaches or one that invites, an error
-   that blocks or one that degrades. Recommend one.
-4. **A component the kit lacks** — what it should be. Recommend its shape and states.
+   that blocks or one that degrades. Refs its section,
+   `mockup:docs/projects/<slug>/mockups/<S-id>.html#[data-state="empty"]`.
+4. **A component the kit lacks** — its shape and states, ref `mockup:docs/projects/<slug>/mockups/_kit.html#<selector>`.
 
-Then end your turn and wait. Spacing, exact copy and markup are yours to decide.
+Spacing, exact copy and markup are yours to decide, not decisions.
 
 ## Step 3 — Draw each touched screen
-
-From the answers — a recommendation the user didn't contest is their answer.
 
 One file per screen the slice touches, `mockups/<S-id>.html`:
 
@@ -99,7 +104,7 @@ A state the screen file didn't list but the mockup shows it needs: add it to the
 `states` and its `screens/<S-id>.md`, and say so.
 
 ```
-mcp__outpost__submit_step_draft({ jobId, stepId, files: [ … ], ops: [ … ], summary: "…" })
+mcp__outpost__submit_step_draft({ jobId, stepId, files: [ … ], ops: [ … ], summary: "…", decisions: [ … ], stage: true })
 ```
 
 ## Step 4 — Look at it, then revise
@@ -115,11 +120,26 @@ mcp__outpost__render_mockup({ jobId, stepId, screen: "S-library", state: "empty"
 
 — looking for clipped or overlapping text, a control off-screen, sideways scroll, content
 touching an edge, anything from the banned defaults, a signature element missing, and any
-`missingFonts` in the result. Fix those before the user sees it.
+`missingFonts` in the result. On the version without `stage`, fix those in a delta before the user
+sees it. On a `stage: true` version, fix them in the next version, as below.
 
-Then let the user look and click through. Submit a delta after every change they ask for; ask
-more only when a change opens a question, still with a recommendation. Never call `submit_step_output`; the user's Approve ends the step once `warnings`
-is empty.
+Then let the user look and click through. Submit a delta after every change they ask for, except
+on a stage (below). It
+resends every decision of the version it revises, accepted ones included, so a file change under
+one of them reopens it: `changed[]` names those whose choice moved, `reworded[]` those only
+reworded. It also repeats, verbatim, every op behind a `map:` ref it resends; a `map:` ref hashes this submit's ops on that id, and without them it hashes the map and
+reopens the decision. Only the version without `stage` drops a decision you leave out; on a
+`stage: true` delta one left out stays as it was, so resend an abandoned choice with its new choice
+in `changed[]`, or ask the user. On a `stage: true` version, send a delta only in answer to a
+Reject or Ask on it. The user can accept every decision while you are still rendering, and a delta
+on a fully accepted version leaves it stuck. So a problem your own render finds after the submit,
+or a change the user asks for in chat, goes in the next version as a new decision. The same goes for
+a change under an earlier screen's choice. When a change the user asked for waits for the next
+version, tell them it lands once they Accept the screen, or Reject the decision it touches. After a
+retry, ask the user whether the newest screen was
+accepted before sending the version without `stage`, which drops an open version's undecided
+decisions. Never call `submit_step_output`; the last Accept of the version
+without `stage` ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

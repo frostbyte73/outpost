@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { CONCERNS } from '../../src/projects/concerns.js';
 import { checkGate, touchedScreens, type Gate } from '../../src/projects/map-check.js';
 import { findEntity, type ProjectMap } from '../../src/projects/map-model.js';
-import { FRAME, STRUCTURE, apply, elaborate, folder, framedMap, structuredMap } from './helpers/project-map.js';
+import { FRAME, STRUCTURE, apply, elaborate, elaboratedM1, folder, framedMap, structuredMap } from './helpers/project-map.js';
 
 const none = folder({});
 const structured = folder({ 'decisions/0001-stack.md': '# Stack', 'experience.md': '## Flows\n### F1 — Read a book' });
@@ -126,26 +126,6 @@ describe('L2 gate', () => {
     ]);
   });
 });
-
-function elaboratedM1(): { map: ProjectMap; files: Record<string, string> } {
-  const structured = apply(structuredMap(), STRUCTURE, [
-    { op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['empty', 'populated'] } },
-    { op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: ['loading', 'populated'] } },
-  ]);
-  const map = apply(structured, elaborate('M1'), [
-    { op: 'upsert', kind: 'feature', id: 'F-001', fields: { steps: ['Open the app', 'Three books are listed'] } },
-    { op: 'upsert', kind: 'feature', id: 'F-002', fields: { steps: ['Tap a book', 'Page 1 shows'] } },
-    { op: 'upsert', kind: 'feature', id: 'F-005', fields: { steps: ['Compare each state to its mockup at 375 and 1440 px'] } },
-    { op: 'concern', id: 'tokens', state: 'decided', ref: 'tokens.json' },
-    // Deferred to M1 by framedMap(): settling it here keeps the schedule, so it isn't upstream.
-    { op: 'concern', id: 'look-direction', state: 'decided', ref: 'spikes/look.md' },
-  ]);
-  const files = {
-    'screens/S-library.md': '# Library', 'screens/S-reader.md': '# Reader',
-    'interfaces/I-books.yaml': 'openapi: 3.1.0', 'milestones/M1.md': '# M1',
-  };
-  return { map, files };
-}
 
 describe('L3 gate', () => {
   it('passes a fully elaborated milestone', () => {
@@ -275,15 +255,6 @@ describe('plan and design gates', () => {
     expect(check(map, { level: 'design' }, files).join()).toMatch(/concern tokens/);
   });
 
-  it('design gate covers every live screen', () => {
-    const map = withStates();
-    map.concerns = map.concerns.map((c) => (c.id === 'tokens' ? { id: 'tokens', state: 'decided', ref: 'tokens.json' } : c));
-    const files = { 'mockups/_kit.html': kit, 'mockups/S-library.html': mock(['populated']) };
-    expect(check(map, { level: 'design' }, folder(files))).toContain('mockups/S-reader.html is missing');
-    const dropped = apply(map, STRUCTURE, [{ op: 'drop', kind: 'screen', id: 'S-reader', reason: 'cut', upstream: { reason: 'cut' } }]);
-    expect(check(dropped, { level: 'design' }, folder(files)).join()).not.toMatch(/S-reader\.html/);
-  });
-
   it('design gate needs design concerns decided and every screen to have states', () => {
     const map = withStates();
     const files = folder({ 'mockups/_kit.html': kit, 'mockups/S-library.html': mock(['populated']), 'mockups/S-reader.html': mock(['populated']) });
@@ -296,10 +267,10 @@ describe('plan and design gates', () => {
   it('L3 checks screenStates against the mockup', () => {
     const { map, files } = elaboratedM1();
     const m = apply(map, elaborate('M1'), [{ op: 'upsert', kind: 'feature', id: 'F-001', fields: { screenStates: ['S-library#empty'] } }]);
-    const noScreens = Object.fromEntries(Object.entries(files).filter(([k]) => !k.startsWith('screens/')));
-    const bad = check(m, { level: 'L3', milestone: 'M1' }, folder({ ...noScreens, 'mockups/S-library.html': mock(['populated']) }));
+    const drawn = { ...files, 'mockups/S-reader.html': mock(['loading']) };
+    const bad = check(m, { level: 'L3', milestone: 'M1' }, folder({ ...drawn, 'mockups/S-library.html': mock(['populated']) }));
     expect(bad).toEqual(['"S-library#empty" has no section in mockups/S-library.html — draw it in a conversation']);
-    expect(check(m, { level: 'L3', milestone: 'M1' }, folder({ ...noScreens, 'mockups/S-library.html': mock(['empty']) }))).toEqual([]);
+    expect(check(m, { level: 'L3', milestone: 'M1' }, folder({ ...drawn, 'mockups/S-library.html': mock(['empty']) }))).toEqual([]);
   });
 
   it('legacy gates still check', () => {

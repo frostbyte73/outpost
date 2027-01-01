@@ -61,6 +61,26 @@ export function structuredMap(): ProjectMap {
     : { op: 'concern', id: d.id, state: 'decided', ref: 'architecture.md' })));
 }
 
+export function elaboratedM1(): { map: ProjectMap; files: Record<string, string> } {
+  const structured = apply(structuredMap(), STRUCTURE, [
+    { op: 'upsert', kind: 'screen', id: 'S-library', fields: { states: ['empty', 'populated'] } },
+    { op: 'upsert', kind: 'screen', id: 'S-reader', fields: { states: ['loading', 'populated'] } },
+  ]);
+  const map = apply(structured, elaborate('M1'), [
+    { op: 'upsert', kind: 'feature', id: 'F-001', fields: { steps: ['Open the app', 'Three books are listed'] } },
+    { op: 'upsert', kind: 'feature', id: 'F-002', fields: { steps: ['Tap a book', 'Page 1 shows'] } },
+    { op: 'upsert', kind: 'feature', id: 'F-005', fields: { steps: ['Compare each state to its mockup at 375 and 1440 px'] } },
+    { op: 'concern', id: 'tokens', state: 'decided', ref: 'tokens.json' },
+    // Deferred to M1 by framedMap(): settling it here keeps the schedule, so it isn't upstream.
+    { op: 'concern', id: 'look-direction', state: 'decided', ref: 'spikes/look.md' },
+  ]);
+  const files = {
+    'screens/S-library.md': '# Library', 'screens/S-reader.md': '# Reader',
+    'interfaces/I-books.yaml': 'openapi: 3.1.0', 'milestones/M1.md': '# M1',
+  };
+  return { map, files };
+}
+
 export function folder(files: Record<string, string>): FolderView {
   return {
     read: (p) => files[p],

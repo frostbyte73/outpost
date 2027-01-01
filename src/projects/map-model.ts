@@ -61,6 +61,7 @@ export const KINDS: Record<Kind, KindSpec> = {
     fields: {
       name: s('L1', true), purpose: s('L1'),
       entry: { type: { t: 'boolean' }, level: 'L2' },
+      important: { type: { t: 'boolean' }, level: 'L2' },
       reachedFrom: refs('screen', 'L2'), components: refs('component', 'L2'),
       states: ss('L2'),
     },

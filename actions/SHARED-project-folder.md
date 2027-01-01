@@ -16,8 +16,10 @@ written only for the next milestone.
 | L2 Structure | Features under activities and in slices, navigation, components, interfaces, ADRs; each screen's full `states`, design principles | `project.plan`; `project.design` |
 | L3 Spec | One milestone: test steps, the screen states each feature builds, contracts, tuning, its brief | `project.elaborate` |
 
-The look is designed once, for the whole product: `project.design` draws every screen in every
-state, and a milestone builds part of an approved screen. Nothing redraws one with less in it.
+The look is designed once, for the whole product: `project.design` settles it and draws the entry
+and important screens, one at a time; `project.elaborate` draws each other screen and state in the
+draft for the milestone that builds it. Whatever is drawn is drawn at full product scope, and a
+milestone builds part of an approved screen. Nothing redraws one with less in it.
 
 Never write deeper than your level. A planning step may change a shallower level, but only
 with the user in the conversation and marked `upstream` (below).
@@ -34,10 +36,10 @@ with the user in the conversation and marked `upstream` (below).
 | `DESIGN.md`, `tokens.json` | The visual language. `mockups/_tokens.css` is generated from tokens.json — never write it | design |
 | `decisions/NNNN-<slug>.md` | One ADR each, numbered from the highest existing one, never renumbered | plan, elaborate |
 | `spikes/<id>.md` | A spike's or exploration's answer and evidence. ≤ 1 page | project.spike, project.explore, project.survey, design |
-| `screens/<S-id>.md` | Every state of the screen, at full product scope: purpose, content, each state, behaviour — in words; the mockup is the layout | design (elaborate only with the user in the conversation) |
+| `screens/<S-id>.md` | Every state of the screen, at full product scope: purpose, content, each state, behaviour — in words; the mockup is the layout | design for the entry and important screens; elaborate for the rest, with the user in the conversation |
 | `interfaces/<I-id>.<ext>` | L3: the exact contract (OpenAPI, JSON Schema, a message schema) and failure behaviour | elaborate |
 | `milestones/M<n>.md` | L3: the milestone's standalone brief for its `meta.job` | elaborate |
-| `mockups/_kit.html`, `mockups/<S-id>.html` | The component kit, and each screen in every state | design (elaborate only with the user in the conversation) |
+| `mockups/_kit.html`, `mockups/<S-id>.html` | The component kit, and each screen in the states drawn so far | design for the kit, the entry and important screens; elaborate for the rest, with the user in the conversation |
 | `acceptance/M<n>.json` | Per-feature verdicts with evidence | project.accept-milestone only |
 | `progress.md` | Append-only: dates, landings, what changed | the landing steps |
 

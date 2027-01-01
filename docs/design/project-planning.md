@@ -49,7 +49,7 @@ docs/projects/<slug>/
   spikes/<id>.md         a spike's or exploration's answer and evidence, ≤ 1 page
   screens/<id>.md        L3: purpose, content and data, the states of each component, behaviour — what the person sees, in words
   mockups/_kit.html      the component kit: every component in every state, built from tokens.json (D15)
-  mockups/<screen-id>.html  L3: the approved high-fidelity mockup, every state of the screen in one file (D15)
+  mockups/<screen-id>.html  L3: the approved high-fidelity mockup, the states drawn so far in one file (D15)
   interfaces/<id>.*      L3: the exact contract (OpenAPI, JSON Schema, a message schema) plus failure behaviour
   milestones/M<n>.md     L3: the milestone's standalone meta.job brief
   acceptance/M<n>.json   per-feature verdicts with evidence
@@ -129,9 +129,9 @@ There are two classes, and the split matters. A conversation that has just added
 |---|---|
 | **L1** (`frame`; part of `plan`) | ≥1 goal, each with a measure; appetite set; ≥1 profile; 3–10 activities, each serving a goal; ≥1 container, each with a repo (or `new`) and data it owns; under `ui`/`game`, ≥1 screen; 3–8 milestones, each with an intent, the first `vertical-slice`; ≥1 risk; the L0 and L1 concerns (D4) not `open` |
 | **L2** (`structure`; part of `plan`) | every activity has ≥1 feature; every feature that isn't dropped is in a live slice; every milestone that isn't dropped has ≥1 feature and a `sizeWeeks`; under `ui`/`game`, exactly one `entry` screen, every other screen has a `reachedFrom` and is reachable from the entry through them, every screen lists its components, and every non-quality feature names ≥1 screen; under `ui`, `experience.md` has a `## Flows` section; at least one ADR in `decisions/` (the stack); with >1 container, every container is in ≥1 interface; every `high` risk resolved; **no concern open at any level** (L3 ones are deferred to a milestone at the latest); sizes sum to ≤ the appetite — exceeding it takes an upstream edit to the appetite |
-| **L3 for M\<n\>** (`elaborate`) | every feature in M\<n\> has ≥1 step; under `ui`/`game`, every screen the slice touches is named by one of its `quality` features; every `screenStates` entry *(autopilot)* names a state the screen lists and a `data-state` section in its approved mockup, and the screen has a `screens/` file; likewise every interface has `interfaces/<id>.*`; `milestones/M<n>.md` exists; every concern `deferred` to M\<n\> is now `decided` or `n/a`; every prerequisite `neededBy: M<n>` is listed in the brief |
+| **L3 for M\<n\>** (`elaborate`) | every feature in M\<n\> has ≥1 step; under `ui`/`game`, every screen the slice touches is named by one of its `quality` features; every `screenStates` entry *(autopilot)* names a state the screen lists and a `data-state` section in its mockup (the draft over the approved folder), and every screen the slice touches has a `screens/` file and a mockup that passes the Mockups row's file checks; likewise every interface has `interfaces/<id>.*`; `milestones/M<n>.md` exists; every concern `deferred` to M\<n\> is now `decided` or `n/a`; every prerequisite `neededBy: M<n>` is listed in the brief |
 | **Plan** (`project.plan`) *(autopilot)* | L1 and L2 above, together, minus the concerns the design step owns (`owner: "design"` in the catalog: `look-direction`, `feel-target`, `design-principles`, `tokens`). Approving sets `approvedLevel: L2`. |
-| **Design** (`project.design`) *(autopilot)* | The next row applied to **every live screen**, plus the design-owned concerns `decided`. It replaces the per-milestone mockups row. |
+| **Design** (`project.design`) *(autopilot)* | The kit as in the next row; the `entry` screen and every `important` screen with a `screens/` file and a mockup that has its defining state (the first it lists) and passes the next row's file checks; every live screen lists `states`; any other mockup present passes the file checks but isn't required; the design-owned concerns `decided`. It replaces the per-milestone mockups row (D15). |
 | **Mockups** (`checkMockups`) | `mockups/_kit.html` exists; every screen in scope has `mockups/<id>.html` with a `data-state` section for every state the screen lists in the map; every component it uses is marked `data-component="<id>"` in the kit; neither the kit nor a mockup sets a literal colour, font family or font size; no placeholder text |
 
 Screen `states` is an L2 field *(autopilot)*: the screen's full list, owned by the design step, never narrowed by a milestone. A concern op is checked against the concern's `owner`, not its `level`, so `project.design` can decide `look-direction` without an upstream change. Nor is settling a concern the map deferred to the very milestone the step specifies an upstream change: an elaborate step for M<n> keeps the schedule by deciding what was deferred `by: M<n>`, at any level (`setConcern` in `map-ops.ts`); re-deferring it, or settling one due elsewhere, still is.
@@ -252,7 +252,7 @@ New project:
   project.plan                  approve L0+L1+L2
   [project.spike × high risks]
   [project.explore feel]        game only
-  project.design                ui/game: look, tokens, kit, every screen in every state
+  project.design                ui/game: look, tokens, kit, entry + important screens, staged
   [Set up for M1]               one meta.session, only if prerequisites are todo
   project.elaborate M1          self-closing, usually silent
   land the folder               code.orchestrate-pr
@@ -396,9 +396,9 @@ A style tile and ASCII wireframes let the user approve a palette and a layout, b
 
 **Approval.**
 
-- *(Autopilot)* `project.design` approves the kit and **every live screen in every state, at full product scope**, once. A milestone builds part of an approved screen and is checked against it; nothing redraws a screen with less in it. Its features name the states they build in `screenStates` (`["S-cockpit#plan"]`), `milestones/M<n>.md` lists the full mockups under **Read** and the states to build under `## Screens`, and `meta.orchestrate`'s `inputs.mockups` carries `states` so `code.implement-ui` and `code.review-visual` treat the rest as out of scope, not missing. A state no mockup has is trigger 6, not a redraw.
+- *(Autopilot)* Mockups are drawn in stages (Majula ADR 0015), each a decision sequence. `project.design` settles tokens, the kit and the `entry` screen's defining state first, then proposes which screens are `important` (those serving a core activity's main flow) as one decision and draws each in its defining state as its own `stage: true` version of the same draft. Secondary screens and the other states are drawn by `project.elaborate` in the draft that specifies the milestone building them: the L3 gate needs every `screenStates` entry (`["S-cockpit#plan"]`) to have its `data-state` section in that draft over the approved folder, and a draft that draws anything raises `look-changed`, so it opens to the user rather than approving itself. Whatever is drawn is drawn at full product scope, so a milestone builds part of an approved screen and is checked against it. `milestones/M<n>.md` lists the mockups under **Read** and the states to build under `## Screens`, and `meta.orchestrate`'s `inputs.mockups` carries `states` so `code.implement-ui` and `code.review-visual` treat the rest as out of scope, not missing.
 - Legacy: `design.language` approved the kit and the 2–3 key screens, and `design.mockups` approved each slice's screens in every state.
-- Approving is subject to D3's mockup row, so an approval can't skip a state or a width.
+- Approving is subject to D3's Design, L3 and Mockups rows, so an approval can't skip a state that stage or milestone needs.
 
 **What the build does with them.**
 

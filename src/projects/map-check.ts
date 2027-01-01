@@ -166,15 +166,25 @@ function checkPlan(map: ProjectMap, catalog: ConcernCatalog, folder: FolderView)
   return [...new Set([...checkL1(map, catalog, true), ...checkL2(map, catalog, folder, true)])];
 }
 
+// Staged mockups (majula ADR 0015): the entry and important screens in their defining state, the first listed.
 function checkDesign(map: ProjectMap, folder: FolderView, catalog: ConcernCatalog): string[] {
   if (!visual(map)) return [];
   const out: string[] = [];
+  if (!liveOf(map.screens).some((s) => s.entry === true)) out.push('no entry screen — mark one screen entry: true');
   const kit = folder.read('mockups/_kit.html');
   if (kit === undefined) out.push('mockups/_kit.html is missing');
   else for (const l of literalProblems(kit)) out.push(`mockups/_kit.html sets ${l} — use a token`);
   for (const s of liveOf(map.screens)) {
-    if (!strs(s.states).length) out.push(`${s.id} lists no states`);
-    out.push(...checkScreenMockup(map, s.id, kit, folder));
+    const states = strs(s.states);
+    if (!states.length) out.push(`${s.id} lists no states`);
+    const drawn = folder.read(`mockups/${s.id}.html`) !== undefined;
+    if (s.entry === true || s.important === true) {
+      if (!drawn) out.push(`${s.id} isn't drawn — mockups/${s.id}.html needs its defining state${states[0] ? ` "${states[0]}"` : ''}`);
+      else out.push(...checkScreenMockup(map, s.id, kit, folder, states.slice(0, 1)));
+      if (folder.read(`screens/${s.id}.md`) === undefined) out.push(`screens/${s.id}.md is missing`);
+    } else if (drawn) {
+      out.push(...checkScreenMockup(map, s.id, kit, folder, []));
+    }
   }
   for (const def of applicableConcerns(catalog, map.profiles)) {
     if (def.owner !== 'design') continue;
@@ -223,9 +233,18 @@ function checkL3(map: ProjectMap, milestone: string, folder: FolderView): string
   }
   const drawn = visual(map) && features.some((f) => strs(f.screenStates).length);
   if (drawn) {
-    for (const ref of [...new Set(features.flatMap((f) => strs(f.screenStates)))]) {
+    const refs = [...new Set(features.flatMap((f) => strs(f.screenStates)))];
+    for (const ref of refs) {
       const [id = '', state = ''] = ref.split('#');
       if (!folder.read(`mockups/${id}.html`)?.includes(`data-state="${state}"`)) out.push(`"${ref}" has no section in mockups/${id}.html — draw it in a conversation`);
+    }
+    const kit = folder.read('mockups/_kit.html');
+    for (const id of touchedScreens(map, milestone)) {
+      const screen = findEntity(map, 'screen', id);
+      if (!screen || !live(screen)) continue;
+      if (folder.read(`screens/${id}.md`) === undefined) out.push(`screens/${id}.md is missing`);
+      if (folder.read(`mockups/${id}.html`) !== undefined) out.push(...checkScreenMockup(map, id, kit, folder, []));
+      else if (!refs.some((r) => r.startsWith(`${id}#`))) out.push(`mockups/${id}.html is missing — ${milestone} builds ${id}: draw the states it needs and list them in screenStates`);
     }
   } else {
     for (const id of touchedScreens(map, milestone)) {
@@ -261,12 +280,12 @@ function checkMockups(map: ProjectMap, milestone: string, folder: FolderView): s
   return out;
 }
 
-export function checkScreenMockup(map: ProjectMap, id: string, kit: string | undefined, folder: FolderView): string[] {
+export function checkScreenMockup(map: ProjectMap, id: string, kit: string | undefined, folder: FolderView, states?: string[]): string[] {
   const out: string[] = [];
   const screen = findEntity(map, 'screen', id);
   const html = folder.read(`mockups/${id}.html`);
   if (html === undefined) return [`mockups/${id}.html is missing`];
-  for (const state of strs(screen?.states)) {
+  for (const state of states ?? strs(screen?.states)) {
     if (!html.includes(`data-state="${state}"`)) out.push(`mockups/${id}.html has no data-state="${state}" section`);
   }
   if (kit !== undefined) {

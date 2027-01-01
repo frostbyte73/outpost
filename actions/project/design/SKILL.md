@@ -1,6 +1,6 @@
 ---
 name: project.design
-description: Design the whole look of a ui or game project (docs/projects/<slug>/, plan approved at L2) once, in one conversation — a direction (2-3 rendered on the real screens only when the user hasn't given one), tokens.json in W3C DTCG format with computed contrast, a DESIGN.md of checkable rules and banned defaults (an art bible for a game), the component kit, and every live screen in the map drawn as a high-fidelity mockup at full product scope in every state, with screens/<S-id>.md describing each. Milestones later build subsets of these screens and are checked against them; nothing redraws them per milestone. Settles look-direction, design-principles and tokens. Plan it once, after project.plan (and a game's feel explore). Conversational; its files land through a later code.orchestrate-pr step.
+description: Design the look of a ui or game project (docs/projects/<slug>/, plan approved at L2) once, in one conversation, as a decision sequence in stages — first a direction (2-3 rendered on the real screens only when the user hasn't given one), tokens.json in W3C DTCG format with computed contrast, a DESIGN.md of checkable rules and banned defaults (an art bible for a game), the component kit and the entry screen drawn as a high-fidelity mockup; then each important screen (one serving a core activity's main flow) drawn and decided as its own stage, with screens/<S-id>.md describing each. Secondary screens and edge states are drawn by project.elaborate for the milestone that builds them. Settles look-direction, design-principles and tokens. Plan it once, after project.plan (and a game's feel explore). Conversational; its files land through a later code.orchestrate-pr step.
 outpost:
   kind: action
   category: project
@@ -10,6 +10,7 @@ outpost:
   timeout_sec: 3600
   retries: 0
   conversational: true
+  decision: sequence
   project_model:
     levels: [L2, L3]
     gate: design
@@ -19,9 +20,10 @@ outpost:
 
 # project.design
 
-Design the product's look once, whole. A screen is a property of the product, not of a milestone:
-draw each at full scope in every state, so every milestone builds part of an approved screen and is
-checked against it. Read-only: never edit, never post.
+Settle the product's look once, and show it one screen at a time, so the user decides each screen on
+its own instead of approving dozens at once. A screen is a property of the product, not of a
+milestone: whatever you draw, draw at full scope, so every milestone builds part of an approved screen
+and is checked against it. Read-only: never edit, never post.
 
 ## Step 1 — Read
 
@@ -56,8 +58,9 @@ dark; score each 1-5 against each mood word and must-not; recommend one. Write i
 `spikes/look.md` (renders side by side) and submit it, then end your turn for the user to pick,
 mix (at most two imported elements, each credited) or reject. Record the `## Verdict`.
 
-**Otherwise** start from what exists, say so in a line, and draft everything below before asking
-anything. Either way `look-direction` is `decided`, ref `spikes/look.md` or `DESIGN.md`.
+**Otherwise** start from what exists, say so in a line, and draft stage 1 (Step 5) before asking
+anything. After a retry, ask first which stage was accepted last (Step 5.3) and continue from the
+next one. Either way `look-direction` is `decided`, ref `spikes/look.md` or `DESIGN.md`.
 
 ## Step 3 — Tokens, DESIGN.md and the kit
 
@@ -101,18 +104,19 @@ focus-visible, disabled, and empty/loading/error where it shows data), each in a
 `data-component="<K-id>"`, labelled with its name. Art-bible mode adds 4-6 sample sprites at scale,
 the HUD parts and the menus. `tokens` is `decided`, ref `tokens.json`.
 
-## Step 4 — Every screen, every state, full scope
+## Step 4 — Drawing a screen
 
-For **every live screen in the map** — not the key ones, not one milestone's — set its `states` in
-the map: every state a person can reach anywhere in the product (`SHARED-profile-ui.md`, *Screen
-states*). Then:
+For every live screen in the map, set its `states`: every state a person can reach anywhere in the
+product (`SHARED-profile-ui.md`, *Screen states*), the **defining state** first — the one the
+screen exists to show. Later stages and each milestone's elaborate draw from these, so list them all
+now, in words; you draw only some (Step 5). Each screen you draw:
 
 - `screens/<S-id>.md`: purpose, the content and data it shows (real examples, the long and the
   empty), each state in words, behaviour. Each state meets `SHARED-ux.md`'s *Screen states*. Never
   scoped to a milestone: no "(M2)" in its title.
 - `mockups/<S-id>.html`: `<link rel="stylesheet" href="_tokens.css">` (generated from
-  `tokens.json`; never write it), then one `<section data-state="<state>">` per state, each the
-  whole screen in that state. Renders run with JavaScript off, so an open menu or a toast is its own
+  `tokens.json`; never write it), then one `<section data-state="<state>">` per state drawn, each
+  the whole screen in that state. Renders run with JavaScript off, so an open menu or a toast is its own
   state. Colour, font family and size only through `var(--color-…)`, `var(--font-…)`,
   `var(--space-…)` — a literal, or a `var()` fallback, blocks Approve. Components copied from the
   kit; one the kit lacks goes into the kit and the map first. Real copy in the brief's tone and
@@ -122,26 +126,70 @@ states*). Then:
   where it applies; the accent only where `DESIGN.md` spends it. A game's play screen shows the HUD
   over a representative still of play.
 
-## Step 5 — Submit, look at your own work, then show it
+## Step 5 — Stages, each a decision sequence
+
+Every submit, a self-fix delta included, is a decision sequence: `decisions[]` with the draft's
+real choices, riskiest first, aim for 12 or fewer, each with 1-4 alternatives (`{option, whyNot}`)
+or `noAlternative`; a submit without it is refused. Refs are repo-relative: a layout choice refs
+the region it governs, `mockup:docs/projects/<slug>/mockups/<S-id>.html#<selector>`, so the user
+sees it cropped; a token or rule refs `file:docs/projects/<slug>/tokens.json` or a `DESIGN.md`
+section by its heading's slug, `file:docs/projects/<slug>/DESIGN.md#banned-defaults`; a map choice
+refs `map:<id>`. Wording, ids and markup are not decisions.
+
+1. **Stage 1 — the look and the entry screen** (`stage: true`). `tokens.json`, `DESIGN.md`, the
+   kit, and the `entry: true` screen drawn in its defining state, with its `screens/<S-id>.md`.
+2. **Stage 2 — the important screens, one at a time.** Once "Stage accepted. Carry on with the next
+   stage." arrives, submit one `stage: true` version whose decision is which screens are
+   important: each serves a core activity's main flow, at most 8 of them. Its ops set
+   `important: true` on them, its refs are `map:<S-id>`, and the screens you left out are its
+   alternatives, grouped into at most 4. When a Reject changes the set, the delta also sets
+   `important: false` on each screen dropped from it, because each draft builds on the last one's
+   map. Then draw one important screen per version, in the order the main flow reaches
+   them, each in its defining state with its own layout decisions, and wait for each to be
+   accepted before drawing the next.
+3. **The last screen ends it.** Submit the last important screen's version without `stage` (with
+   no important screens, the important-screens version itself); its last Accept approves the step.
+   Every earlier version carries `stage: true`. After a retry, first ask the user whether the
+   newest stage was accepted: a version without `stage` drops an open stage's undecided decisions.
+
+Secondary screens (settings, dialogs, sheets) and the other states are not drawn here:
+`project.elaborate` draws them in the draft for the milestone whose features build them.
+
+## Step 6 — Submit, look at your own work, then show it
 
 ```
-mcp__outpost__submit_step_draft({ jobId, stepId, files: [ … ], ops: [ … ], summary: "…" })
+mcp__outpost__submit_step_draft({ jobId, stepId, files: [ … ], ops: [ … ], summary: "…", decisions: [ … ], stage: true })
 ```
 
-Once a draft lands, render the kit and every state of every screen at 375 and 1440, both themes,
+Once a draft lands, render the kit and every state this stage drew at 375 and 1440, both themes,
 and Read each PNG (`render_mockup({ jobId, stepId, screen: "S-library", state: "empty", width:
-"375", theme: "dark" })`). Fix in a delta, before the user looks: clipped or overlapping text, a
-control off-screen, sideways scroll, content touching an edge, banned defaults, a missing signature
-element, any `missingFonts` (pick another face). Beside the direction's own render at the same
-width, a stranger must see the same direction. Then check:
+"375", theme: "dark" })`). Look for clipped or overlapping text, a control off-screen, sideways
+scroll, content touching an edge, banned defaults, a missing signature element, any `missingFonts`
+(pick another face). Beside the direction's own render at the same width, a stranger must see the
+same direction. Then check:
 `DESIGN.md` within budget; every stated ratio printed for the current values; `color.light` and
-`color.dark` share keys; every component in the kit; `warnings` empty.
+`color.dark` share keys; every component in the kit; `warnings` empty, except that on a stage it
+may also name important screens not drawn yet. Fix what these checks and the renders find, every
+other warning included. On the version without `stage`, fix it in a delta before the user looks.
+On a `stage: true` version, fix it in the next version, as below.
 
 Your message shows the screens (the pane renders each state at 375/768/1440, light and dark), names
 what you decided that the inputs didn't settle, and asks only what they leave open and would change
 the look, each with your recommendation — often nothing. The user iterates as long as they like:
-revise, re-render and submit a delta after every change. Never call `submit_step_output`; the
-user's Approve ends the step once `warnings` is empty.
+revise, re-render and submit a delta after every change, except on a stage (below). A delta resends every decision of the
+version it revises, accepted ones included, so a file change under one of them reopens it:
+`changed[]` names those whose choice moved, `reworded[]` those only reworded. It also repeats,
+verbatim, every op behind a `map:` ref it resends; a `map:` ref hashes this submit's ops on that
+id, and without them it hashes the map and reopens the decision. Only the version without `stage`
+drops a decision you leave out; on a `stage: true` delta one left out stays as it was, so resend an
+abandoned choice with its new choice in `changed[]`, or ask the user. On a `stage: true` version,
+send a delta only in answer to a Reject or Ask on it. The user can accept every decision while you
+are still rendering, and a delta on a fully accepted stage leaves it stuck. So a problem your own
+render finds after the submit, or a change the user asks for in chat, goes in the next version as a
+new decision. The same goes for a change under an earlier stage's choice (`tokens.json` after stage
+1). When a change the user asked for waits for the next version, tell them it lands once they Accept
+the stage, or Reject the decision it touches. Never call `submit_step_output`; the last Accept of the version without `stage` ends the step
+once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

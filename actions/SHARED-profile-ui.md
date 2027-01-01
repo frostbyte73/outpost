@@ -8,7 +8,7 @@ Read with `SHARED-project-folder.md`. A project can hold several profiles (`["ui
 | Level | In the map | In the prose |
 |---|---|---|
 | L1 | The main screens (`S-`) by name and purpose — 3-10 of them | `experience.md`: 3-5 adjectives it should feel like, 2-3 it must not, 2-3 reference products and why, devices and main input |
-| L2 | Screens' `entry`, `reachedFrom`, `components`, and (`project.design`) every screen's full `states`; the components (`K-`) | `experience.md`: the navigation breadboard and `## Flows`, one task flow per core activity (`SHARED-ux.md`); then (`project.design`) the chosen direction and its signature, 3-5 principles that name what yields, banned defaults, `screens/<S-id>.md` and the mockups of every screen |
+| L2 | Screens' `entry`, `reachedFrom`, `components`, and (`project.design`) every screen's full `states`; the components (`K-`) | `experience.md`: the navigation breadboard and `## Flows`, one task flow per core activity (`SHARED-ux.md`); then (`project.design`) the chosen direction and its signature, 3-5 principles that name what yields, banned defaults, `screens/<S-id>.md` and the mockups of the entry and important screens |
 | L3 | Each feature's `screenStates`: the states of approved screens it builds | — |
 
 ## The navigation breadboard (L2)
@@ -31,9 +31,10 @@ One line per connection. No layout, no styling: the mockups decide those.
 2. `project.design`, once: when the user gave no direction, 2-3 directions that differ on at least
    three axes, rendered as the real screens, for the user to pick, mix or reject; then principles
    that name what yields, the signature as rules, banned defaults, tokens, the component kit, and
-   **every screen in every state** at full fidelity. The user approves the look of the whole product.
+   the entry screen, then each important screen, at full fidelity, each decided on its own. The
+   user approves the look of the whole product.
 3. Every milestone builds some states of approved screens (`screenStates`) and is checked against
-   them. A state no mockup has is drawn in that milestone's elaborate, with the user.
+   them. A screen or state no mockup has is drawn in that milestone's elaborate, with the user.
 
 ## Screen states
 
