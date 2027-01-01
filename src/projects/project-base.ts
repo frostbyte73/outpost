@@ -75,6 +75,13 @@ export function overlayEarlierOutputs(base: Folder, job: JobRecord, selfId: stri
   return folder;
 }
 
+/** What a step's draft stands on, keyed inside the folder: the base at its workspace's ref, overlaid by earlier steps. */
+export async function stepFolderBase(job: JobRecord, step: Step, slug: string): Promise<Map<string, string>> {
+  const ws = step.workspace;
+  const atBase = ws && ws.kind !== 'none' ? await readFolderAtBase(ws.repoCwd, ws.kind === 'readonly' ? ws.ref : undefined, slug) : new Map<string, string>();
+  return overlayEarlierOutputs(atBase, job, step.id, slug);
+}
+
 function earlierOutput(st: Step): string | undefined {
   if (st.type !== 'action' || st.state !== 'resolved') return undefined;
   return st.output;

@@ -26,6 +26,8 @@ export interface RenderOptions {
   colorScheme?: 'light' | 'dark';
   chromium: BrowserType;
   timeoutMs?: number;
+  /** A CSS selector: the PNG is the padded box around every visible match. */
+  clip?: string;
 }
 
 export interface LocalPage {

@@ -89,20 +89,22 @@ const MAX_MOCKUP_BYTES = 1024 * 1024;
  */
 export async function renderMockupCell(
   html: string, width: number, height: number, colorScheme: 'light' | 'dark', { screenshotsDir, repoDir }: RenderTileDeps,
+  { clip }: { clip?: string } = {},
 ): Promise<RenderedCell> {
   if (Buffer.byteLength(html, 'utf8') > MAX_MOCKUP_BYTES) throw new Error('mockup exceeds 1 MiB');
   const fonts = await embedFonts(html, fontsDir(screenshotsDir));
   const cell = (path: string): RenderedCell => (fonts.missing.length ? { path, missingFonts: fonts.missing } : { path });
   const dir = join(screenshotsDir, 'mockups');
   // Keyed on the HTML with its fonts, so a render that fell back is redone once the face is fetchable.
-  const key = createHash('sha256').update(`${width}x${height}:${colorScheme}:`).update(fonts.html).digest('hex').slice(0, 40);
+  const key = createHash('sha256').update(`${width}x${height}:${colorScheme}:${clip === undefined ? '' : `clip=${clip}:`}`)
+    .update(fonts.html).digest('hex').slice(0, 40);
   const out = join(dir, `${key}.png`);
   if (existsSync(out)) return cell(out);
   const run = queue.then(async () => {
     if (existsSync(out)) return out;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const browser = await loadChromium(repoDir);
-    await renderHtml({ html: fonts.html, out, width, height, colorScheme, chromium: browser, timeoutMs: RENDER_TIMEOUT_MS });
+    await renderHtml({ html: fonts.html, out, width, height, colorScheme, chromium: browser, timeoutMs: RENDER_TIMEOUT_MS, clip });
     return out;
   });
   queue = run.catch(() => {});

@@ -690,10 +690,10 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
    step's version replaced. The margin applies only there: the orchestrated card nests this
    inside `.orc-card`, whose own flex gap already spaces it. */
 .tl-ident { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-/* On a phone the path chips are capped with an ellipsis, so the branch fits the chip row; whatever else the row holds still wraps. */
+/* On a phone the path chips end in an ellipsis once the chip row is full, so the branch fits it; whatever else the row holds still wraps. */
 @media (max-width: 420px) {
   .tl-ident > :is(.tl-ident-repo, .o-pill.code) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tl-ident > .tl-ident-repo { max-width: 22%; }
+  .tl-ident > .tl-ident-repo { flex: 1 1 0; }
   .tl-ident > .o-pill.code { max-width: 38%; }
 }
 .tl-content > .tl-ident { margin: 0 0 8px; }
@@ -890,7 +890,8 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
   padding-top: var(--gap-3);
   border-top: 1px solid var(--line-soft);
 }
-.dc-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The card has no inset of its own, so the ring stands clear of its text and buttons. */
+.dc-card:focus-visible { outline: 2px solid var(--accent); outline-offset: var(--gap-2); border-radius: var(--r-control); }
 .dc-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--gap-1) var(--gap-2); min-width: 0; }
 .dc-label { font-size: 12px; color: var(--text-mute); font-variant-numeric: tabular-nums; }
 .dc-mark-tag {
@@ -956,6 +957,29 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
 .dc-ref > .md-pre { margin: 0; }
 .dc-ref > .md-pre code { white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
 .dc-body > .o-btn { align-self: flex-start; }
+/* A mockup decision's region as rendered; the frame is the control that swaps it for the whole screen. */
+.dc-mock { display: flex; flex-direction: column; gap: var(--gap-1); margin: 0; min-width: 0; }
+.dc-mock-frame {
+  display: block;
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 96px;
+  min-width: 96px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-control);
+  cursor: zoom-in;
+}
+.dc-mock.is-whole .dc-mock-frame { cursor: zoom-out; }
+.dc-mock-frame:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Capped so the whole region, or the whole screen scaled down, sits inside the card's window with its caption. */
+.dc-mock-frame img { display: block; width: auto; max-width: 100%; height: auto; max-height: min(30vh, 16rem); object-fit: contain; object-position: top left; }
+/* A mockup decision's passage is its evidence, so its window grows to hold the image. */
+.dc-body:has(.dc-mock) { max-height: min(75vh, 44rem); }
+.dc-mock-cap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--gap-2); min-width: 0; }
+.dc-mock-cap .dc-where { min-width: 0; }
 /* The command the user accepts is read whole: it wraps, and only a long one scrolls, downward. */
 .dc-call { max-height: 16lh; overflow-x: hidden; overflow-y: auto; }
 

@@ -7,7 +7,7 @@ import { resolveOutputPath, writePngAtomic } from '../../src/permissions/screens
 import { startDaemon, type DaemonHandle } from '../e2e/harness/daemon.js';
 import { click, DESKTOP_SURFACES, FIRST_ROW, HarnessError, MOBILE_TABS, overflowScan } from './rendered.js';
 import {
-  DECISION_KINDS, DECISION_STATES, DECISION_THREAD, decisionSnapshot, KIND_JOB, KIND_STATES, kindSnapshot, seedOpts,
+  DECISION_JOB, DECISION_KINDS, DECISION_STATES, DECISION_STEP, DECISION_THREAD, decisionSnapshot, KIND_JOB, KIND_STATES, kindSnapshot, MOCKUP_STATES, seedOpts,
   type DecisionKind, type DecisionState,
 } from './seed.js';
 
@@ -152,7 +152,7 @@ async function routeDecisions(context: BrowserContext, state: DecisionState, kin
 }
 
 // What each decision state does once the card is on screen
-async function decisionInteraction(page: Page, state: DecisionState): Promise<string | undefined> {
+async function decisionInteraction(page: Page, state: DecisionState, scheme: string): Promise<string | undefined> {
   const card = page.locator('.dc-card').locator('visible=true').first();
   try {
     await card.waitFor({ timeout: 5000 });
@@ -170,6 +170,23 @@ async function decisionInteraction(page: Page, state: DecisionState): Promise<st
     await page.locator('.dc-msg').first().waitFor({ timeout: 3000 }).catch(() => {});
   } else if (state === 'whole') {
     await page.locator('[data-dc-whole]').locator('visible=true').first().click();
+  } else if (MOCKUP_STATES.includes(state)) {
+    // The first render launches Chromium in the daemon
+    const loaded = () => page.waitForFunction(() => {
+      const img = document.querySelector<HTMLImageElement>('.dc-card img[data-dc-mock]');
+      return !!img && img.complete && img.naturalWidth > 0;
+    }, undefined, { timeout: 20_000 });
+    // A failed render swaps the image for the text passage, so the route is asked again for its reason
+    const why = (query: string) => page.evaluate(async (url) => {
+      const res = await fetch(url);
+      return `${res.status} ${res.headers.get('content-type')?.startsWith('image/') ? 'image' : await res.text()}`;
+    }, `/api/work/jobs/${DECISION_JOB}/steps/${DECISION_STEP}/mockup/S-home.png?width=768&theme=${scheme}&select=.hero${query}`);
+    if (await loaded().then(() => false, () => true)) return `mockup region never rendered: ${await why('')}`;
+    if (state === 'mockup-whole') {
+      await card.focus();
+      await page.keyboard.press('f');
+      if (await loaded().then(() => false, () => true)) return `whole mockup never rendered: ${await why('&whole=1')}`;
+    }
   }
   // At 375 the card starts below the fold; wider, scrolling would tuck its head under the sticky job header
   await card.evaluate((el) => { if (el.getBoundingClientRect().top > innerHeight * 0.6) el.scrollIntoView({ block: 'start' }); });
@@ -256,7 +273,7 @@ async function captureCell(
     if (!settlesOffline) await setDaemonMode(baseUrl, scheme);
     await page.goto(baseUrl, { waitUntil: settlesOffline ? 'domcontentloaded' : 'networkidle' });
     cell.error = await navigate(page, args.surface, args.detail, args.decisions ? KIND_JOB[args.decisionKind] : undefined);
-    if (isDecisionState(state) && !cell.error) cell.error = await decisionInteraction(page, state);
+    if (isDecisionState(state) && !cell.error) cell.error = await decisionInteraction(page, state, cell.scheme);
     if (args.open && !cell.error) {
       // The detail pane paints its transcript after the row click resolves, so wait for the target rather than count it.
       const target = page.locator(args.open).locator('visible=true').first();
@@ -313,7 +330,7 @@ async function stopDaemon(daemon: DaemonHandle | undefined): Promise<void> {
 }
 
 async function captureState(browser: Browser, dir: string, args: Args, state: State): Promise<Cell[]> {
-  const variant = isDecisionState(state) ? 'decisions' : state === 'empty' ? 'empty' : state === 'long-text' ? 'long-text' : 'default';
+  const variant = MOCKUP_STATES.includes(state) ? 'decisions-mockup' : isDecisionState(state) ? 'decisions' : state === 'empty' ? 'empty' : state === 'long-text' ? 'long-text' : 'default';
   const seed = seedOpts(variant);
   const peerSeed = args.peer ? seedOpts(variant) : undefined;
   let daemon: DaemonHandle | undefined;

@@ -6,6 +6,7 @@ import { parse, serializeOuter, type DefaultTreeAdapterTypes as T } from 'parse5
 import { elements } from '../files/html-source.js';
 import type { ProjectMap } from '../projects/map-model.js';
 import { entityById } from '../projects/map-query.js';
+import { mockupStates } from '../projects/mockups.js';
 import type { DraftFile } from '../projects/project-draft.js';
 import type { PinnedCall } from '../work/write-draft.js';
 import { canonical, type Located, type Resolve } from './check.js';
@@ -213,6 +214,39 @@ function parseSelector(selector: string): Step[] | undefined {
     if (!rest) return undefined;
   }
   return steps.length ? steps : undefined;
+}
+
+// Tag-free from <body>, so SVG case can't differ and the renderer's <head> edits can't shift it
+function bodyPath(el: T.Element): string | undefined {
+  const hops: number[] = [];
+  let node: T.Element = el;
+  while (node.tagName !== 'body') {
+    const parent = node.parentNode;
+    if (!parent || !('tagName' in parent)) return undefined;
+    hops.unshift(parent.childNodes.filter((c) => 'tagName' in c).indexOf(node) + 1);
+    node = parent;
+  }
+  return ['body', ...hops.map((n) => `:nth-child(${n})`)].join(' > ');
+}
+
+// A selector's matches as body paths, and the state to render them in; undefined for a selector the ref grammar refuses
+export function mockupMatches(html: string, selector: string): { paths: string[]; state?: string } | { miss: string } | undefined {
+  const steps = parseSelector(selector);
+  if (!steps) return undefined;
+  // Scripting off, as the renderer runs: a <noscript> in <head> then parses as markup for both
+  const found = elements(parse(html, { scriptingEnabled: false })).filter(matcher(steps)).flatMap((el) => {
+    const path = bodyPath(el);
+    return path === undefined ? [] : [{ el, path }];
+  });
+  if (!found.length) return { miss: `\`${selector}\` matches nothing in the page's body.` };
+  const states = mockupStates(html).filter((s) => !/["\\]/.test(s));
+  let state: string | undefined;
+  for (let n: T.ParentNode | null = found[0]!.el; n && 'tagName' in n && state === undefined; n = n.parentNode) {
+    const own = n.tagName === 'section' ? attrNamed(n, 'data-state') : undefined;
+    if (own !== undefined && states.includes(own)) state = own;
+  }
+  state ??= states[0];
+  return { paths: found.map((f) => f.path), ...(state !== undefined ? { state } : {}) };
 }
 
 // Right to left over ancestors, memoised per (element, step) so a descendant chain can't backtrack exponentially

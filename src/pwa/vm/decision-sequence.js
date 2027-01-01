@@ -52,6 +52,19 @@ export function sequenceFor(byJob, jobId, { draftKind, stepId, draftRef }) {
     && (draftRef === undefined || q.draftRef === draftRef)) ?? null;
 }
 
+// A screen in the project folder's own mockups/, the only place the route reads one
+const MOCKUP_REF = /^mockup:docs\/projects\/[^/#]+\/mockups\/(_kit|[A-Za-z0-9][\w-]*)\.html#(.+)$/;
+
+// draftVersion is the step's live author draft, whose mockup the daemon renders; it only busts the browser's cache
+export function mockupFigure(item, { jobId, stepId, mode, draftVersion }) {
+  const m = item?.renderAs === 'mockup' && stepId ? MOCKUP_REF.exec(item.refs?.[0]?.ref ?? '') : null;
+  if (!m) return null;
+  const [, screen, selector] = m;
+  // 768 is the matrix width nearest the card's: a 1440 render scales its text past reading
+  const params = { width: '768', theme: mode === 'light' ? 'light' : 'dark', v: String(draftVersion ?? item.draftVersion ?? '') };
+  return { jobId, stepId, screen, selector, params };
+}
+
 function markShape(item, cur) {
   if (item === cur && isDecidable(item)) return 'current';
   if (isAccepted(item)) return 'accepted';

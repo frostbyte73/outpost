@@ -14,7 +14,7 @@ export const TRIAGE_LIMITS: Limits = { max: 200, overMessage: 'Over 200 comments
 
 export interface Alternative { option: string; whyNot: string }
 
-export type RenderAs = 'call' | 'review_comment' | 'pr_comment';
+export type RenderAs = 'call' | 'review_comment' | 'pr_comment' | 'mockup';
 
 export interface CheckedDecision {
   authorId: string;
@@ -31,7 +31,7 @@ export interface CheckedDecision {
 }
 
 // How a card draws an item, by its first ref's scheme
-const RENDER_AS: Record<string, RenderAs> = { call: 'call', comment: 'review_comment', thread: 'pr_comment' };
+const RENDER_AS: Record<string, RenderAs> = { call: 'call', comment: 'review_comment', thread: 'pr_comment', mockup: 'mockup' };
 
 // A ref whose target exists but selects nothing, refused with its own sentence
 export interface RefMiss { miss: string }

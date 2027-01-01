@@ -8,7 +8,8 @@ import { workApi } from '../../net/work.js';
 import { renderMarkdown } from '../../markdown.js';
 import { escapeHtml } from '../../util.js';
 import { conversationWorking } from '../../vm/author-draft.js';
-import { isDecidable, sequenceFor, sequenceView } from '../../vm/decision-sequence.js';
+import { isDecidable, mockupFigure, sequenceFor, sequenceView } from '../../vm/decision-sequence.js';
+import { bindMockupImage, mockupFigureHtml, mockupImageUrl } from './decision-mockup.js';
 
 // UI mode, which outlives the pane repaints that rebuild this card
 const uiState = new Map();
@@ -19,7 +20,7 @@ const repaints = new Map();
 // The live mount per draft: a host rebuild mounts again, and the one it replaced must let go of its subscriptions and detached DOM
 const mounts = new Map();
 
-const KEYS = { 'decision.accept': 'accept', 'decision.reject': 'reject', 'decision.ask': 'ask', 'decision.undo': 'undo' };
+const KEYS = { 'decision.accept': 'accept', 'decision.reject': 'reject', 'decision.ask': 'ask', 'decision.undo': 'undo', 'decision.screen': 'screen' };
 const FIELDS = {
   reject: { heading: (n) => `Why reject decision ${n}?`, placeholder: 'The author revises from this.', submit: 'Reject', tone: 'o-btn--danger' },
   ask: { heading: (n) => `Ask about decision ${n}`, placeholder: 'Your question goes to the author.', submit: 'Send', tone: 'o-btn--primary' },
@@ -27,11 +28,14 @@ const FIELDS = {
 };
 
 const ui = (k) => {
-  if (!uiState.has(k)) uiState.set(k, { afterId: undefined, field: null, fieldItem: null, text: {}, whole: false, refusal: null, refusalKey: null, busy: 0, accepting: null, focus: null });
+  if (!uiState.has(k)) uiState.set(k, { afterId: undefined, field: null, fieldItem: null, text: {}, whole: false, refusal: null, refusalKey: null, busy: 0, accepting: null, focus: null, screen: new Set(), mockFailed: new Map() });
   return uiState.get(k);
 };
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const itemKey = (item) => `${item.id}@${item.version}`;
+const MOCK_RETRY_MS = 30_000;
+const MOCK_TRIES = 3;
+const mode = () => (document.documentElement.dataset.mode === 'light' ? 'light' : 'dark');
 const textKey = (u) => `${u.field}:${u.fieldItem}`;
 
 // The card's place in a host ([data-dc-host]) and its Whole toggle, which shows the draft behind the card or the card's body behind the draft
@@ -52,7 +56,8 @@ export function mountDecisionCard(mount, { jobId, stepId, draftKind, draftRef, s
   let lastKey = '';
   let working = false;
   let lockApplied = false;
-  let timer, ticker, attached = false, stopped = false;
+  let timer, ticker, mockRetry, attached = false, stopped = false;
+  let mockupFig = null;
   const boundAt = Date.now();
 
   const stop = () => {
@@ -60,7 +65,9 @@ export function mountDecisionCard(mount, { jobId, stepId, draftKind, draftRef, s
     stopped = true;
     unsubDecisions();
     unsubSlice();
+    modeWatch.disconnect();
     clearTimeout(timer);
+    clearTimeout(mockRetry);
     clearInterval(ticker);
     if (repaints.get(k) === repaintNow) repaints.delete(k);
     if (mounts.get(k) === stop) mounts.delete(k);
@@ -86,12 +93,45 @@ export function mountDecisionCard(mount, { jobId, stepId, draftKind, draftRef, s
     if (u.field && u.field !== 'decline' && u.fieldItem !== view?.item?.id) u.field = null;
     syncHost(view, u);
     const thread = view?.item && threads.get(view.item.id);
+    const fig = view?.item && mockupFigure(view.item, { jobId, stepId: seq.stepId, mode: mode(), draftVersion: step()?.authorDraft?.version });
+    mockupFig = fig;
+    // A failure holds for its URL only, MOCK_RETRY_MS at a time since it may be a daemon restart, and MOCK_TRIES times in all
+    const heldFor = (whole) => {
+      const failed = fig && u.mockFailed.get(mockupImageUrl({ ...fig, whole }));
+      return !failed ? 0 : failed.tries >= MOCK_TRIES ? Infinity : failed.at + MOCK_RETRY_MS - performance.now();
+    };
+    const wanted = !!fig && u.screen.has(itemKey(view.item));
+    const holds = { [wanted]: heldFor(wanted), [!wanted]: heldFor(!wanted) };
+    // While one view is held the other stands in, so f always has somewhere to go
+    const whole = holds[wanted] > 0 && holds[!wanted] <= 0 ? !wanted : wanted;
+    if (fig && whole !== wanted) u.screen[whole ? 'add' : 'delete'](itemKey(view.item));
+    const figure = fig && holds[whole] <= 0 ? { ...fig, whole } : null;
+    // Armed on every paint, so a card rebuilt during the hold still retries
+    clearTimeout(mockRetry);
+    const retryIn = Math.min(...Object.values(holds).filter((ms) => ms > 0 && ms !== Infinity));
+    if (fig && retryIn !== Infinity) mockRetry = setTimeout(() => paint(true), retryIn + 250);
     const key = JSON.stringify([seq, view && [view.undo != null, view.apply != null, view.declineUndo != null, view.queuedLabel],
-      [...s.pending].filter(([id]) => seq?.items.some((i) => i.id === id)), view?.item?.refs, u.field, u.afterId, u.refusal, u.busy, thread, working]);
+      [...s.pending].filter(([id]) => seq?.items.some((i) => i.id === id)), view?.item?.refs, u.field, u.afterId, u.refusal, u.busy, thread, working, figure]);
     if (!force && key === lastKey) return;
     lastKey = key;
-    mount.innerHTML = view ? cardHtml(view, seq, u, thread, passage) : '';
+    mount.innerHTML = view ? cardHtml(view, seq, u, thread, passage, figure) : '';
     if (!view) { clearTimeout(timer); clearInterval(ticker); return; }
+    if (figure) {
+      const url = mockupImageUrl(figure);
+      bindMockupImage(mount, {
+        onLoad: () => {
+          if (stopped) return;
+          ui(k).mockFailed.delete(url);
+          fitBody(mount.querySelector('.dc-body'), { again: true });
+        },
+        onFail: () => {
+          if (stopped) return;
+          const held = ui(k);
+          held.mockFailed.set(url, { at: performance.now(), tries: (held.mockFailed.get(url)?.tries ?? 0) + 1 });
+          paint(true);
+        },
+      });
+    }
     const input = mount.querySelector('[data-dc-input]');
     if (input) input.value = u.text[textKey(u)] ?? '';
     // Focus survives a repaint or a pane rebuild, unless the user has moved it elsewhere
@@ -249,6 +289,14 @@ export function mountDecisionCard(mount, { jobId, stepId, draftKind, draftRef, s
       }
     },
     whole() { ui(k).wantWhole = itemKey(view.item); detailTried.delete(itemKey(view.item)); paint(true); },
+    screen() {
+      const item = view?.item;
+      if (!item || !mockupFig) return;
+      const shown = ui(k).screen;
+      if (!shown.delete(itemKey(item))) shown.add(itemKey(item));
+      ui(k).focus = 'card';
+      paint(true);
+    },
     retry() { if (view?.item) threads.delete(view.item.id); paint(true); },
   };
 
@@ -305,6 +353,9 @@ export function mountDecisionCard(mount, { jobId, stepId, draftKind, draftRef, s
     }
   });
 
+  // A mockup figure is rendered in the light or dark theme, so a theme switch repaints it
+  const modeWatch = new MutationObserver(() => paint());
+  modeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-mode'] });
   const unsubDecisions = decisions.subscribe(() => paint());
   const unsubSlice = sessionId ? sessions.subscribeSlice(sessionId, (slice) => {
     const next = conversationWorking(step(), slice);
@@ -319,22 +370,30 @@ export function mountDecisionCard(mount, { jobId, stepId, draftKind, draftRef, s
   return stop;
 }
 
-// Ends the scroll window on the last section that fits whole, so no label is sliced at its edge
-function fitBody(body) {
-  if (!body || body.scrollHeight <= body.clientHeight) return;
+// Ends the scroll window on the last section that fits whole, so no label is sliced at its edge; a mockup passage is never cut
+function fitBody(body, { again = false } = {}) {
+  if (!body) return;
+  if (again) {
+    body.style.maxHeight = '';
+    body.classList.remove('is-overflowing');
+  }
+  if (body.scrollHeight <= body.clientHeight) return;
   const top = body.getBoundingClientRect().top;
   const gap = parseFloat(getComputedStyle(body).rowGap) || 0;
   let fit = 0;
   for (const sec of body.children) {
     const bottom = sec.getBoundingClientRect().bottom - top;
-    if (bottom > body.clientHeight) break;
+    if (bottom > body.clientHeight) {
+      if (sec.querySelector('.dc-mock')) fit = 0;
+      break;
+    }
     fit = bottom;
   }
   if (fit > 0) body.style.maxHeight = `${Math.ceil(fit + gap)}px`;
   body.classList.add('is-overflowing');
 }
 
-function cardHtml(v, seq, u, thread, passage) {
+function cardHtml(v, seq, u, thread, passage, figure) {
   const item = v.item;
   const refusal = u.refusal && (u.refusalKey === 'sequence' || (item && u.refusalKey === itemKey(item))) ? u.refusal : null;
   // A reopened decision's reason already says what the mark would
@@ -348,7 +407,7 @@ function cardHtml(v, seq, u, thread, passage) {
     </div>
     <div class="dc-marks">${v.marks.map((m) => `<span class="dc-mark is-${m.shape}" role="img" aria-label="Decision ${m.position}: ${m.shape}"></span>`).join('')}</div>
     ${reason ? `<p class="dc-reason">${escapeHtml(reason)}</p>` : ''}
-    ${item ? bodyHtml(v, item, passage) : ''}
+    ${item ? bodyHtml(v, item, passage, figure) : ''}
     ${threaded ? threadHtml(v, thread) : ''}
     ${u.field ? fieldHtml(v, seq, item, u) : actionsHtml(v, item)}
     ${v.queuedLabel ? `<p class="dc-note">${escapeHtml(v.queuedLabel)}</p>` : ''}
@@ -357,8 +416,8 @@ function cardHtml(v, seq, u, thread, passage) {
   </div>`;
 }
 
-function bodyHtml(v, item, passage) {
-  const own = passage?.(item);
+function bodyHtml(v, item, passage, figure) {
+  const own = passage?.(item) || (figure && mockupFigureHtml(figure));
   const refs = own ? `<section class="dc-sec"><span class="o-microhead">Passage</span>${own}</section>`
     : item.refs?.some((r) => r.text !== undefined) ? `<section class="dc-sec"><span class="o-microhead">Passage</span>${item.refs.map(refHtml).join('')}</section>` : '';
   const alts = item.alternatives?.length
@@ -371,7 +430,7 @@ function bodyHtml(v, item, passage) {
       <section class="dc-sec"><span class="o-microhead">Alternatives</span>${alts}</section>
       <section class="dc-sec"><span class="o-microhead">Reasoning</span><p class="dc-text">${escapeHtml(item.reasoning)}</p></section>
       ${refs}
-      ${item.refs?.some((r) => r.truncated) ? '<button type="button" class="o-btn o-btn--ghost sm" data-dc="whole">Show the whole passage</button>' : ''}
+      ${!figure && item.refs?.some((r) => r.truncated) ? '<button type="button" class="o-btn o-btn--ghost sm" data-dc="whole">Show the whole passage</button>' : ''}
     </div>`;
 }
 

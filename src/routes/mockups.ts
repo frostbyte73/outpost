@@ -6,13 +6,20 @@ import type { Server } from '../server.js';
 import type { JobQueue } from '../work/work-queue.js';
 import type { Step } from '../work/work-types.js';
 import { folderPrefix, parseProjectOutput } from '../projects/project-draft.js';
+import { stepFolderBase } from '../projects/project-base.js';
 import { TOKENS_CSS, inlineTokens, stateHtml } from '../projects/mockups.js';
 import { renderMockupCell, type RenderedCell, type RenderTileDeps } from '../permissions/screenshot/render-tile.js';
 import { embedFonts } from '../permissions/screenshot/fonts.js';
+import { mockupMatches } from '../decisions/refs.js';
+
+type BaseFiles = ReadonlyMap<string, string>;
 
 export interface MockupRoutesDeps extends RenderTileDeps {
   jobQueue: JobQueue;
 }
+
+/** A request the route refuses outright (400), as against a render that failed (422). */
+export class MockupRequestError extends Error {}
 
 // The viewports of the mockup matrix (D15) — the same widths code.review-visual judges.
 const VIEWPORTS: Record<string, number> = { 375: 812, 768: 1024, 1440: 900 };
@@ -25,31 +32,61 @@ const PROTOTYPE_CSP = "sandbox allow-scripts; default-src 'none'; style-src 'uns
 
 const notFound = (res: ServerResponse): void => { res.statusCode = 404; res.end('not found'); };
 
-/** The mockup and its tokens from the step's newest draft, else from what it resolved with. */
-export function mockupForStep(step: Step | undefined, screen: string, dir: 'mockups' | 'spikes' = 'mockups'): { html: string; css?: string } | undefined {
-  if (step?.type !== 'action' || !SCREEN.test(screen)) return undefined;
-  const out = parseProjectOutput(step.authorDraft?.output) ?? parseProjectOutput(step.output);
-  if (!out) return undefined;
+const stepOutput = (step: Step | undefined) =>
+  (step?.type === 'action' ? parseProjectOutput(step.authorDraft?.output) ?? parseProjectOutput(step.output) : undefined);
+
+/** The mockup and its tokens from the step's newest draft, else from what it resolved with, else from the folder it stands on. */
+export function mockupForStep(
+  step: Step | undefined, screen: string, dir: 'mockups' | 'spikes' = 'mockups', base?: BaseFiles,
+): { html: string; css?: string } | undefined {
+  const out = stepOutput(step);
+  if (!out || !SCREEN.test(screen)) return undefined;
   const prefix = folderPrefix(out.slug);
-  const html = out.files.find((f) => f.path === `${prefix}${dir}/${screen}.html`)?.content;
+  const file = (path: string) => out.files.find((f) => f.path === prefix + path)?.content ?? base?.get(path);
+  const html = file(`${dir}/${screen}.html`);
   if (html === undefined) return undefined;
-  const css = out.files.find((f) => f.path === prefix + TOKENS_CSS)?.content;
+  const css = file(TOKENS_CSS);
   return { html, ...(css !== undefined ? { css } : {}) };
 }
 
-/** Renders one cell of a step's mockup matrix; the route and the render_mockup tool share it. */
-export async function renderStepMockup(
-  step: Step | undefined, screen: string, opts: { state?: string; width: string; theme: string }, deps: RenderTileDeps,
-): Promise<RenderedCell> {
-  const files = mockupForStep(step, screen);
+export interface MockupCellOpts {
+  state?: string;
+  width: string;
+  theme: string;
+  /** A mockup: ref's selector: the render is of the data-state its first match sits in, cropped to its matches unless `whole`. */
+  select?: string;
+  whole?: boolean;
+  base?: BaseFiles;
+}
+
+/** Renders one cell of a step's mockup matrix, or one region of it; the route and the render_mockup tool share it. */
+export async function renderStepMockup(step: Step | undefined, screen: string, opts: MockupCellOpts, deps: RenderTileDeps): Promise<RenderedCell> {
+  const files = mockupForStep(step, screen, 'mockups', opts.base);
   if (!files) throw new Error(`no mockups/${screen}.html in this step's draft`);
   const height = VIEWPORTS[opts.width];
   if (!height || (opts.theme !== 'light' && opts.theme !== 'dark')) throw new Error('width must be 375, 768 or 1440; theme light or dark');
-  return renderMockupCell(stateHtml(files.html, opts.state, files.css), Number(opts.width), height, opts.theme, deps);
+  let { state } = opts;
+  let clip: string | undefined;
+  if (opts.select !== undefined) {
+    const found = mockupMatches(inlineTokens(files.html, files.css), opts.select);
+    if (!found) throw new MockupRequestError('select must be a selector a mockup: ref accepts');
+    if ('miss' in found) throw new Error(found.miss);
+    state ??= found.state;
+    if (!opts.whole) clip = found.paths.join(', ');
+  }
+  return renderMockupCell(stateHtml(files.html, state, files.css), Number(opts.width), height, opts.theme, deps, { clip });
 }
 
 export function registerMockupRoutes(server: Server, deps: MockupRoutesDeps): void {
   const { jobQueue } = deps;
+
+  // As intake resolves refs: a screen or tokens the draft didn't rewrite come from the folder it stands on. A prototype stays self-contained.
+  async function baseFor(jobId: string, step: Step | undefined, screen: string, dir: 'mockups' | 'spikes'): Promise<BaseFiles | undefined> {
+    const slug = stepOutput(step)?.slug;
+    const job = jobQueue.get(jobId);
+    if (dir !== 'mockups' || !slug || !job || !step || mockupForStep(step, screen, dir)?.css !== undefined) return undefined;
+    return stepFolderBase(job, step, slug).catch(() => undefined);
+  }
 
   async function serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '', 'http://internal');
@@ -59,7 +96,9 @@ export function registerMockupRoutes(server: Server, deps: MockupRoutesDeps): vo
     // A prototype (an explore spike's spikes/<name>.html) is only ever clicked through, never rendered.
     if (kind === 'prototype' && ext !== 'html') return notFound(res);
     const step = jobQueue.get(jobId)?.steps.find((s) => s.id === stepId);
-    const files = mockupForStep(step, screen, kind === 'prototype' ? 'spikes' : 'mockups');
+    const dir = kind === 'prototype' ? 'spikes' : 'mockups';
+    const base = await baseFor(jobId, step, screen, dir);
+    const files = mockupForStep(step, screen, dir, base);
     if (!files) return notFound(res);
 
     if (ext === 'html') {
@@ -78,12 +117,18 @@ export function registerMockupRoutes(server: Server, deps: MockupRoutesDeps): vo
     const theme = url.searchParams.get('theme') ?? 'light';
     if (!VIEWPORTS[width] || (theme !== 'light' && theme !== 'dark')) { res.statusCode = 400; res.end('width must be 375, 768 or 1440; theme light or dark'); return; }
     const state = url.searchParams.get('state') ?? undefined;
+    // A decision's mockup:<path>#<selector> ref: its region, or with whole=1 the screen it sits in
+    const select = url.searchParams.get('select') ?? undefined;
+    const opts: MockupCellOpts = {
+      width, theme, ...(state ? { state } : {}), ...(base ? { base } : {}),
+      ...(select !== undefined ? { select, whole: url.searchParams.get('whole') === '1' } : {}),
+    };
     let path: string;
     try {
-      ({ path } = await renderStepMockup(step, screen, { ...(state ? { state } : {}), width, theme }, deps));
+      ({ path } = await renderStepMockup(step, screen, opts, deps));
     } catch (e) {
-      res.statusCode = 422;
-      res.end(`render failed: ${(e as Error).message}`);
+      res.statusCode = e instanceof MockupRequestError ? 400 : 422;
+      res.end(`${e instanceof MockupRequestError ? '' : 'render failed: '}${(e as Error).message}`);
       return;
     }
     let fd: number;

@@ -49,6 +49,7 @@ export const KEYMAP_COMMANDS = [
   { id: 'decision.reject', surface: 'decision', label: 'Reject decision', description: 'Open the reason box to reject the decision.', defaultBinding: 'x' },
   { id: 'decision.ask', surface: 'decision', label: 'Ask about decision', description: 'Open the box to ask about the decision.', defaultBinding: 'q' },
   { id: 'decision.undo', surface: 'decision', label: 'Undo', description: 'Undo the last accept or decline within 5 s.', defaultBinding: 'u' },
+  { id: 'decision.screen', surface: 'decision', label: 'Whole screen', description: 'Show the whole mockup screen, or just the region the decision is about.', defaultBinding: 'f' },
 ];
 
 export const DEFAULT_BINDINGS = Object.fromEntries(

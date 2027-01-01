@@ -140,8 +140,11 @@ export async function openLocalPage({ url, width = 1280, height = 800, colorSche
   }
 }
 
-/** Screenshots model-authored HTML to `out` with JS off, refusing every request but the document itself. */
-export async function renderHtml({ html, out, width = 1200, height = 900, colorScheme = 'light', chromium, timeoutMs = 15_000 }) {
+/**
+ * Screenshots model-authored HTML to `out` with JS off, refusing every request but the document itself.
+ * With `clip` (a CSS selector) it shoots only the box around every visible match on the page.
+ */
+export async function renderHtml({ html, out, width = 1200, height = 900, colorScheme = 'light', chromium, timeoutMs = 15_000, clip }) {
   const browser = await launchLocked(chromium, timeoutMs);
   try {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme, javaScriptEnabled: false, serviceWorkers: 'block' });
@@ -169,13 +172,38 @@ export async function renderHtml({ html, out, width = 1200, height = 900, colorS
       throw e;
     }
     throwIfRefused();
-    const png = await page.screenshot();
+    const png = await page.screenshot(clip ? { fullPage: true, clip: await clipBox(page, clip) } : {});
     throwIfRefused();
     writePngAtomic(out, png);
     return out;
   } finally {
     await browser.close();
   }
+}
+
+const CLIP_PAD = 16;
+
+// Boxes are viewport-relative and a fullPage clip is in page coordinates, sized as Playwright sizes the page
+async function clipBox(page, selector) {
+  const doc = await page.evaluate(() => {
+    const els = [document.documentElement, document.body].filter(Boolean);
+    return {
+      w: Math.max(...els.flatMap((e) => [e.scrollWidth, e.offsetWidth, e.clientWidth])),
+      h: Math.max(...els.flatMap((e) => [e.scrollHeight, e.offsetHeight, e.clientHeight])),
+      sx: window.scrollX,
+      sy: window.scrollY,
+    };
+  });
+  const boxes = (await Promise.all((await page.locator(selector).filter({ visible: true }).all()).map((l) => l.boundingBox())))
+    .filter(Boolean)
+    .map((b) => ({ x: b.x + doc.sx, y: b.y + doc.sy, width: b.width, height: b.height }))
+    .filter((b) => b.width > 0 && b.height > 0 && b.x < doc.w && b.y < doc.h && b.x + b.width > 0 && b.y + b.height > 0);
+  if (!boxes.length) throw new Error('selector has no visible box');
+  const x = Math.max(0, Math.min(...boxes.map((b) => b.x)) - CLIP_PAD);
+  const y = Math.max(0, Math.min(...boxes.map((b) => b.y)) - CLIP_PAD);
+  const right = Math.min(doc.w, Math.max(...boxes.map((b) => b.x + b.width)) + CLIP_PAD);
+  const bottom = Math.min(doc.h, Math.max(...boxes.map((b) => b.y + b.height)) + CLIP_PAD);
+  return { x, y, width: right - x, height: bottom - y };
 }
 
 function launchLocked(chromium, timeout) {

@@ -1,17 +1,19 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { StartDaemonOpts } from '../e2e/harness/daemon.js';
 
 const FIXTURES = resolve(dirname(fileURLToPath(import.meta.url)), '..', 'e2e', 'fixtures');
 
-export type SeedVariant = 'default' | 'empty' | 'long-text' | 'decisions';
+// decisions-mockup: the decisions seed with a mockup in the project.plan draft, which the daemon renders for real
+export type SeedVariant = 'default' | 'empty' | 'long-text' | 'decisions' | 'decisions-mockup';
 
 export const DECISION_JOB = 'uic-job-dec';
 export const DECISION_STEP = 'uic-step-dec';
-export const DECISION_STATES = ['opened', 'accepted', 'reject-open', 'ask', 'reopened', 'staged'] as const;
+export const DECISION_STATES = ['opened', 'accepted', 'reject-open', 'ask', 'reopened', 'staged', 'mockup', 'mockup-whole'] as const;
+export const MOCKUP_STATES: readonly string[] = ['mockup', 'mockup-whole'];
 // A plan, a gate or a write draft decided one decision at a time: opened, with its whole draft expanded, and every decision accepted
 export const KIND_STATES = ['opened', 'whole', 'approvable'] as const;
 export type DecisionState = (typeof DECISION_STATES)[number] | (typeof KIND_STATES)[number];
@@ -74,9 +76,11 @@ export function seedOpts(variant: SeedVariant = 'default'): { opts: StartDaemonO
     opts: {
       fixturePath: join(FIXTURES, 'simple-text-response.jsonl'),
       initialProjects: [{ cwd: repo, sessions: [{ id: '77777777-7777-7777-7777-777777777777', jsonl }] }],
-      initialJobs: variant === 'decisions' ? [job, decisionJob(repo, now), planJob(now), writeJob(repo, now)] : [job],
+      initialJobs: variant === 'decisions' || variant === 'decisions-mockup'
+        ? [job, decisionJob(repo, now, variant === 'decisions-mockup'), planJob(now), writeJob(repo, now)] : [job],
       localhostOnly: true,
-      extraEnv: { HOME: home },
+      // The throwaway HOME would hide the real Playwright browsers from the daemon's mockup renderer
+      extraEnv: { HOME: home, ...(variant === 'decisions-mockup' ? { PLAYWRIGHT_BROWSERS_PATH: browsersPath() } : {}) },
     },
     cleanup: () => {
       rmSync(repo, { recursive: true, force: true });
@@ -84,6 +88,12 @@ export function seedOpts(variant: SeedVariant = 'default'): { opts: StartDaemonO
     },
   };
 }
+
+// Playwright's own default cache for this platform, unless the caller already chose one
+const browsersPath = () => process.env.PLAYWRIGHT_BROWSERS_PATH
+  ?? (process.platform === 'darwin' ? join(homedir(), 'Library', 'Caches', 'ms-playwright')
+    : process.platform === 'win32' ? join(process.env.LOCALAPPDATA ?? homedir(), 'ms-playwright')
+      : join(process.env.XDG_CACHE_HOME ?? join(homedir(), '.cache'), 'ms-playwright'));
 
 const BRIEF_MD = `# Field notes
 
@@ -96,13 +106,44 @@ Volunteer surveyors logging bird counts on a phone, often offline, one hand on b
 Two weeks. Counting and sync only; no maps.
 `;
 
-function decisionJob(repo: string, now: number) {
+const TOKENS_CSS = `:root { --ground: #f6f7f4; --ink: #1d2320; --mute: #5d6661; --line: #d5dad6; --accent: #2f6b4f; }
+@media (prefers-color-scheme: dark) { :root { --ground: #141816; --ink: #e6ebe7; --mute: #9aa39e; --line: #2c332f; --accent: #6fb592; } }
+`;
+
+// Two states, so the crop shows that only the first match's state renders
+const HOME_HTML = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="_tokens.css"><style>
+body { margin: 0; font-family: system-ui, sans-serif; background: var(--ground); color: var(--ink); }
+header, footer { padding: 16px 24px; color: var(--mute); border-bottom: 1px solid var(--line); }
+footer { border-top: 1px solid var(--line); border-bottom: 0; }
+.hero { margin: 24px; padding: 24px; border: 1px solid var(--line); border-radius: 8px; }
+.hero h1 { margin: 0 0 16px; font-size: 24px; }
+.tally { display: flex; align-items: center; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--line); font-size: 18px; }
+.tally b { min-width: 48px; padding: 8px 16px; border-radius: 8px; background: var(--accent); color: var(--ground); text-align: center; }
+.list { margin: 0 24px 24px; color: var(--mute); }
+</style></head><body>
+<header>Field notes · Reservoir north</header>
+<section class="hero" data-state="counting"><h1>Today's count</h1>
+<div class="tally"><span>Great crested grebe</span><b>12</b></div>
+<div class="tally"><span>Tufted duck</span><b>31</b></div>
+<div class="tally"><span>Coot</span><b>7</b></div></section>
+<section class="hero" data-state="empty"><h1>No counts yet</h1><p>Tap a species to start today's count.</p></section>
+<p class="list">Long press a species to correct its count. Counts sync when a signal returns.</p>
+<footer>3 species · synced 08:14</footer>
+</body></html>`;
+
+function decisionJob(repo: string, now: number, mockup = false) {
   const draft = {
     summary: 'Brief and features for Field notes',
     files: [
       { path: 'docs/projects/field-notes/brief.md', content: BRIEF_MD },
       { path: 'docs/projects/field-notes/features.json', content: JSON.stringify({ features: [{ id: 'F1', category: 'core', description: 'Log a count offline', steps: ['open', 'tap +', 'sync later'] }] }) },
+      ...(mockup ? [
+        { path: 'docs/projects/field-notes/mockups/_tokens.css', content: TOKENS_CSS },
+        { path: 'docs/projects/field-notes/mockups/S-home.html', content: HOME_HTML },
+      ] : []),
     ],
+    // The mockup route finds a draft's files by its slug
+    ...(mockup ? { slug: 'field-notes' } : {}),
   };
   return {
     id: DECISION_JOB, source: 'manual', title: 'Plan Field notes', description: '', state: 'executing',
@@ -148,6 +189,13 @@ export function decisionSnapshot(state: DecisionState) {
       : [{ ref: 'docs/projects/field-notes/brief.md#audience', path: 'docs/projects/field-notes/brief.md', line: 3 }],
   })) as Record<string, unknown>[];
   if (state === 'ask') items[2]!.lastMessageAt = Date.now() - 60_000;
+  if (MOCKUP_STATES.includes(state)) {
+    Object.assign(items[2]!, {
+      title: 'Tallies sit in one card on the home screen', renderAs: 'mockup',
+      choice: 'Today’s count is one card of species rows, each with its tally on the right under the thumb.',
+      refs: [{ ref: 'mockup:docs/projects/field-notes/mockups/S-home.html#.hero', text: HOME_HTML.slice(HOME_HTML.indexOf('<section'), HOME_HTML.indexOf('</section>') + 10) }],
+    });
+  }
   if (state === 'reopened') {
     Object.assign(items[1]!, { state: 'rejected', stateReason: 'Tablets do come out at the reservoir sites.' });
     Object.assign(items[2]!, { state: 'reopened', stateReason: 'Reopened: it depends on decision 2, which you rejected.', mark: { kind: 'reopened', dependsOnPosition: 2 } });
