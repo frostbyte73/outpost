@@ -206,11 +206,13 @@ function seedLongJob(repoCwd: string) {
     id, type: 'action', action: 'read.investigate', title, description: '', goal: 'g', inputs: {}, state, createdAt: now, updatedAt: now,
   });
   const job = seedJob(repoCwd);
+  const [current] = job.steps;
+  if (!current) throw new Error('seedJob has no step');
   return {
     ...job, id: LONG_ID, title: 'A long plan',
     steps: [
       line('d1', 'Done one', 'resolved'), line('d2', 'Done two', 'resolved'), line('d3', 'Done three', 'resolved'),
-      { ...job.steps[0], id: 'cur', title: 'The current step', workspace: { ...job.steps[0].workspace, branch: 'outpost/ckb-long' } },
+      { ...current, id: 'cur', title: 'The current step', workspace: { ...current.workspace, branch: 'outpost/ckb-long' } },
       line('u1', 'Next one', 'pending'), line('u2', 'Next two', 'pending'),
     ],
   };

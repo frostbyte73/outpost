@@ -89,7 +89,7 @@ export function stepNeedsYou(s, drivenIds) {
 export function startDelay(job, s, now) {
   if (job.state !== 'executing' && job.state !== 'failed') return null;
   if (!s.delaySec || s.cancelled || s.failure) return null;
-  // Same "has begun" signals as the engine's stepHasBegun: a delay never holds a step under way.
+  // Same "has begun" signals as stepHasBegun (src/work/job-dispatch.ts): a delay never holds a step under way.
   if (s.sessionId || s.state !== 'running' || s.manualSession || s.childJobId) return null;
   if (s.startAt == null) return { startAt: undefined };
   return s.startAt > now ? { startAt: s.startAt } : null;

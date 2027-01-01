@@ -69,6 +69,7 @@ src/
     orchestrated-runner.ts # the controller loop's runtime (see [controller-loop.md](controller-loop.md))
     ui-snapshots.ts        # the snapshot a code.implement-ui submit takes, with the shots its ui:matrix reported
     launch-governor.ts     # who gets to spawn next, under token headroom
+    job-dispatch.ts        # which steps of a job are ready to dispatch now (decide, activeGroup, start delays)
     job-liveness.ts, workspace.ts, pr-url.ts, action-run-{derive,ledger}.ts
   permissions/           # hook plumbing + gates
     gate.ts                # gateToolCall: the per-call decision every runtime's tool calls reach
