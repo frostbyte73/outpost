@@ -4,8 +4,8 @@
 // reviewable by a human reading this file, not inferred at runtime.
 
 import { splitShellClauses } from './shell-split.js';
-import { clauseArgv, clauseWords, type ClauseWord } from './shell-safety.js';
-import { COMPUTED_WORD, FIND_EXEC, XARGS_OPERAND, hiddenExternal, leadingAssignments, type WriteCheck } from './inline-code.js';
+import { GLOB_WORD, clauseArgv, clauseWords } from './shell-safety.js';
+import { COMPUTED_WORD, FIND_EXEC, XARGS_OPERAND, hiddenExternal, leadingAssignments, type WordInfo, type WriteCheck } from './inline-code.js';
 import { COMMAND_WRAPPERS, FOREIGN_SHELLS, SHELLS, langOf } from './command-opts.js';
 import { canonicalToolName, isMcpTool, legacyMcpSpelling } from '../runtime/tools.js';
 
@@ -346,8 +346,6 @@ const GH_API_VALUED_OPTS = new Set(['-H', '--header', '-q', '--jq', '-t', '--tem
 const GH_API_BOOLEAN_LETTERS = 'ih';
 const GH_API_VALUED_LETTERS = 'fFHpqtX';
 
-type WordInfo = Omit<ClauseWord, 'text'>;
-
 // A nested word has lost its quotes, so any expansion in it counts as unquoted; an xargs -I stand-in inside a word is one argument
 function guessedInfo(word: string): WordInfo {
   return {
@@ -355,10 +353,11 @@ function guessedInfo(word: string): WordInfo {
     unquoted: /[$`]/.test(word),
     expands: /[$`]/.test(word),
     splat: /\$\{?!?[@*]|\[[@*]\]/.test(word) || word === XARGS_OPERAND,
+    globs: GLOB_WORD.test(word),
   };
 }
 
-const NO_EXPANSION: WordInfo = { lead: false, unquoted: false, expands: false, splat: false };
+const NO_EXPANSION: WordInfo = { lead: false, unquoted: false, expands: false, splat: false, globs: false };
 
 const GH_API_EXPANDS: ToolVerdict = { effect: 'external-write', reason: 'gh api argument may expand into an option' };
 
@@ -583,10 +582,13 @@ function classifyClause(text: string, depth: number, loose: boolean): ToolVerdic
 // A hidden write only ever raises a verdict to external-write; `info` is `argv`'s quoting when still the clause's own
 function escalate(base: ToolVerdict, argv: string[], depth: number, assigned: boolean, read: Reading, info?: readonly WordInfo[]): ToolVerdict {
   if (base.effect === 'external-write') return base;
+  const aligned = info?.length === argv.length ? info : undefined;
   // A nested script's command word is expanded only when it runs
-  if (depth > 0 && COMPUTED_WORD.test(argv[0] ?? '')) return { effect: 'external-write', reason: 'command computed at run time' };
+  if (depth > 0 && (COMPUTED_WORD.test(argv[0] ?? '') || (aligned?.[0] ?? guessedInfo(argv[0] ?? '')).globs)) {
+    return { effect: 'external-write', reason: 'command computed at run time' };
+  }
   if (depth >= MAX_DEPTH) return unwraps(argv) ? { effect: 'external-write', reason: 'nested past the depth cap' } : base;
-  const check = writeCheckAt(depth, read, argv, info?.length === argv.length ? info : undefined);
+  const check = writeCheckAt(depth, read, argv, aligned);
   // The table read a leading NAME=value as the program, and clauseArgv has dropped the safe ones
   const hit = assigned ? assignedHit(argv, check) : hiddenExternal(argv, check);
   return hit ? { effect: 'external-write', reason: hit } : base;
@@ -624,6 +626,13 @@ function writeCheckAt(depth: number, read: Reading, outer: string[], outerInfo?:
       return { ...base, lead: base.lead || w.startsWith(XARGS_OPERAND), splat: base.splat && w !== XARGS_OPERAND };
     }), NO_EXPANSION];
   };
+  // A plain xargs peel is the command's own tail plus a stand-in for the words xargs appends from stdin
+  const appendedInfo = (argv: string[]) => {
+    if (argv[argv.length - 1] !== XARGS_OPERAND) return undefined;
+    const cmd = argv.slice(0, -1);
+    const info = sliceInfo(cmd, outer.length - cmd.length);
+    return info && [...info, guessedInfo(XARGS_OPERAND)];
+  };
   // find's `{}` is a path, and BSD find -f takes one that starts with `-`; `{} +` is as many paths as find batches
   const execInfo = (argv: string[], at: number) => {
     const batched = outer[at + argv.length] === '+';
@@ -642,7 +651,8 @@ function writeCheckAt(depth: number, read: Reading, outer: string[], outerInfo?:
       at === 'literal' ? literalInfo(argv) : at === undefined ? undefined : execInfo(argv, at)),
     // A wrapper or assignment peel leaves a tail of the same words, whose quoting is still known; anything else is guessed
     peeled: (argv, replacedTail) =>
-      check(depth, read, argv, replacedTail ? replacedInfo(argv) : sliceInfo(argv, outer.length - argv.length)),
+      check(depth, read, argv, replacedTail ? replacedInfo(argv) : sliceInfo(argv, outer.length - argv.length) ?? appendedInfo(argv)),
+    word: (k) => outerInfo?.[k] ?? guessedInfo(outer[k] ?? ''),
     code: read.code,
   };
 }

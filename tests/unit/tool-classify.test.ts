@@ -676,6 +676,50 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
     for (const [cmd, effect] of cases) expect(bashEffectOf(cmd), cmd).toBe(effect);
   });
 
+  it('fails closed on words the shell expands in dispatch', () => {
+    const cases: Array<[string, ToolEffect]> = [
+      ['bash -c "git $X"', 'external-write'],
+      ['eval "git $X"', 'external-write'],
+      ['ls | xargs git -C $V status', 'external-write'],
+      ['find . -exec git -C $V status {} \\;', 'external-write'],
+      ['git -C $V push', 'external-write'],
+      ['gh api repos/o/r $\\\nM', 'external-write'],
+      ["bash -c '{gh,pr,merge} 1'", 'external-write'],
+      ["bash -c 'git pu?h'", 'external-write'],
+      ['git {push,status}', 'external-write'],
+      ['gh api repos/o/r --method<x DELETE', 'external-write'],
+      ['gh api repos/o/r/issues/1/comments <<<-- --method=POST', 'external-write'],
+      ['gh api repos/o/r <<<--jq -XDELETE', 'external-write'],
+      ['sudo -u me<in git push origin main', 'external-write'],
+      ["bash -c<in 'git push origin main'", 'external-write'],
+      ['<f git push', 'external-write'],
+      ['git <f push', 'external-write'],
+      ["bash -c 'git'$' push'", 'external-write'],
+      ["sudo git $'\\x70ush'", 'external-write'],
+      ["gh api repos/o/r -H '1'<<<x --method=DELETE", 'external-write'],
+      ["sudo -u '0'<x git push", 'external-write'],
+      ["bash -c 'git status'", 'interpreter'],
+      ['xxd <dump.bin', 'read'],
+      ['echo x | xargs git -C "$REPO" log', 'unknown'],
+      ['find . -exec git -C "$D" log {} \\;', 'unknown'],
+      [`xargs sh -c 'cd "$HOME" && ls'`, 'unknown'],
+      [`xargs -0 sh -c 'for f; do wc -l "$f"; done' sh`, 'unknown'],
+      ['gh browse "$PR" --no-browser', 'read'],
+      ['gh search "$KIND" foo', 'read'],
+      ['find . -exec gh -R {} pr merge 1 \\;', 'external-write'],
+      ['xargs -I{} gh --repo {} pr merge 1', 'external-write'],
+      ["sh -c 'timeout 5&>/dev/null git push'", 'external-write'],
+      ['git -C "$V" status', 'unknown'],
+      ['gh api repos/o/r \\\n --jq .sha', 'read'],
+      ['ls src/{a,b}', 'read'],
+      ['rg foo src/*.ts', 'read'],
+      ['git log *.ts', 'read'],
+      ["git log -- '*.ts'", 'read'],
+      ["gh api repos/o/r --jq '.[] | select(.n<3)'", 'read'],
+    ];
+    for (const [cmd, effect] of cases) expect(bashEffectOf(cmd), cmd).toBe(effect);
+  });
+
   it('fails closed past the depth cap', () => {
     let cmd = 'ls';
     for (let i = 0; i < 4; i++) cmd = `bash -c ${JSON.stringify(cmd)}`;

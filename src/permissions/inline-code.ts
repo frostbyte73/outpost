@@ -1,10 +1,12 @@
 // Ported from frostbyte73/majula packages/policy/src/inline-code.ts; carry its fixes over.
 
 import { splitShellClauses } from './shell-split.js';
+import { GLOB_WORD, type ClauseWord } from './shell-safety.js';
 import { COMMAND_WRAPPERS, FOREIGN_SHELLS, NODE_MODULE_OPTS, SHELLS, langOf, walkInterpreter, walkShell, walkWrapper, type Lang } from './command-opts.js';
 import { isReplModule, isRunner, presenceHit, runnerReaches } from './inline-presence.js';
 
 export type CodeLang = Lang | 'shell';
+export type WordInfo = Omit<ClauseWord, 'text'>;
 
 // What the caller's classifier says about a command found inside a wrapper or inline code
 export interface WriteCheck {
@@ -13,6 +15,8 @@ export interface WriteCheck {
   argv(argv: string[], at?: number | 'literal'): string | undefined;
   // A command reached by peeling wrappers, which costs no nesting level; `replacedTail` marks xargs -I's stand-in last word
   peeled(argv: string[], replacedTail?: boolean): string | undefined;
+  // How the shell running the checked argv treats its word k; guessed from the text when the quoting is lost
+  word(k: number): WordInfo;
   // False when inline interpreter code is left to another reading of the same clause
   code: boolean;
 }
@@ -26,6 +30,11 @@ const MAX_CODE = 4096;
 export const COMPUTED_WORD = /^["']?[$`]/;
 // Programs whose verdict hangs on a subcommand word, which xargs may read from stdin
 const SUBCOMMAND_DISPATCHERS = new Set(['git', 'gh', 'npm', 'yarn', 'pnpm', 'docker', 'kubectl', 'helm', 'terraform']);
+const GH_OPERAND_SUBCOMMANDS = new Set(['api', 'browse', 'search']);
+// The shell will still change what the word says: an expansion, a glob, or a `$'…'` string
+const computes = (w: WordInfo) => w.expands || w.globs || w.lead;
+// It may become zero words or several
+const shifts = (w: WordInfo) => w.unquoted || w.splat || w.globs;
 const SUBCOMMAND_WORD = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const POSITIONAL_REF = /\$[@*]|\$\{?[0-9]/;
 const DATA_URL = /^[\u0000- ]*data:/i;
@@ -34,15 +43,25 @@ const UNACCOUNTED = "the parser can't account for";
 
 // A write a clause hides behind a wrapper, `eval`, a shell's -c, inline code, or stdin; undefined when none is seen
 export function hiddenExternal(argv: string[], check: WriteCheck): string | undefined {
-  const peeled = peelWrappers(argv);
+  const peeled = peelWrappers(argv, (k) => shifts(check.word(k)));
   if (peeled) {
     if ('hit' in peeled) return peeled.hit;
     if ('script' in peeled) return check.command(peeled.script);
-    if (COMPUTED_WORD.test(peeled.argv[0] ?? '')) return 'command computed at run time';
+    const cmd = peeled.argv[0] ?? '';
+    if (COMPUTED_WORD.test(cmd) || GLOB_WORD.test(cmd)) return 'command computed at run time';
     return check.peeled(peeled.argv, peeled.replacedTail);
   }
   const prog = baseName(argv[0]);
-  if (prog === 'eval') return check.command(argv.slice(1).join(' '));
+  if (SUBCOMMAND_DISPATCHERS.has(prog)) {
+    const computed = (k: number) => k < argv.length && computes(check.word(k));
+    const slots = subcommandSlots(argv, (k) => shifts(check.word(k)));
+    // gh's verdict is a pair (`pr merge`), but api, browse and search take an operand there
+    if (slots.some((k) => computed(k) || (prog === 'gh' && !GH_OPERAND_SUBCOMMANDS.has(argv[k]!) && computed(k + 1)))) return 'subcommand the shell expands';
+  }
+  if (prog === 'eval') {
+    if (argv.slice(1).some((_, k) => computes(check.word(k + 1)))) return 'eval of a word the shell expands';
+    return check.command(argv.slice(1).join(' '));
+  }
   if (argv[0] === 'source' || argv[0] === '.') return `${prog} runs a script in the shell`;
   if (FOREIGN_SHELLS.has(prog)) return `${prog} script ${UNACCOUNTED}`;
   if (DECLARATIONS.has(argv[0] ?? '')) return declarationHit(argv.slice(1));
@@ -57,6 +76,7 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
       if (script.includes(XARGS_OPERAND)) return stdin;
       // Words after the script become its $0, $1…, so a script reading them runs a command the scan can't see
       if (opts.operandAt < args.length - 1 && POSITIONAL_REF.test(script)) return `${prog} -c script taking its command from its arguments`;
+      if (computes(check.word(1 + opts.operandAt))) return `${prog} -c script the outer shell expands`;
       return check.command(script);
     }
     return !opts.info && !opts.c && (opts.operandAt === undefined || opts.s) ? stdin : undefined;
@@ -132,7 +152,7 @@ type Peeled = { argv: string[]; replacedTail?: true } | { script: string } | { h
 export const XARGS_OPERAND = 'xargs-operand';
 
 // The command under any leading assignments and COMMAND_WRAPPERS, peeled in one pass; undefined when there were none
-function peelWrappers(argv: string[]): Peeled | undefined {
+function peelWrappers(argv: string[], mayShift?: (k: number) => boolean): Peeled | undefined {
   const lead = skipAssignments(argv, 0);
   if (lead.hit) return { hit: lead.hit };
   let i = lead.next;
@@ -170,22 +190,25 @@ function peelWrappers(argv: string[]): Peeled | undefined {
     peeled = true;
   }
   if (!peeled) return undefined;
-  return xargsAt === undefined ? { argv: argv.slice(i) } : xargsCommand(argv.slice(xargsAt), argv.slice(i), replace);
+  const at = i;
+  return xargsAt === undefined
+    ? { argv: argv.slice(i) }
+    : xargsCommand(argv.slice(xargsAt), argv.slice(i), replace, mayShift && ((k) => mayShift(at + k)));
 }
 
 // `tail` is everything after xargs' own options, `cmd` the command left once any wrappers in it are peeled
-function xargsCommand(tail: string[], cmd: string[], replace: string | undefined): Peeled {
+function xargsCommand(tail: string[], cmd: string[], replace: string | undefined, mayShift?: (k: number) => boolean): Peeled {
   if (!cmd.length) return tail.length ? { hit: 'xargs reading the command under its wrappers from stdin' } : { argv: ['echo'] };
   const words = replace === undefined ? [...cmd, XARGS_OPERAND] : cmd.map((w) => w.split(replace).join(XARGS_OPERAND));
   if (feedsOptions(words)) return { hit: 'interpreter options xargs reads from stdin' };
   if (replace !== undefined) {
     const inWord = (w: string, k: number) => w.includes(replace) && (k === 0 || SUBCOMMAND_WORD.test(w));
     if (tail.some(inWord) || inWord(cmd[0]!, 0)) return { hit: 'xargs replace-string inside the command or a subcommand word' };
-    if (subcommandFromInput(words)) return { hit: 'a subcommand xargs reads from stdin' };
+    if (subcommandFromInput(words, mayShift)) return { hit: 'a subcommand xargs reads from stdin' };
     return { argv: [...words, XARGS_OPERAND], replacedTail: true };
   }
   if (SUBCOMMAND_DISPATCHERS.has(baseName(cmd[0]))) {
-    if (subcommandSlots(cmd).includes(cmd.length) || cmd.slice(1).every((w) => w.startsWith('-'))) return { hit: 'a subcommand xargs reads from stdin' };
+    if (subcommandSlots(cmd, mayShift).includes(cmd.length) || cmd.slice(1).every((w) => w.startsWith('-'))) return { hit: 'a subcommand xargs reads from stdin' };
   }
   return { argv: [...cmd, XARGS_OPERAND] };
 }
@@ -262,11 +285,13 @@ function findExecHit(argv: string[], check: WriteCheck): string | undefined {
     // find ends the command at `;`, or at `+` only right after `{}`
     while (end < argv.length && argv[end] !== ';' && !(argv[end] === '+' && argv[end - 1] === '{}')) end++;
     const cmd = argv.slice(i + 1, end);
-    const peeled = peelWrappers(cmd);
+    const at = i + 1;
+    const cmdShift = (k: number) => shifts(check.word(at + k));
+    const peeled = peelWrappers(cmd, cmdShift);
     const run = peeled && 'argv' in peeled ? peeled.argv : cmd;
     const word = run[0];
     if (word !== undefined && fromInput(word)) return 'find running a command taken from its input';
-    if (subcommandFromInput(run)) return 'find running a subcommand taken from its input';
+    if (subcommandFromInput(run, peeled ? undefined : cmdShift)) return 'find running a subcommand taken from its input';
     const hit = cmd.length ? check.argv(cmd, i + 1) : undefined;
     if (hit) return hit;
   }
@@ -298,8 +323,11 @@ const DISPATCHER_OPTS: Record<string, { valued: ReadonlySet<string>; flags: Read
   helm: { valued: new Set(['-n', '--namespace', '--kube-context', '--kubeconfig']), flags: new Set(['--debug']) },
 };
 
-// Every index a dispatcher's subcommand may sit at, following both readings of each unknown option; cmd.length means none is given
-function subcommandSlots(cmd: string[]): number[] {
+// Quoting is lost here, so any expansion or glob syntax may shift
+const textMayShift = (w: string) => /[$`]/.test(w) || GLOB_WORD.test(w);
+
+// Every index a dispatcher's subcommand may sit at, following both readings of each unknown option or shifting word; cmd.length means none is given
+function subcommandSlots(cmd: string[], mayShift = (k: number) => textMayShift(cmd[k]!)): number[] {
   const opts = DISPATCHER_OPTS[baseName(cmd[0])];
   const seen = new Set<number>();
   const slots = new Set<number>();
@@ -311,10 +339,10 @@ function subcommandSlots(cmd: string[]): number[] {
     const w = cmd[i];
     if (w === undefined) slots.add(cmd.length);
     else if (w === '--') slots.add(Math.min(i + 1, cmd.length));
-    // An expansion there may be empty or an option, so the words after it may hold the subcommand too
-    else if (/^[$`]/.test(w)) { slots.add(i); todo.push(i + 1, i + 2); }
+    // An expansion there may be empty, an option or several words, so the words after it may hold the subcommand too
+    else if (mayShift(i)) { slots.add(i); todo.push(i + 1, i + 2); }
     else if (!w.startsWith('-') || w === '-') slots.add(i);
-    else if (opts?.valued.has(w)) todo.push(i + 2);
+    else if (opts?.valued.has(w)) todo.push(i + 1 < cmd.length && mayShift(i + 1) ? i + 1 : i + 2);
     // `--git-dir={}`, `-chdir={}` and `-C{}` carry their value in the word
     else if (opts?.flags.has(w) || /^--?[^=]+=/.test(w) || (w.length > 2 && !w.startsWith('--') && opts?.valued.has(w.slice(0, 2)))) todo.push(i + 1);
     else todo.push(i + 1, i + 2);
@@ -322,8 +350,8 @@ function subcommandSlots(cmd: string[]): number[] {
   return [...slots];
 }
 
-function subcommandFromInput(run: string[]): boolean {
-  return SUBCOMMAND_DISPATCHERS.has(baseName(run[0])) && subcommandSlots(run).some((k) => k < run.length && fromInput(run[k]!));
+function subcommandFromInput(run: string[], mayShift?: (k: number) => boolean): boolean {
+  return SUBCOMMAND_DISPATCHERS.has(baseName(run[0])) && subcommandSlots(run, mayShift).some((k) => k < run.length && fromInput(run[k]!));
 }
 
 // Variables that make node or perl load code before the command runs, or python open a REPL after it

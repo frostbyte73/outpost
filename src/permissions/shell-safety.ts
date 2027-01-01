@@ -21,7 +21,7 @@ function hasUnquotedExpansion(clause: string): boolean {
     if (c === "'") { const e = clause.indexOf("'", i + 1); i = e < 0 ? clause.length : e + 1; continue; }
     if (c === '"') { i = skipDoubleQuoted(clause, i); continue; }
     if (c === '`') return true;
-    if (c === '$' && /[A-Za-z_{(@*]/.test(clause[i + 1] ?? '')) return true;
+    if (c === '$' && /[A-Za-z_{(@*]/.test(clause.slice(i + 1).replace(/^(?:\\\n)+/, '')[0] ?? '')) return true;
     i++;
   }
   return false;
@@ -45,59 +45,68 @@ export interface ClauseWord {
   expands: boolean;
   // Expands to any number of words, zero included
   splat: boolean;
+  // Holds unquoted glob or brace syntax, so the shell may turn it into other words
+  globs: boolean;
 }
 
 const EXPANSION_AT = /^(?:\$[A-Za-z_{(@*0-9!]|`)/;
 const SPLAT_AT = /^\$(?:[@*]|\{[@*]|\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[[@*]\]|[@*]))/;
 // In double quotes `"$*"` and `"${a[*]}"` join into one word
 const QUOTED_SPLAT_AT = /^\$(?:@|\{@|\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[@\]|@))/;
+export const GLOB_WORD = /[*?]|\[[^\]]*\]|\{[^{}]*(?:,|\.\.)[^{}]*\}/;
+// bash drops a backslash-newline before it expands, so `$\<newline>M` is `$M`
+const joinedAfterDollar = (s: string) => s.replace(/^\$(?:\\\n)+/, '$');
 
 export function clauseWords(clause: string, exact = false): ClauseWord[] {
   const body = stripLeadingAssignments(clause);
   const words: ClauseWord[] = [];
   let cur = '';
+  // The word's unquoted characters, with each quoted or escaped one masked, for spotting glob syntax
+  let skel = '';
   let started = false;
-  const none = () => ({ lead: false, unquoted: false, expands: false, splat: false });
+  const none = () => ({ lead: false, unquoted: false, expands: false, splat: false, globs: false });
   let flags = none();
-  let plain = true;
-  // The word right after a bare `<` is the file it reads from, which no program sees as an argument
-  let afterInput = false;
   let i = 0;
-  const reset = () => { cur = ''; started = false; plain = true; flags = none(); };
+  const reset = () => { cur = ''; skel = ''; started = false; flags = none(); };
   const flush = () => {
     if (!started) return;
-    words.push(afterInput ? { text: cur, ...none() } : { text: cur, ...flags });
-    afterInput = plain && cur === '<';
+    words.push({ text: cur, ...flags, globs: GLOB_WORD.test(skel) });
     reset();
+  };
+  // Drops a redirect, operator and target, from the words no program sees
+  const skipRedirect = (opLen: number) => {
+    // Only bare unquoted digits (`2>`) are an fd; a quoted `'2'`, or digits before `&>` (bash ends the word at `&`), are an operand
+    if (started && body[i] !== '&' && skel === cur && /^\d+$/.test(cur)) reset();
+    flush();
+    i += opLen;
+    while (i < body.length && (body[i] === ' ' || body[i] === '\t' || (body[i] === '\\' && body[i + 1] === '\n'))) i += body[i] === '\\' ? 2 : 1;
+    i += readWordAt(body, i).length;
   };
   while (i < body.length) {
     const c = body.charAt(i);
     if (c === '\\' && body[i + 1] === '\n') { i += 2; continue; }
     if (/\s/.test(c)) { flush(); i++; continue; }
     const redir = matchRedirect(body, i);
-    if (redir) {
-      // The fd digits of `2>` were accumulated as a word; they are not an operand.
-      if (started && /^\d+$/.test(cur)) reset();
-      flush();
-      afterInput = false;
-      i += redir.len;
-      while (i < body.length && (body[i] === ' ' || body[i] === '\t')) i++;
-      i += readWordAt(body, i).length;
+    if (redir) { skipRedirect(redir.len); continue; }
+    // bash reads an unquoted `<` as an input redirect even mid-word; a word that already expands fails closed and may hide it inside `$(…)`
+    if (c === '<' && body[i + 1] !== '(' && !flags.expands) {
+      skipRedirect(/^(?:<<<|<<-|<<|<>|<&|<)/.exec(body.slice(i))![0].length);
       continue;
     }
-    if (c === '\\' && i + 1 < body.length) { cur += body[i + 1]; started = true; plain = false; i += 2; continue; }
+    if (c === '\\' && i + 1 < body.length) { cur += body[i + 1]; skel += '\0'; started = true; i += 2; continue; }
     if (c === "'") {
       const e = body.indexOf("'", i + 1);
       cur += e < 0 ? body.slice(i + 1) : body.slice(i + 1, e);
-      started = true; plain = false; i = e < 0 ? body.length : e + 1; continue;
+      skel += '\0';
+      started = true; i = e < 0 ? body.length : e + 1; continue;
     }
     if (c === '"') {
       const end = skipDoubleQuoted(body, i);
       const inner = body.slice(i + 1, Math.max(i + 1, end - 1));
-      plain = false;
+      skel += '\0';
       for (let k = 0; k < inner.length; k++) {
         if (inner[k] === '\\') { k++; continue; }
-        const rest = inner.slice(k);
+        const rest = joinedAfterDollar(inner.slice(k));
         if (!EXPANSION_AT.test(rest)) continue;
         flags.expands = true;
         // bash drops a backslash-newline, so an expansion after one still leads the word
@@ -108,16 +117,17 @@ export function clauseWords(clause: string, exact = false): ClauseWord[] {
       cur += exact ? inner.replace(/\\([$`"\\\n])/g, (_, c: string) => (c === '\n' ? '' : c)) : inner.replace(/\\(.)/g, '$1');
       started = true; i = end; continue;
     }
-    if ((c === '$' || c === '`') && EXPANSION_AT.test(body.slice(i))) {
+    const ahead = joinedAfterDollar(body.slice(i));
+    if ((c === '$' || c === '`') && EXPANSION_AT.test(ahead)) {
       flags.unquoted = true;
       flags.expands = true;
       if (cur === '') flags.lead = true;
-      if (SPLAT_AT.test(body.slice(i))) flags.splat = true;
-    } else if (c === '$' && /['"]/.test(body[i + 1] ?? '')) {
+      if (SPLAT_AT.test(ahead)) flags.splat = true;
+    } else if (c === '$' && /['"]/.test(ahead[1] ?? '')) {
       // The text keeps a `$` bash drops, so `--$'method'=DELETE` would not read as the option it is
       flags.lead = true;
     }
-    cur += c; started = true; i++;
+    cur += c; skel += c; started = true; i++;
   }
   flush();
   return words;
