@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { openScratchDb } from '../../src/db/store.js';
-import { createDecisionIntake, planRefs, sequenceRefusal } from '../../src/decisions/intake.js';
+import { anyOf, canonical } from '../../src/decisions/check.js';
+import { createDecisionIntake, planRefs, sequenceRefusal, type Refs, type Revised } from '../../src/decisions/intake.js';
+import { mapResolver, mapUntouched } from '../../src/decisions/refs.js';
 import { DecisionStore, type DraftKey } from '../../src/decisions/store.js';
 import { answering } from '../../src/decisions/drafts.js';
 
@@ -74,5 +76,84 @@ describe('decision intake', () => {
     intake.handBack(key, 'decide it again');
 
     expect(store.current(key)!.items.map((i) => i.state)).toEqual(['reopened', 'reopened']);
+  });
+
+  // A map: ref hashes the op that made its entity, then the entity itself once no op touches it; only a stored hash bridges the two
+  describe('a resent map: decision', () => {
+    const key: DraftKey = { jobId: 'j', stepId: 's', draftKind: 'author_draft', draftRef: 'author-draft' };
+    const decision = (id: string, ref: string) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: [ref], noAlternative: 'only one' });
+    const d = decision('d', 'map:E');
+    const k = decision('k', 'map:F');
+    const mapRefs = (ops: unknown[], e: Record<string, unknown>): Refs => ({
+      resolve: anyOf(mapResolver(ops, {}, undefined), (r) => (r === 'map:E' ? canonical(e) : r === 'map:F' ? canonical({ id: 'F' }) : undefined)),
+      carried: { decisions: [], unchanged: mapUntouched(ops, {}) },
+    });
+    // Each submit revises the draft the last one landed, as submitAuthorDraft does
+    const setup = () => {
+      const store = new DecisionStore(openScratchDb());
+      const intake = createDecisionIntake({ store, decisionOf: () => undefined });
+      let session = 'sess-a';
+      let draft: Revised | undefined;
+      const land = () => { draft = { version: (draft?.version ?? 0) + 1, session }; };
+      const retry = (next: string) => { session = next; draft = undefined; };
+      const submit = (decisions: unknown[], ops: unknown[], e: Record<string, unknown>, stage = false) => {
+        const taken = intake.take({ action: 'project.plan', key, args: { decisions, stage }, refs: () => mapRefs(ops, e), ...(draft ? { revised: draft } : {}) })!;
+        land();
+        return intake.save(taken, draft!.version, { session }).sequence;
+      };
+      const item = (id: string) => store.current(key)!.items.find((i) => i.authorId === id)!;
+      const created = submit([d, k], [{ id: 'E', name: 'e' }, { id: 'F' }], { id: 'E', name: 'e' });
+      store.acceptAll(created.id, 'test');
+      return { submit, land, retry, item, createdHash: item('d').refs[0]!.hash };
+    };
+
+    it('stays accepted across a resend whose ops leave its entity alone', () => {
+      const { submit, item, createdHash } = setup();
+
+      submit([d, k], [{ id: 'F', name: 'f' }], { id: 'E', name: 'e' });
+
+      expect(item('d').state).toBe('accepted');
+      expect(item('d').refs[0]!.hash).toBe(createdHash);
+    });
+
+    it('reopens with the fresh passage when re-added after a drop that changed its entity', () => {
+      const { submit, item } = setup();
+      submit([k], [{ id: 'E', name: 'e2' }], { id: 'E', name: 'e2' });
+
+      submit([d, k], [{ id: 'F', name: 'f' }], { id: 'E', name: 'e2' });
+
+      expect(item('d').state).toBe('open');
+      expect(item('d').refs[0]!.text).toBe(canonical({ id: 'E', name: 'e2' }));
+    });
+
+    it('reopens on a full resend after a stage save changed its entity', () => {
+      const { submit, item } = setup();
+      submit([k], [{ id: 'E', name: 'e2' }], { id: 'E', name: 'e2' }, true);
+
+      submit([d, k], [{ id: 'F', name: 'f' }], { id: 'E', name: 'e2' });
+
+      expect(item('d').state).toBe('reopened');
+      expect(item('d').stateReason).toBe('Changed without notice');
+    });
+
+    it('reopens when a draft that changed its entity landed with no decisions', () => {
+      const { submit, land, item } = setup();
+      land();
+
+      submit([d, k], [{ id: 'F', name: 'f' }], { id: 'E', name: 'e2' });
+
+      expect(item('d').state).toBe('reopened');
+    });
+
+    // The new attempt's draft 1 matches the old attempt's last saved draftVersion, so only the session tells them apart
+    it('reopens after a Retry whose draft changed its entity with no decisions', () => {
+      const { submit, land, retry, item } = setup();
+      retry('sess-b');
+      land();
+
+      submit([d, k], [{ id: 'F', name: 'f' }], { id: 'E', name: 'e2' });
+
+      expect(item('d').state).toBe('reopened');
+    });
   });
 });

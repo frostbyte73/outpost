@@ -34,14 +34,30 @@ export const writeRefs = (calls: PinnedCall[]): Refs => ({ resolve: anyOf(callRe
 export const authorRefs = (files: DraftFile[]): Refs => ({ resolve: fileResolver(files) });
 
 // A project draft resolves against applyProjectDraft's output; extraFiles (the step's base) fill in paths the draft didn't write
-export function projectRefs(d: { files: DraftFile[]; ops: unknown[]; ids: Record<string, string>; mapPath: string }, extraFiles: DraftFile[] = []): Refs {
+// mapCarried: the revised draft carried map.json, so only this delta's ops change the map; otherwise it is the base's, re-read every submit
+export function projectRefs(
+  d: { files: DraftFile[]; ops: unknown[]; ids: Record<string, string>; mapPath: string; mapCarried?: boolean }, extraFiles: DraftFile[] = [],
+): Refs {
   const files = [...d.files, ...extraFiles.filter((f) => !d.files.some((g) => g.path === f.path))];
   const mapText = files.find((f) => f.path === d.mapPath)?.content;
   const parsed = mapText === undefined ? undefined : parseMap(mapText);
   return {
     resolve: anyOf(fileResolver(files), mapResolver(d.ops, d.ids, parsed && 'map' in parsed ? parsed.map : undefined), mockupResolver(files)),
-    carried: { decisions: [], unchanged: mapUntouched(d.ops, d.ids) },
+    carried: { decisions: [], ...(d.mapCarried ? { unchanged: mapUntouched(d.ops, d.ids) } : {}) },
   };
+}
+
+// The draft a submit revises, and the session submitting it
+export interface Revised { version: number; session: string }
+
+// The open sequence's refs for each decision its last save re-checked, when that save was the revised draft's:
+// a draft that landed with no decisions, or an earlier attempt's, changed the map unseen
+function withResent(refs: Refs, cur: SequenceWithItems | undefined, revised: Revised): Carried | undefined {
+  if (!refs.carried?.unchanged || !cur || cur.resolvedAt !== undefined || cur.stage) return refs.carried;
+  const last = cur.versionEvents.at(-1);
+  if (last?.draftVersion !== revised.version || last.session !== revised.session) return refs.carried;
+  const byId = new Map(cur.items.filter((i) => i.state !== 'dropped').map((i) => [i.authorId, i.refs]));
+  return { ...refs.carried, resent: (id) => byId.get(id) };
 }
 
 export interface DecisionArgs { decisions?: unknown; changed?: unknown; reworded?: unknown; stage?: unknown }
@@ -71,11 +87,15 @@ function revise(store: DecisionStore, cur: SequenceWithItems, t: Taken, retried:
 }
 
 export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (action: string) => 'sequence' | undefined }) {
+  const carriedFor = (p: { key: DraftKey; carried?: Carried; fresh?: boolean; revised?: Revised }, refs: Refs) =>
+    p.carried ?? (p.fresh || !p.revised ? refs.carried : withResent(refs, deps.store.current(p.key), p.revised));
   return {
     // Throws the refusal the authoring session reads; stores nothing
     // fresh: the draft starts a new sequence, so the open one's items aren't carried over
-    take(p: { action: string; key: DraftKey; args: DecisionArgs; refs: () => Refs; carried?: Carried; hooks?: WriteHooks; fresh?: boolean }):
-      Taken | undefined {
+    // revised: the draft this one revises; without it no stored hash is kept
+    take(p: {
+      action: string; key: DraftKey; args: DecisionArgs; refs: () => Refs; carried?: Carried; hooks?: WriteHooks; fresh?: boolean; revised?: Revised;
+    }): Taken | undefined {
       const sent = sentDecisions(p.args.decisions);
       const stage = p.args.stage === true;
       if (sent === undefined) {
@@ -85,7 +105,7 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
         const made = p.hooks?.fallback(cur && cur.resolvedAt === undefined ? cur.items : []);
         if (made === undefined) return undefined;
         const refs = p.refs();
-        const checked = checkDecisionsOrThrow(made.decisions, refs.resolve, p.carried ?? refs.carried, limitsFor(p.action));
+        const checked = checkDecisionsOrThrow(made.decisions, refs.resolve, carriedFor(p, refs), limitsFor(p.action));
         // A server-made list isn't the author's to shorten
         return {
           key: p.key, action: p.action, stage: false, checked: { ...checked, warnings: [] },
@@ -93,17 +113,17 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
         };
       }
       const refs = p.refs();
-      const checked = checkDecisionsOrThrow(sent, refs.resolve, p.carried ?? refs.carried, limitsFor(p.action));
+      const checked = checkDecisionsOrThrow(sent, refs.resolve, carriedFor(p, refs), limitsFor(p.action));
       p.hooks?.check(checked);
       return { key: p.key, action: p.action, stage, checked, named: namedOrThrow(p.args, checked.sent) };
     },
     // auto: why the daemon already approved the draft, which leaves nothing for the user to decide
-    save(t: Taken, draftVersion?: number, opts: { retried?: boolean; planTarget?: PlanTarget; auto?: string } = {}):
+    save(t: Taken, draftVersion?: number, opts: { retried?: boolean; planTarget?: PlanTarget; auto?: string; session?: string } = {}):
       { sequence: SequenceWithItems; warnings: string[] } {
       const cur = deps.store.current(t.key);
       const revised = cur && cur.resolvedAt === undefined ? revise(deps.store, cur, t, !!opts.retried) : { items: t.checked.items, dropped: [] };
       let sequence = deps.store.save({
-        ...t.key, action: t.action, ...(draftVersion !== undefined ? { draftVersion } : {}),
+        ...t.key, action: t.action, ...(draftVersion !== undefined ? { draftVersion } : {}), ...(opts.session ? { session: opts.session } : {}),
         ...(opts.planTarget ? { planTarget: opts.planTarget } : {}), stage: t.stage, items: revised.items, dropped: revised.dropped,
       });
       if (opts.auto !== undefined) {

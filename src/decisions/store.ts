@@ -14,7 +14,8 @@ export type MessageRole = 'you' | 'author' | 'system';
 
 export interface DraftKey { jobId: string; stepId?: string; draftKind: DraftKind; draftRef: string }
 
-export interface VersionEvent { version: number; at: number; draftVersion?: number }
+// session: the authoring session that saved it, which a Retry replaces
+export interface VersionEvent { version: number; at: number; draftVersion?: number; session?: string }
 
 // The plan a plan sequence decides: the posted plan or a pending amendment, by when it was posted
 export interface PlanTarget { kind: 'initial' | 'reconciliation'; at: number }
@@ -127,7 +128,9 @@ export class DecisionStore {
 
   // A resubmit revises the newest unresolved sequence for the draft; items it omits stay as they were unless listed in dropped
   save(
-    input: DraftKey & { action?: string; draftVersion?: number; stage?: boolean; planTarget?: PlanTarget; items: SavedItem[]; dropped?: string[] },
+    input: DraftKey & {
+      action?: string; draftVersion?: number; session?: string; stage?: boolean; planTarget?: PlanTarget; items: SavedItem[]; dropped?: string[];
+    },
     now = Date.now(),
   ): SequenceWithItems {
     const draftVersion = input.draftVersion ?? null;
@@ -145,12 +148,12 @@ export class DecisionStore {
              plan_target, action)
            VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
           [seqId, input.jobId, input.stepId ?? null, input.draftKind, input.draftRef, draftVersion, stage, now,
-            JSON.stringify([event(1, now, draftVersion)]), planTarget, input.action ?? null],
+            JSON.stringify([event(1, now, draftVersion, input.session)]), planTarget, input.action ?? null],
         );
       } else {
         seqId = String(cur.id);
         version = Number(cur.version) + 1;
-        const events = [...JSON.parse(String(cur.version_events)) as VersionEvent[], event(version, now, draftVersion)];
+        const events = [...JSON.parse(String(cur.version_events)) as VersionEvent[], event(version, now, draftVersion, input.session)];
         tx.run(
           `UPDATE decision_sequence SET version = ?, draft_version = ?, stage = ?, version_events = ?, plan_target = COALESCE(?, plan_target),
              action = COALESCE(?, action) WHERE id = ?`,
@@ -613,8 +616,8 @@ function undoLast(tx: OutpostDb, itemId: string, id: string, cur: ItemNow, by: D
     [String(last?.prior_state ?? 'open'), last?.prior_reason ?? null, itemId]);
 }
 
-const event = (version: number, at: number, draftVersion: number | null): VersionEvent =>
-  draftVersion === null ? { version, at } : { version, at, draftVersion };
+const event = (version: number, at: number, draftVersion: number | null, session?: string): VersionEvent =>
+  ({ version, at, ...(draftVersion === null ? {} : { draftVersion }), ...(session === undefined ? {} : { session }) });
 
 function upsertItem(tx: OutpostDb, sequenceId: string, version: number, item: SavedItem, now: number): void {
   const authored = [

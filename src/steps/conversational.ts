@@ -188,14 +188,17 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
     const base = await host.projectBase(jobId, stepId, target.slug);
     const fresh = host.step(jobId, stepId);
     if (fresh?.type !== 'action' || fresh.authorDraft?.version !== revising) throw new Error('another draft landed while this one was applied — resubmit against it');
-    const r = buildProjectDraft(spec, fresh, base, sub, draftToRevise(fresh));
+    const previous = draftToRevise(fresh);
+    const r = buildProjectDraft(spec, fresh, base, sub, previous);
     output = JSON.stringify(r.output);
     files = r.output.files;
     receipt = { warnings: r.output.warnings, ids: r.ids, files: files.map((f) => f.path) };
     // The base is keyed inside the project folder; the draft's files carry the full path
     const prefix = folderPrefix(target.slug);
     const baseFiles = [...base.base].map(([path, content]) => ({ path: prefix + path, content }));
-    refs = () => projectRefs({ files: r.output.files, ops: Array.isArray(sub.ops) ? sub.ops : [], ids: r.ids, mapPath: `${prefix}map.json` }, baseFiles);
+    const mapPath = `${prefix}map.json`;
+    const mapCarried = !!previous?.files.some((f) => f.path === mapPath);
+    refs = () => projectRefs({ files: r.output.files, ops: Array.isArray(sub.ops) ? sub.ops : [], ids: r.ids, mapPath, mapCarried }, baseFiles);
   } else {
     const parsed = parseAuthorDraft(step.action, sub.output);
     if (typeof parsed === 'string') throw new Error(parsed);
@@ -207,7 +210,8 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
   const diagram = await draftDiagramRefusal(files);
   if (diagram) throw new Error(diagram);
   // Before the mutation, so a refused draft leaves the previous version current
-  const taken = host.decisions?.take({ action: step.action, key: authorKey(jobId, stepId), args: sub, refs });
+  const revised = step.authorDraft && submitter ? { version: step.authorDraft.version, session: submitter } : undefined;
+  const taken = host.decisions?.take({ action: step.action, key: authorKey(jobId, stepId), args: sub, refs, ...(revised ? { revised } : {}) });
   let version = 0;
   let superseded = false;
   host.mutateStep(jobId, stepId, (s) => {
@@ -223,7 +227,7 @@ export async function submitAuthorDraft(host: ConversationalHost, jobId: string,
   if (superseded) throw new Error(spec ? 'another draft landed while this one was applied — resubmit against it' : 'this session no longer runs the step');
   if (!version) throw new Error('the step has already settled');
   // Version 1 had no draft before it: a Retry clears authorDraft but leaves the author sequence open
-  const decisionWarnings = taken ? host.decisions!.save(taken, version, { retried: version === 1 }).warnings : [];
+  const decisionWarnings = taken ? host.decisions!.save(taken, version, { retried: version === 1, ...(submitter ? { session: submitter } : {}) }).warnings : [];
   return { version, ...receipt, ...(decisionWarnings.length ? { decisionWarnings } : {}) };
 }
 

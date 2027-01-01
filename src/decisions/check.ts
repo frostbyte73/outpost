@@ -58,8 +58,13 @@ const cap = (s: string) => {
 // An earlier stage's decision as the author sent it, with the refs it was accepted on
 export interface CarriedDecision { decision: unknown; refs: CheckedDecision['refs'] }
 
-// unchanged: a ref this submit leaves as it was, so a carried decision keeps that ref's stored hash
-export interface Carried { decisions: CarriedDecision[]; unchanged?: (ref: string) => boolean }
+// unchanged: a ref this submit leaves as it was, so a carried or resent decision keeps that ref's stored hash
+// resent: a resent decision's refs as the previous version checked them; not in decisions, which would keep omitted ones and move positions
+export interface Carried {
+  decisions: CarriedDecision[];
+  unchanged?: (ref: string) => boolean;
+  resent?: (id: string) => CheckedDecision['refs'] | undefined;
+}
 
 export interface Checked { items: CheckedDecision[]; sent: CheckedDecision[]; warnings: string[] }
 
@@ -95,16 +100,17 @@ export function checkDecisions(raw: unknown, resolve: Resolve, carried: Carried 
     if (!Array.isArray(refs) || refs.length < 1 || refs.length > 8 || !refs.every((x) => typeof x === 'string')) {
       return { error: `${at}: refs must list 1-8 refs.` };
     }
+    const prior = stored ?? (resent ? carried.resent?.(id) : undefined);
     const hashed: CheckedDecision['refs'] = [];
     for (const ref of refs as string[]) {
-      const kept = stored && carried.unchanged?.(ref) ? stored.find((s) => s.ref === ref) : undefined;
+      const got = resolve(ref);
+      if (got === undefined) return { error: `${at}: \`${ref}\` doesn't resolve in this draft.` };
+      if (typeof got !== 'string' && 'miss' in got) return { error: `${at}: ${got.miss}` };
+      const kept = prior && carried.unchanged?.(ref) ? prior.find((s) => s.ref === ref) : undefined;
       if (kept && (hashed.length > 0 || kept.text !== undefined)) {
         hashed.push(hashed.length === 0 ? kept : { ref, hash: kept.hash, ...located(kept) });
         continue;
       }
-      const got = resolve(ref);
-      if (got === undefined) return { error: `${at}: \`${ref}\` doesn't resolve in this draft.` };
-      if (typeof got !== 'string' && 'miss' in got) return { error: `${at}: ${got.miss}` };
       const text = typeof got === 'string' ? got : got.text;
       hashed.push({
         ref, hash: sha256(text), ...(typeof got === 'string' ? {} : located(got)),
