@@ -9,9 +9,10 @@ export type CodeLang = Lang | 'shell';
 // What the caller's classifier says about a command found inside a wrapper or inline code
 export interface WriteCheck {
   command(script: string): string | undefined;
-  argv(argv: string[]): string | undefined;
-  // A command reached by peeling wrappers, which costs no nesting level
-  peeled(argv: string[]): string | undefined;
+  // `at` is where the words start in the argv being checked, or 'literal' for an exec list no shell expands
+  argv(argv: string[], at?: number | 'literal'): string | undefined;
+  // A command reached by peeling wrappers, which costs no nesting level; `replacedTail` marks xargs -I's stand-in last word
+  peeled(argv: string[], replacedTail?: boolean): string | undefined;
   // False when inline interpreter code is left to another reading of the same clause
   code: boolean;
 }
@@ -38,7 +39,7 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
     if ('hit' in peeled) return peeled.hit;
     if ('script' in peeled) return check.command(peeled.script);
     if (COMPUTED_WORD.test(peeled.argv[0] ?? '')) return 'command computed at run time';
-    return check.peeled(peeled.argv);
+    return check.peeled(peeled.argv, peeled.replacedTail);
   }
   const prog = baseName(argv[0]);
   if (prog === 'eval') return check.command(argv.slice(1).join(' '));
@@ -124,11 +125,11 @@ function timeitProgram(words: readonly string[]): string {
   return [...setup, ...words.slice(i)].join('\n');
 }
 
-type Peeled = { argv: string[] } | { script: string } | { hit: string };
+type Peeled = { argv: string[]; replacedTail?: true } | { script: string } | { hit: string };
 
 // xargs runs its command with operands read from stdin, so the peeled command gets one standing in for them,
 // and a replace-string (-I/-i/--replace) in the command becomes the same stand-in
-const XARGS_OPERAND = 'xargs-operand';
+export const XARGS_OPERAND = 'xargs-operand';
 
 // The command under any leading assignments and COMMAND_WRAPPERS, peeled in one pass; undefined when there were none
 function peelWrappers(argv: string[]): Peeled | undefined {
@@ -148,7 +149,9 @@ function peelWrappers(argv: string[]): Peeled | undefined {
     if ('split' in w) {
       if (xargsAt !== undefined) return { hit: 'env -S under xargs taking its command from stdin' };
       // env -S reads `#` comments, `\_`-style escapes and `${VAR}` expansions the shell doesn't
-      if (/[#\\$]/.test(w.split)) return { hit: `env -S string ${UNACCOUNTED}` };
+      if (/[#\\$`]/.test(w.split)) return { hit: `env -S string ${UNACCOUNTED}` };
+      // shellQuote would turn a word the shell already expanded back into a literal, quoted or split
+      if (argv.slice(w.next).some((x) => /[$`]/.test(x))) return { hit: 'env -S with an expanded word after its string' };
       // env -S splits its string into env's own arguments, options included
       return { script: ['env', w.split, ...argv.slice(w.next).map(shellQuote)].join(' ') };
     }
@@ -178,10 +181,11 @@ function xargsCommand(tail: string[], cmd: string[], replace: string | undefined
   if (replace !== undefined) {
     const inWord = (w: string, k: number) => w.includes(replace) && (k === 0 || SUBCOMMAND_WORD.test(w));
     if (tail.some(inWord) || inWord(cmd[0]!, 0)) return { hit: 'xargs replace-string inside the command or a subcommand word' };
-    return { argv: [...cmd.map((w) => w.split(replace).join(XARGS_OPERAND)), XARGS_OPERAND] };
+    if (subcommandFromInput(words)) return { hit: 'a subcommand xargs reads from stdin' };
+    return { argv: [...words, XARGS_OPERAND], replacedTail: true };
   }
-  if (SUBCOMMAND_DISPATCHERS.has(baseName(cmd[0])) && cmd.slice(1).every((w) => w.startsWith('-'))) {
-    return { hit: 'a subcommand xargs reads from stdin' };
+  if (SUBCOMMAND_DISPATCHERS.has(baseName(cmd[0]))) {
+    if (subcommandSlots(cmd).includes(cmd.length) || cmd.slice(1).every((w) => w.startsWith('-'))) return { hit: 'a subcommand xargs reads from stdin' };
   }
   return { argv: [...cmd, XARGS_OPERAND] };
 }
@@ -259,12 +263,67 @@ function findExecHit(argv: string[], check: WriteCheck): string | undefined {
     while (end < argv.length && argv[end] !== ';' && !(argv[end] === '+' && argv[end - 1] === '{}')) end++;
     const cmd = argv.slice(i + 1, end);
     const peeled = peelWrappers(cmd);
-    const word = peeled && 'argv' in peeled ? peeled.argv[0] : cmd[0];
-    if (word !== undefined && (word.includes('{}') || word.includes(XARGS_OPERAND))) return 'find running a command taken from its input';
-    const hit = cmd.length ? check.argv(cmd) : undefined;
+    const run = peeled && 'argv' in peeled ? peeled.argv : cmd;
+    const word = run[0];
+    if (word !== undefined && fromInput(word)) return 'find running a command taken from its input';
+    if (subcommandFromInput(run)) return 'find running a subcommand taken from its input';
+    const hit = cmd.length ? check.argv(cmd, i + 1) : undefined;
     if (hit) return hit;
   }
   return undefined;
+}
+
+function fromInput(word: string): boolean {
+  return word.includes('{}') || word.includes(XARGS_OPERAND);
+}
+
+// A dispatcher's global options, split by whether they take the next word; any other option may or may not
+const DISPATCHER_OPTS: Record<string, { valued: ReadonlySet<string>; flags: ReadonlySet<string> }> = {
+  git: {
+    valued: new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']),
+    flags: new Set(['--no-pager', '-p', '--paginate', '-P', '--bare', '--no-replace-objects', '--literal-pathspecs',
+      '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs', '--no-optional-locks', '--no-advice']),
+  },
+  npm: { valued: new Set(['--prefix', '--userconfig', '--cache', '--registry', '-w', '--workspace']), flags: new Set(['-g', '--global', '-s', '--silent', '-q', '--quiet', '--json', '--no-color']) },
+  yarn: { valued: new Set(['--cwd']), flags: new Set(['-s', '--silent', '--verbose']) },
+  pnpm: { valued: new Set(['-C', '--dir', '--filter', '-F']), flags: new Set(['-r', '--recursive', '-s', '--silent', '-w', '--workspace-root']) },
+  docker: {
+    valued: new Set(['-H', '--host', '-c', '--context', '--config', '-l', '--log-level', '--tlscert', '--tlskey', '--tlscacert']),
+    flags: new Set(['-D', '--debug', '--tls', '--tlsverify']),
+  },
+  kubectl: {
+    valued: new Set(['-n', '--namespace', '--context', '--kubeconfig', '-s', '--server', '--cluster', '--user', '--as', '--request-timeout', '-v']),
+    flags: new Set(['--insecure-skip-tls-verify']),
+  },
+  helm: { valued: new Set(['-n', '--namespace', '--kube-context', '--kubeconfig']), flags: new Set(['--debug']) },
+};
+
+// Every index a dispatcher's subcommand may sit at, following both readings of each unknown option; cmd.length means none is given
+function subcommandSlots(cmd: string[]): number[] {
+  const opts = DISPATCHER_OPTS[baseName(cmd[0])];
+  const seen = new Set<number>();
+  const slots = new Set<number>();
+  const todo = [1];
+  while (todo.length) {
+    const i = todo.pop()!;
+    if (seen.has(i)) continue;
+    seen.add(i);
+    const w = cmd[i];
+    if (w === undefined) slots.add(cmd.length);
+    else if (w === '--') slots.add(Math.min(i + 1, cmd.length));
+    // An expansion there may be empty or an option, so the words after it may hold the subcommand too
+    else if (/^[$`]/.test(w)) { slots.add(i); todo.push(i + 1, i + 2); }
+    else if (!w.startsWith('-') || w === '-') slots.add(i);
+    else if (opts?.valued.has(w)) todo.push(i + 2);
+    // `--git-dir={}`, `-chdir={}` and `-C{}` carry their value in the word
+    else if (opts?.flags.has(w) || /^--?[^=]+=/.test(w) || (w.length > 2 && !w.startsWith('--') && opts?.valued.has(w.slice(0, 2)))) todo.push(i + 1);
+    else todo.push(i + 1, i + 2);
+  }
+  return [...slots];
+}
+
+function subcommandFromInput(run: string[]): boolean {
+  return SUBCOMMAND_DISPATCHERS.has(baseName(run[0])) && subcommandSlots(run).some((k) => k < run.length && fromInput(run[k]!));
 }
 
 // Variables that make node or perl load code before the command runs, or python open a REPL after it
@@ -477,11 +536,48 @@ function sinkExternal(code: string, at: number, form: Sink['form'], lang: CodeLa
   const isEval = /\beval\b/.test(call) || (lang === 'python' && /^exec\b/.test(call));
   if (isEval) return first.kind === 'string' ? scanCode(first.value[0]!, lang, check) : `${lang} eval of a computed value`;
   if (form === 'shell' && (lang === 'ruby' || lang === 'perl')) return listFormExternal(code, first, lang, call, check);
-  if (form === 'shell') return first.kind === 'string' ? check.command(first.value[0]!) : check.argv(first.value);
-  if (first.kind === 'list') return check.argv(first.value);
+  const rest = callRest(code, first.end);
+  // Any shell mention that isn't a whole false literal, or options the scan can't read, may hand the list to /bin/sh
+  const mentions = rest.match(/\bshell\b/g)?.length ?? 0;
+  const disabled = rest.match(/\bshell['"]?\s*[=:]\s*(?:False|false)\s*(?=[,)}])/g)?.length ?? 0;
+  const viaShell = mentions > disabled || /\*\*|\.\.\./.test(rest) || /\]\s*,\s*[A-Za-z_$][\w$]*\s*[,)]/.test(rest);
+  const list = (words: string[]) => {
+    if (!viaShell || !words.length) return check.argv(words, 'literal');
+    // A shell runs python's first element as its script, the rest becoming $0, $1… unexpanded; node's words it joins
+    if (lang === 'python') return check.command(words[0]!) ?? check.argv(words, 'literal');
+    return check.command(words.join(' ')) ?? check.argv(words);
+  };
+  if (form === 'shell') return first.kind === 'string' ? check.command(first.value[0]!) : list(first.value);
+  if (first.kind === 'list') return list(first.value);
   const second = code[skipWs(code, first.end)] === ',' ? readArg(code, skipWs(code, first.end) + 1, lang) : undefined;
   if (code[skipWs(code, first.end)] === ',' && (!second || second.kind !== 'list')) return `${lang} ${call.trim()} with computed arguments`;
-  return check.argv([first.value[0]!, ...(second ? second.value.slice(lang === 'python' ? 1 : 0) : [])]);
+  return list([first.value[0]!, ...(second ? second.value.slice(lang === 'python' ? 1 : 0) : [])]);
+}
+
+// The call's own options up to its closing paren, so a later call can't speak for this one; all of the code when unbalanced
+function callRest(code: string, from: number): string {
+  let depth = 1;
+  let out = '';
+  for (let i = from; i < code.length; i++) {
+    const c = code[i]!;
+    // A comment, regex, template or triple quote may hold a `)` this can't place
+    if ('#/`'.includes(c) || ((c === '"' || c === "'") && code.startsWith(c.repeat(3), i))) return code.slice(from);
+    if (c === '\\') { out += code.slice(i, i + 2); i++; continue; }
+    if (c === '"' || c === "'") {
+      let j = i + 1;
+      while (j < code.length && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
+      if (j >= code.length) return code.slice(from);
+      // node's string+list form puts its argv list's own strings here; only a `'shell'` key is an option
+      const body = code.slice(i + 1, j);
+      out += c + (body === 'shell' ? body : '') + c;
+      i = j;
+      continue;
+    }
+    out += c;
+    if ('([{'.includes(c)) depth++;
+    else if (')]}'.includes(c) && --depth === 0) return out;
+  }
+  return code.slice(from);
 }
 
 // A trailing Ruby keyword, hash-rocket or block argument (`exception: true`, `&:read`) names no command
@@ -497,9 +593,9 @@ function listFormExternal(code: string, first: Arg, lang: CodeLang, call: string
     args.push(next);
     end = skipWs(code, next.end);
   }
-  const own = first.kind === 'string' ? check.command(first.value[0]!) : check.argv(first.value);
+  const own = first.kind === 'string' ? check.command(first.value[0]!) : check.argv(first.value, 'literal');
   if (own || args.length === 1) return own;
-  return check.argv([first.value[0]!, ...args.slice(1).flatMap((a) => a.value)]);
+  return check.argv([first.value[0]!, ...args.slice(1).flatMap((a) => a.value)], 'literal');
 }
 
 interface Arg { kind: 'string' | 'list'; value: string[]; end: number }

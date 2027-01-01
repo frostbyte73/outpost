@@ -4,8 +4,8 @@
 // reviewable by a human reading this file, not inferred at runtime.
 
 import { splitShellClauses } from './shell-split.js';
-import { clauseArgv } from './shell-safety.js';
-import { COMPUTED_WORD, FIND_EXEC, hiddenExternal, leadingAssignments, type WriteCheck } from './inline-code.js';
+import { clauseArgv, clauseWords, type ClauseWord } from './shell-safety.js';
+import { COMPUTED_WORD, FIND_EXEC, XARGS_OPERAND, hiddenExternal, leadingAssignments, type WriteCheck } from './inline-code.js';
 import { COMMAND_WRAPPERS, FOREIGN_SHELLS, SHELLS, langOf } from './command-opts.js';
 import { canonicalToolName, isMcpTool, legacyMcpSpelling } from '../runtime/tools.js';
 
@@ -320,7 +320,7 @@ const GH_WRITE_SUBCOMMAND_PAIRS: ReadonlySet<string> = new Set([
   'secret set', 'workflow run', 'cache delete',
 ]);
 
-function classifyGh(toks: string[], text: string, argv: string[]): ToolVerdict {
+function classifyGh(toks: string[], text: string, argv: string[], info?: readonly WordInfo[]): ToolVerdict {
   const sub = toks[1];
   if (sub === 'search' || sub === 'browse') {
     return { effect: 'read', reason: `gh ${sub} is read-only` };
@@ -329,7 +329,7 @@ function classifyGh(toks: string[], text: string, argv: string[]): ToolVerdict {
     if (/(?:-X|--method)\s+(POST|PUT|PATCH|DELETE)/i.test(text)) {
       return { effect: 'external-write', reason: 'gh api names a non-GET HTTP method' };
     }
-    return ghApiRequest(argv);
+    return ghApiRequest(argv, info);
   }
   const pair = toks.slice(1, 3).join(' ');
   if (GH_READ_SUBCOMMAND_PAIRS.has(pair)) {
@@ -346,33 +346,65 @@ const GH_API_VALUED_OPTS = new Set(['-H', '--header', '-q', '--jq', '-t', '--tem
 const GH_API_BOOLEAN_LETTERS = 'ih';
 const GH_API_VALUED_LETTERS = 'fFHpqtX';
 
+type WordInfo = Omit<ClauseWord, 'text'>;
+
+// A nested word has lost its quotes, so any expansion in it counts as unquoted; an xargs -I stand-in inside a word is one argument
+function guessedInfo(word: string): WordInfo {
+  return {
+    lead: /^[$`]/.test(word) || word.startsWith(XARGS_OPERAND),
+    unquoted: /[$`]/.test(word),
+    expands: /[$`]/.test(word),
+    splat: /\$\{?!?[@*]|\[[@*]\]/.test(word) || word === XARGS_OPERAND,
+  };
+}
+
+const NO_EXPANSION: WordInfo = { lead: false, unquoted: false, expands: false, splat: false };
+
+const GH_API_EXPANDS: ToolVerdict = { effect: 'external-write', reason: 'gh api argument may expand into an option' };
+
 // pflag keeps the last method; gh POSTs fields or --input unless that method is GET, and always for graphql
-function ghApiRequest(argv: string[]): ToolVerdict {
+function ghApiRequest(argv: string[], info?: readonly WordInfo[]): ToolVerdict {
+  const at = (k: number): WordInfo => info?.[k] ?? guessedInfo(argv[k] ?? '');
+  // A quoted value stays one word; an unquoted one may split into an option after it
+  const valueExpands = (k: number) => k < argv.length && (at(k).splat || at(k).unquoted);
   let method: string | undefined;
   let sendsBody = false;
   let graphql = false;
+  let endpointSeen = false;
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--') {
       graphql ||= argv.slice(i + 1).includes('graphql');
       break;
     }
+    if (at(i).splat || at(i).lead) return GH_API_EXPANDS;
     if (!a.startsWith('-') || a === '-') {
+      // The endpoint keeps `repos/$R/pulls` a read, though a value of R holding spaces could still split it
+      if (at(i).unquoted && endpointSeen) return GH_API_EXPANDS;
+      endpointSeen = true;
       graphql ||= a === 'graphql';
       continue;
     }
+    if (at(i).unquoted) return GH_API_EXPANDS;
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq < 0 ? a : a.slice(0, eq);
+      // `--"$E"`, or find's and xargs -I's `--{}`, completes the name at run time, so it may be --method=DELETE
+      if (/[$`]/.test(name) || name.includes(XARGS_OPERAND) || name.includes('{}')) return GH_API_EXPANDS;
       const value = eq < 0 ? argv[i + 1] : a.slice(eq + 1);
       if (name === '--method') method = value;
       else if (GH_API_BODY_OPTS.has(name)) sendsBody = true;
       else if (!GH_API_VALUED_OPTS.has(name)) continue;
-      if (eq < 0) i++;
+      if (eq < 0) {
+        if (valueExpands(i + 1)) return GH_API_EXPANDS;
+        i++;
+      }
       continue;
     }
     for (let j = 1; j < a.length; j++) {
       const c = a[j]!;
+      // The letters an expansion supplies to a cluster (`-i"$X"`) are unknown until it runs
+      if (c === '$' || c === '`' || a.startsWith(XARGS_OPERAND, j) || a.startsWith('{}', j)) return GH_API_EXPANDS;
       if (GH_API_BOOLEAN_LETTERS.includes(c)) {
         // pflag gives a boolean shorthand an attached `=value` (`-i=false`)
         if (a[j + 1] === '=') break;
@@ -385,7 +417,10 @@ function ghApiRequest(argv: string[]): ToolVerdict {
       const value = attached ? attached.replace(/^=/, '') : argv[i + 1];
       if (c === 'X') method = value;
       sendsBody ||= c === 'f' || c === 'F';
-      if (!attached) i++;
+      if (!attached) {
+        if (valueExpands(i + 1)) return GH_API_EXPANDS;
+        i++;
+      }
       break;
     }
   }
@@ -407,7 +442,11 @@ function curlMethods(text: string, words: string[] | undefined, scan: boolean): 
   words?.forEach((w, i) => {
     if (w === '--request' || /^-(?!-)[A-Za-z#]*X$/.test(w)) found.push(words[i + 1] ?? '');
     else if (w.startsWith('--request=')) found.push(w.slice('--request='.length));
-    else if (/^-X./.test(w)) found.push(w.slice(2));
+    else {
+      // `-sXDELETE`: X takes the rest of a cluster of boolean letters, where a valued one like -H would have taken it first
+      const m = /^-(?!-)[sSkLfivIgGqN#0-46lnpRjOJaBMVZ:]*X(.+)$/.exec(w);
+      if (m) found.push(m[1]!);
+    }
   });
   return found;
 }
@@ -522,31 +561,32 @@ interface Reading {
 
 function classifyClause(text: string, depth: number, loose: boolean): ToolVerdict {
   // The tables read raw words, so `\gh` is also read as the shell hands it over: exactly, keeping the backslash of `"g\h"`
-  const words = clauseArgv(text, true);
-  const raw = baseVerdict(text, words, 'raw');
-  const dequoted = baseVerdict(words.join(' '), words, 'dequoted');
+  const info = clauseWords(text, true);
+  const words = info.map((w) => w.text);
+  const raw = baseVerdict(text, words, 'raw', info);
+  const dequoted = baseVerdict(words.join(' '), words, 'dequoted', info);
   const base = EFFECT_SEVERITY[dequoted.effect] > EFFECT_SEVERITY[raw.effect] ? dequoted : raw;
   const assigned = SHELL_LEADING_ASSIGNMENT.test(text);
-  if (!text.includes('\\') || !text.includes('"')) return escalate(base, clauseArgv(text), depth, assigned, { loose, code: true });
+  if (!text.includes('\\') || !text.includes('"')) return escalate(base, clauseArgv(text), depth, assigned, { loose, code: true }, info);
   // Inline code is scanned on the loose reading only: the exact one keeps escapes like `\n` the code scan reads as computed
-  const looseVerdict = escalate(base, clauseArgv(text), depth, assigned, { loose: true, code: true });
-  const exact = escalate(base, words, depth, assigned, { loose, code: false });
+  const looseVerdict = escalate(base, clauseArgv(text), depth, assigned, { loose: true, code: true }, info);
+  const exact = escalate(base, words, depth, assigned, { loose, code: false }, info);
   let worst = EFFECT_SEVERITY[exact.effect] > EFFECT_SEVERITY[looseVerdict.effect] ? exact : looseVerdict;
   // bash drops a backslash-newline inside double quotes, which the loose reading keeps
   if (text.includes('\\\n')) {
-    const joined = escalate(base, clauseArgv(text.replace(/\\\n/g, '')), depth, assigned, { loose: true, code: true });
+    const joined = escalate(base, clauseArgv(text.replace(/\\\n/g, '')), depth, assigned, { loose: true, code: true }, info);
     if (EFFECT_SEVERITY[joined.effect] > EFFECT_SEVERITY[worst.effect]) worst = joined;
   }
   return worst;
 }
 
-// A hidden write only ever raises a verdict to external-write; nothing found leaves `base` standing
-function escalate(base: ToolVerdict, argv: string[], depth: number, assigned: boolean, read: Reading): ToolVerdict {
+// A hidden write only ever raises a verdict to external-write; `info` is `argv`'s quoting when still the clause's own
+function escalate(base: ToolVerdict, argv: string[], depth: number, assigned: boolean, read: Reading, info?: readonly WordInfo[]): ToolVerdict {
   if (base.effect === 'external-write') return base;
   // A nested script's command word is expanded only when it runs
   if (depth > 0 && COMPUTED_WORD.test(argv[0] ?? '')) return { effect: 'external-write', reason: 'command computed at run time' };
   if (depth >= MAX_DEPTH) return unwraps(argv) ? { effect: 'external-write', reason: 'nested past the depth cap' } : base;
-  const check = writeCheckAt(depth, read);
+  const check = writeCheckAt(depth, read, argv, info?.length === argv.length ? info : undefined);
   // The table read a leading NAME=value as the program, and clauseArgv has dropped the safe ones
   const hit = assigned ? assignedHit(argv, check) : hiddenExternal(argv, check);
   return hit ? { effect: 'external-write', reason: hit } : base;
@@ -570,14 +610,39 @@ function commandUnwraps(argv: string[], word: string): boolean {
 }
 
 // An argv stays an array: joined and split again, a multi-word argument like a -c script falls apart
-function writeCheckAt(depth: number, read: Reading): WriteCheck {
+function writeCheckAt(depth: number, read: Reading, outer: string[], outerInfo?: readonly WordInfo[]): WriteCheck {
   const reason = (v: ToolVerdict) => (v.effect === 'external-write' ? v.reason : undefined);
-  const argvAt = (d: number, r: Reading) => (argv: string[]) =>
-    (argv.length ? reason(escalate(baseVerdict(argv.join(' '), argv, 'nested'), argv, d, false, r)) : undefined);
+  const sliceInfo = (argv: string[], at: number) =>
+    (outerInfo && at >= 0 && argv.every((w, k) => w === outer[at + k]) ? outerInfo.slice(at, at + argv.length) : undefined);
+  // xargs -I substitutes one whole argument and appends none, so its stand-in may be an option but never splits
+  const replacedInfo = (argv: string[]) => {
+    const cmd = argv.slice(0, -1);
+    const off = outer.length - cmd.length;
+    const aligned = outerInfo && off >= 0 && cmd.every((w, k) => w === outer[off + k] || w.includes(XARGS_OPERAND));
+    return [...cmd.map((w, k): WordInfo => {
+      const base = aligned && outerInfo ? outerInfo[off + k]! : guessedInfo(w);
+      return { ...base, lead: base.lead || w.startsWith(XARGS_OPERAND), splat: base.splat && w !== XARGS_OPERAND };
+    }), NO_EXPANSION];
+  };
+  // find's `{}` is a path, and BSD find -f takes one that starts with `-`; `{} +` is as many paths as find batches
+  const execInfo = (argv: string[], at: number) => {
+    const batched = outer[at + argv.length] === '+';
+    return (sliceInfo(argv, at) ?? argv.map(guessedInfo))
+      .map((i, k): WordInfo => (argv[k] === '{}' ? { ...i, lead: true, splat: i.splat || batched } : i));
+  };
+  // An exec list skips the shell, but the shell still expanded the word the inline code came in
+  const literalInfo = (argv: string[]) => (outerInfo?.every((i) => !i.expands) ? argv.map(() => NO_EXPANSION) : undefined);
+  const check = (d: number, r: Reading, argv: string[], info?: readonly WordInfo[]) => {
+    if (!argv.length) return undefined;
+    return reason(escalate(baseVerdict(argv.join(' '), argv, 'nested', info), argv, d, false, r, info));
+  };
   return {
     command: (script) => reason(classifyBashCommand(script, depth + 1, read.loose)),
-    argv: argvAt(depth + 1, { loose: read.loose, code: true }),
-    peeled: argvAt(depth, read),
+    argv: (argv, at) => check(depth + 1, { loose: read.loose, code: true }, argv,
+      at === 'literal' ? literalInfo(argv) : at === undefined ? undefined : execInfo(argv, at)),
+    // A wrapper or assignment peel leaves a tail of the same words, whose quoting is still known; anything else is guessed
+    peeled: (argv, replacedTail) =>
+      check(depth, read, argv, replacedTail ? replacedInfo(argv) : sliceInfo(argv, outer.length - argv.length)),
     code: read.code,
   };
 }
@@ -586,7 +651,7 @@ function writeCheckAt(depth: number, read: Reading): WriteCheck {
 type Source = 'raw' | 'dequoted' | 'nested';
 
 // `argv` is the words the program receives, for tables that mustn't read a quoted value as an option
-function baseVerdict(text: string, argv: string[], source: Source): ToolVerdict {
+function baseVerdict(text: string, argv: string[], source: Source, info?: readonly WordInfo[]): ToolVerdict {
   const toks = text.trim().split(/\s+/);
   const binary = binaryOf(text);
 
@@ -605,9 +670,9 @@ function baseVerdict(text: string, argv: string[], source: Source): ToolVerdict 
 
   switch (binary) {
     case 'git': return classifyGit(toks);
-    case 'gh': return classifyGh(toks, text, argv);
+    case 'gh': return classifyGh(toks, text, argv, info);
     // The rejoined dequoted text reads `build-x" -w` as `-x -w`, so that reading takes curl's method from the words alone
-    case 'curl': return classifyCurl(text, source === 'dequoted' ? argv : undefined, source !== 'dequoted');
+    case 'curl': return classifyCurl(text, argv, source !== 'dequoted');
     // wget's -X is --exclude-directories
     case 'wget': return classifyCurl(text, undefined, true);
     case 'ssh':

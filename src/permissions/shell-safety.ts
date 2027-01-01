@@ -32,12 +32,44 @@ function hasUnquotedExpansion(clause: string): boolean {
 // matching, which is the whole point: `find . -delete`, `find . '-delete'`, `find . "-delete"`
 // and `find . -de""lete` reach argv as one flag that a regex blocklist reads as four strings.
 export function clauseArgv(clause: string, exact = false): string[] {
+  return clauseWords(clause, exact).map((w) => w.text);
+}
+
+// What the shell may still do to a word's text: an expansion can turn it into an option, and an unquoted one splits
+export interface ClauseWord {
+  text: string;
+  // It may start with what the text doesn't show: a leading expansion, or a `$'…'` string anywhere
+  lead: boolean;
+  unquoted: boolean;
+  // Holds an expansion anywhere, quoted or not
+  expands: boolean;
+  // Expands to any number of words, zero included
+  splat: boolean;
+}
+
+const EXPANSION_AT = /^(?:\$[A-Za-z_{(@*0-9!]|`)/;
+const SPLAT_AT = /^\$(?:[@*]|\{[@*]|\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[[@*]\]|[@*]))/;
+// In double quotes `"$*"` and `"${a[*]}"` join into one word
+const QUOTED_SPLAT_AT = /^\$(?:@|\{@|\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[@\]|@))/;
+
+export function clauseWords(clause: string, exact = false): ClauseWord[] {
   const body = stripLeadingAssignments(clause);
-  const words: string[] = [];
+  const words: ClauseWord[] = [];
   let cur = '';
   let started = false;
+  const none = () => ({ lead: false, unquoted: false, expands: false, splat: false });
+  let flags = none();
+  let plain = true;
+  // The word right after a bare `<` is the file it reads from, which no program sees as an argument
+  let afterInput = false;
   let i = 0;
-  const flush = () => { if (started) { words.push(cur); cur = ''; started = false; } };
+  const reset = () => { cur = ''; started = false; plain = true; flags = none(); };
+  const flush = () => {
+    if (!started) return;
+    words.push(afterInput ? { text: cur, ...none() } : { text: cur, ...flags });
+    afterInput = plain && cur === '<';
+    reset();
+  };
   while (i < body.length) {
     const c = body.charAt(i);
     if (c === '\\' && body[i + 1] === '\n') { i += 2; continue; }
@@ -45,25 +77,45 @@ export function clauseArgv(clause: string, exact = false): string[] {
     const redir = matchRedirect(body, i);
     if (redir) {
       // The fd digits of `2>` were accumulated as a word; they are not an operand.
-      if (started && /^\d+$/.test(cur)) { cur = ''; started = false; }
+      if (started && /^\d+$/.test(cur)) reset();
       flush();
+      afterInput = false;
       i += redir.len;
       while (i < body.length && (body[i] === ' ' || body[i] === '\t')) i++;
       i += readWordAt(body, i).length;
       continue;
     }
-    if (c === '\\' && i + 1 < body.length) { cur += body[i + 1]; started = true; i += 2; continue; }
+    if (c === '\\' && i + 1 < body.length) { cur += body[i + 1]; started = true; plain = false; i += 2; continue; }
     if (c === "'") {
       const e = body.indexOf("'", i + 1);
       cur += e < 0 ? body.slice(i + 1) : body.slice(i + 1, e);
-      started = true; i = e < 0 ? body.length : e + 1; continue;
+      started = true; plain = false; i = e < 0 ? body.length : e + 1; continue;
     }
     if (c === '"') {
       const end = skipDoubleQuoted(body, i);
       const inner = body.slice(i + 1, Math.max(i + 1, end - 1));
+      plain = false;
+      for (let k = 0; k < inner.length; k++) {
+        if (inner[k] === '\\') { k++; continue; }
+        const rest = inner.slice(k);
+        if (!EXPANSION_AT.test(rest)) continue;
+        flags.expands = true;
+        // bash drops a backslash-newline, so an expansion after one still leads the word
+        if (cur === '' && /^(?:\\\n)*$/.test(inner.slice(0, k))) flags.lead = true;
+        if (QUOTED_SPLAT_AT.test(rest)) flags.splat = true;
+      }
       // The shell drops a backslash in double quotes only before $ ` " \ or a newline; `exact` reads it that way
       cur += exact ? inner.replace(/\\([$`"\\\n])/g, (_, c: string) => (c === '\n' ? '' : c)) : inner.replace(/\\(.)/g, '$1');
       started = true; i = end; continue;
+    }
+    if ((c === '$' || c === '`') && EXPANSION_AT.test(body.slice(i))) {
+      flags.unquoted = true;
+      flags.expands = true;
+      if (cur === '') flags.lead = true;
+      if (SPLAT_AT.test(body.slice(i))) flags.splat = true;
+    } else if (c === '$' && /['"]/.test(body[i + 1] ?? '')) {
+      // The text keeps a `$` bash drops, so `--$'method'=DELETE` would not read as the option it is
+      flags.lead = true;
     }
     cur += c; started = true; i++;
   }
