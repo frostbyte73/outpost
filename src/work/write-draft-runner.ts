@@ -28,7 +28,10 @@ export interface DraftHost {
   // resumed round has to rebind to (whichever sub-action actually drafted the write), not the
   // controller's own action; resumeControllerRound defaults to the controller when no action is
   // given, which is correct for a plain wake-up but wrong here.
-  resumeRaiser(jobId: string, stepId: string, raisedBy: DraftRaisedBy, action: string): void;
+  // Resolves once the resume has been handed to the launcher.
+  resumeRaiser(jobId: string, stepId: string, raisedBy: DraftRaisedBy, action: string): void | Promise<void>;
+  // The raiser may still redraft on its own, or the user is driving it
+  raiserBusy?(sessionId: string, launchKey: string): boolean;
   settleDispatch(jobId: string, stepId: string, dispatchId: string, reason: string): void;
   // Wakes a parked controller with the deny outcome, out of band from the normal
   // shouldDeliver pull cycle (mirrors resolveGate's decline path) — a plain inbox push is
@@ -78,7 +81,7 @@ function findPendingDraft(step: Step, draftId: string, stepId: string): DraftLoo
   return { found: true, draft: any };
 }
 
-function replaceDraft(step: Step, draftId: string, fn: (d: WriteDraft) => WriteDraft): Step {
+export function replaceDraft(step: Step, draftId: string, fn: (d: WriteDraft) => WriteDraft): Step {
   return { ...step, drafts: (step.drafts ?? []).map((d) => d.id === draftId ? fn(d) : d) };
 }
 
@@ -458,9 +461,10 @@ export function reviseDraft(
   const draft = lookup.draft;
 
   host.noteVerdict?.(jobId, stepId, { feedbackText: note, stale: isStale(host, jobId, stepId, draft) });
+  const revise = host.newId();
   host.mutateStep(jobId, stepId, (s) => {
     const withFeedback = { ...replaceDraft(s, draftId, (d) => ({
-      ...d, feedback: [...(d.feedback ?? []), note],
+      ...d, feedback: [...(d.feedback ?? []), note], revising: { id: revise },
     })), updatedAt: host.now() };
     if (draft.raisedBy.kind === 'dispatch') {
       const dispatchId = draft.raisedBy.dispatchId;
@@ -475,7 +479,11 @@ export function reviseDraft(
   });
 
   host.appendStepEvent(jobId, stepId, 'user', note);
-  host.resumeRaiser(jobId, stepId, draft.raisedBy, draft.action);
+  // Until the resume reaches the launcher, a Stop belongs to the turn that drafted; a later Reject's marker is its own
+  void Promise.resolve(host.resumeRaiser(jobId, stepId, draft.raisedBy, draft.action))
+    .then(() => host.mutateStep(jobId, stepId, (s) => replaceDraft(s, draftId, (d) =>
+      !d.approvedAt && d.revising?.id === revise ? { ...d, revising: { id: revise, resumed: true } } : d)))
+    .catch((e) => console.warn(`[work] marking draft ${draftId} resumed failed: ${(e as Error).message}`));
   return { ok: true };
 }
 

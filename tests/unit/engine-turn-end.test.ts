@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { WorkEngine } from '../../src/work/engine.js';
 import { JobQueue } from '../../src/work/work-queue.js';
 import { EXTERNAL_QUIET_MS } from '../../src/steps/orchestrated-inbox.js';
-import type { OrchestratedStep, ProposedStep } from '../../src/work/work-types.js';
+import type { OrchestratedStep, ProposedStep, Step } from '../../src/work/work-types.js';
 
 // Minimal harness mirroring orchestrator.test.ts's makeEngine, extended to
 // capture the resumed message content (not just the sessionId/env) so a
@@ -228,6 +228,97 @@ describe('WorkEngine.armUnresolvedCheck — a turn yielded to background subagen
     engine.onStepRetry(jobId, stepId);                  // fresh round, sess-1 is history
     await vi.advanceTimersByTimeAsync(GRACE_MS * 2);
     expect(step().failure).toBeUndefined();
+  });
+
+  // Without a hand-back the action step sat in `running` for good, and a dispatch was failed
+  describe('a revise turn that ends without a redraft', () => {
+    const revising = { id: 'r1', resumed: true as const };
+    const sentBack = (raisedBy: object) => ({ id: 'd1', action: 'a', summary: 's', calls: [{ id: 'c1', bash: 'true' }], raisedBy, requestedAt: 1, revising });
+
+    function addRevisingAction(): () => Step {
+      const id = engine.addStepManually(jobId, {
+        type: 'action', title: 'post', description: 'd', goal: 'g', action: 'write.linear-comment', workspace: { kind: 'none' },
+      } as ProposedStep)!.id;
+      queue.mutate(jobId, (j) => ({
+        ...j, steps: j.steps.map((s) => s.id === id ? { ...s, sessionId: 'sess-2', state: 'running', drafts: [sentBack({ kind: 'step' })] } as Step : s),
+      }));
+      engine.rehydrateSessionBindings();
+      return () => queue.get(jobId)!.steps.find((s) => s.id === id)!;
+    }
+
+    it('hands the draft back once the session stays quiet past the grace, without failing the step', async () => {
+      const action = addRevisingAction();
+      expect(engine.armUnresolvedCheck('sess-2', 'no submit')).toBe(true);
+      expect(action().state).toBe('running');
+      await vi.advanceTimersByTimeAsync(GRACE_MS);
+      expect(action().state).toBe('gate_pending_approval');
+      expect(action().failure).toBeUndefined();
+    });
+
+    it('keeps the draft with a revise turn that yielded to background subagents', async () => {
+      const action = addRevisingAction();
+      engine.armUnresolvedCheck('sess-2', 'no submit');
+      engine.noteSessionActivity('sess-2');
+      await vi.advanceTimersByTimeAsync(GRACE_MS * 2);
+      expect(action().state).toBe('running');
+    });
+
+    it('leaves a draft the controller moved on from to a later round that ends', async () => {
+      queue.mutate(jobId, (j) => ({
+        ...j, steps: j.steps.map((s) => s.id === stepId ? { ...s, drafts: [sentBack({ kind: 'controller' })] } as OrchestratedStep : s),
+      }));
+      engine.onStepProgress(jobId, stepId, { phase: 'review', next: { kind: 'self-round' } });
+      engine.armUnresolvedCheck('sess-1', 'no submit');
+      await vi.advanceTimersByTimeAsync(GRACE_MS * 2);
+      expect(step().state).toBe('running');
+      expect(step().drafts?.[0]?.revising).toBeUndefined();
+    });
+
+    it('hands the draft back when the revise turn crashes', () => {
+      const action = addRevisingAction();
+      engine.onSessionExit('sess-2', 1, { stderrTail: '' } as never);
+      expect(action().state).toBe('gate_pending_approval');
+      expect(action().failure).toBeUndefined();
+    });
+
+    it('puts a dispatch back to awaiting approval rather than failing it', async () => {
+      queue.mutate(jobId, (j) => ({
+        ...j, steps: j.steps.map((s) => s.id === stepId ? {
+          ...s, state: 'waiting',
+          dispatches: [{ id: 'x1', action: 'code.review-diff', brief: 'b', status: 'running', sessionId: 'child-1' }],
+          drafts: [sentBack({ kind: 'dispatch', dispatchId: 'x1' })],
+        } as OrchestratedStep : s),
+      }));
+      engine.rehydrateSessionBindings();
+      engine.armUnresolvedCheck('child-1', 'no submit');
+      await vi.advanceTimersByTimeAsync(GRACE_MS * 2);
+      expect(step().dispatches[0]!.status).toBe('awaiting_approval');
+      expect(step().failure).toBeUndefined();
+    });
+
+    // The crashed turn's grace timer used to survive the hand-back and fail the next revise of the same session
+    it('a crash hand-back calls off the grace timer its Stop armed', async () => {
+      queue.mutate(jobId, (j) => ({
+        ...j, steps: j.steps.map((s) => s.id === stepId ? {
+          ...s, state: 'waiting',
+          dispatches: [{ id: 'x1', action: 'code.review-diff', brief: 'b', status: 'running', sessionId: 'child-1' }],
+          drafts: [sentBack({ kind: 'dispatch', dispatchId: 'x1' })],
+        } as OrchestratedStep : s),
+      }));
+      engine.rehydrateSessionBindings();
+      engine.armUnresolvedCheck('child-1', 'no submit');
+      engine.onSessionExit('child-1', 1, { stderrTail: '' } as never);
+      expect(step().dispatches[0]!.status).toBe('awaiting_approval');
+      queue.mutate(jobId, (j) => ({
+        ...j, steps: j.steps.map((s) => s.id === stepId ? {
+          ...s,
+          dispatches: (s as OrchestratedStep).dispatches.map((d) => ({ ...d, status: 'running' })),
+          drafts: [{ ...sentBack({ kind: 'dispatch', dispatchId: 'x1' }), revising: { id: 'r2' } }],
+        } as OrchestratedStep : s),
+      }));
+      await vi.advanceTimersByTimeAsync(GRACE_MS * 2);
+      expect(step().dispatches[0]!.status).toBe('running');
+    });
   });
 });
 

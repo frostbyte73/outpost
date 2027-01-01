@@ -33,7 +33,7 @@ import type {
   SessionStall,
 } from './work-types.js';
 import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, replanRequestView, updateEnvelopeCatalog, repointEnvelopeJobFile, writeEnvelope, writeJobSnapshot, STEP_TYPE_CATALOG, type OrchestratorEnvelope, type ActionCatalogEntry, type CatalogScope } from './envelope.js';
-import { readonlyView, sessionWorkspaceError, workspaceError } from './workspace.js';
+import { readonlyView, sameWorkspace, sessionWorkspaceError, workspaceError } from './workspace.js';
 import { waitSessionContext } from './wait-session-context.js';
 import {
   ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, resumeLostSteps, rehydrateSessionBindings as rehydrateBindings, stallIdleSessions as stallIdle,
@@ -67,6 +67,7 @@ import {
   acceptDraft as acceptDraftImpl, denyDraft as denyDraftImpl, reviseDraft as reviseDraftImpl,
   submitDraft, type DraftDecisionResult, type DraftHost, type SubmitDraftResult,
 } from './write-draft-runner.js';
+import { handBackRevisedDraft } from './draft-revise.js';
 import { readMergeReadiness } from './merge-readiness.js';
 import { readApproveReadiness } from './approve-readiness.js';
 import { isOversizedSplit, isSingleControllerPlan, type PlanAutoApprove } from './plan-auto-approve.js';
@@ -167,14 +168,6 @@ function retryPreamble(s: Step): string {
   const corrected = s.attempts!.some((a) => a.note);
   return `\n\nAttempt ${n + 1}: ${n === 1 ? 'the previous attempt' : `all ${n} previous attempts`} at this step failed.`
     + ` Read \`previousAttempts\` in your envelope before you start — it has what each one failed at${corrected ? " and the user's correction" : ''}.`;
-}
-
-function sameWorkspace(a: WorkspaceRef | undefined, b: WorkspaceRef | undefined): boolean {
-  const flat = (w: WorkspaceRef | undefined) => {
-    const r = w as { kind?: unknown; repoCwd?: unknown; ref?: unknown; branch?: unknown } | undefined;
-    return JSON.stringify([r?.kind ?? null, r?.repoCwd ?? null, r?.ref ?? null, r?.branch ?? null]);
-  };
-  return flat(a) === flat(b);
 }
 
 // The PR a workspace is checked out at, when it names one. `refs/pull/<N>/head` is the only
@@ -445,13 +438,14 @@ export class WorkEngine {
   // any further activity on the session (noteSessionActivity) call it off. Returns true
   // iff a check was armed. Idempotent for already-resolved / failed / cancelled steps.
   armUnresolvedCheck(sessionId: string, reason: string): boolean {
-    if (!this.unresolvedFailable(sessionId)) return false;
+    const handBack = (apply: boolean) => handBackRevisedDraft(this.draftHost(), this.roleBySession.get(sessionId), sessionId, apply);
+    if (!this.unresolvedFailable(sessionId) && !handBack(false)) return false;
     this.cancelUnresolvedCheck(sessionId);
     const t = setTimeout(() => {
       this.unresolvedTimers.delete(sessionId);
+      if (handBack(true)) return;
       const role = this.unresolvedFailable(sessionId);
-      if (!role) return;
-      this.onStepFailed(role.jobId, role.stepId, reason);
+      if (role) this.onStepFailed(role.jobId, role.stepId, reason);
     }, this.opts.unresolvedGraceMs ?? UNRESOLVED_GRACE_MS);
     t.unref?.();
     this.unresolvedTimers.set(sessionId, t);
@@ -728,11 +722,12 @@ export class WorkEngine {
   // Returns true when the exit handed a live conversational step back to the user: the caller
   // owes them the same "needs you" push a Stop would have sent.
   onSessionExit(sessionId: string, code: number | null, exit: SessionExit): boolean {
-    if (exit.expected === 'runtime-switch') this.owedStaleStops.delete(sessionId);
+    if (exit.expected === 'runtime-switch' || !exit.expected) this.owedStaleStops.delete(sessionId);
     if (exit.expected) return false;
     // Left `running`, the card says Claude is replying and Approve stays disabled forever; the
     // user's next message resumes the conversation through sendOrResume.
     if (this.onConversationalTurnEnded(sessionId)) return true;
+    if (handBackRevisedDraft(this.draftHost(), this.roleBySession.get(sessionId), sessionId)) this.cancelUnresolvedCheck(sessionId);
     const target = this.unresolvedFailable(sessionId);
     if (!target) return false;
     this.cancelUnresolvedCheck(sessionId);
@@ -2168,6 +2163,8 @@ export class WorkEngine {
       mutateStep: (jobId, stepId, fn) => this.mutateStep(jobId, stepId, fn),
       appendStepEvent: (jobId, stepId, who, body) => this.mutate(jobId, (j) =>
         this.appendEvent(j, { kind: 'state_changed', who, stepId, body })),
+      raiserBusy: (sid, key) => this.isSessionWorking(sid) || !!this.opts.sessionManager.runtimeSwitchPending?.(sid)
+        || !!this.opts.interactive?.isInteractive(sid) || this.opts.governor?.describe(key).state === 'queued',
       resumeRaiser: (jobId, stepId, raisedBy, action) => {
         // Every branch is fire-and-forget from the caller's perspective, and each has a
         // synchronous-throw tail (writeEnvelope/augmentEnvelopeWithLessons/submitLaunch) past
@@ -2177,9 +2174,8 @@ export class WorkEngine {
         // resume: an uncaught rejection here is fatal to the daemon, not just this step.
         if (raisedBy.kind === 'dispatch') {
           const dispatchId = raisedBy.dispatchId;
-          this.dispatchResume(jobId, stepId, dispatchId).catch((e) =>
+          return this.dispatchResume(jobId, stepId, dispatchId).catch((e) =>
             this.onStepFailed(jobId, dispatchId, `dispatch resume failed: ${(e as Error).message ?? e}`, { journal: false }));
-          return;
         }
         if (raisedBy.kind === 'controller') {
           // Rebind to the action that actually drafted the write, not the controller's own
@@ -2188,11 +2184,10 @@ export class WorkEngine {
           // bound to it for the approved call to match (see the account this fixes). Resuming
           // as the controller here would run the wrong skill AND deny the write it just got
           // approved.
-          this.resumeControllerRound(jobId, stepId, action, undefined).catch((e) =>
+          return this.resumeControllerRound(jobId, stepId, action, undefined).catch((e) =>
             this.onStepFailed(jobId, stepId, `controller resume failed: ${(e as Error).message ?? e}`, { journal: false }));
-          return;
         }
-        this.dispatchActionResume(jobId, stepId).catch((e) =>
+        return this.dispatchActionResume(jobId, stepId).catch((e) =>
           this.onStepFailed(jobId, stepId, `step resume failed: ${(e as Error).message ?? e}`, { journal: false }));
       },
       settleDispatch: (jobId, stepId, dispatchId, reason) =>

@@ -11,6 +11,7 @@ import { threadResolver } from '../decisions/refs.js';
 import { parseDraftedReplies, triageThreads } from '../decisions/triage.js';
 import type { DraftKey } from '../decisions/store.js';
 import { draftKey } from './write-draft-runner.js';
+import { dropControllerRevising } from './draft-revise.js';
 
 type UpdateRound = (step: OrchestratedStep) => OrchestratedStep;
 
@@ -168,7 +169,7 @@ export function applyMove(
   }
 
   return runMove(host, jobId, stepId, verdict.move, productive, (s) => ({
-    ...recordProgress(s, p), roundsSpent: s.roundsSpent + 1, pendingRound: undefined, pendingPolicyStrike: false,
+    ...recordProgress(s, p), ...dropControllerRevising(s), roundsSpent: s.roundsSpent + 1, pendingRound: undefined, pendingPolicyStrike: false,
   }), p.artifacts);
 }
 

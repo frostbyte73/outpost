@@ -236,6 +236,21 @@ export class DecisionStore {
     this.changed(sequenceId);
   }
 
+  // Unlike retract, always lands reopened: restoring what the verdict found could be an Accept the user since took back
+  reopen(itemIds: string[], note: string, now = Date.now()): void {
+    if (!itemIds.length) return;
+    let sequenceId = '';
+    this.db.write((tx) => {
+      for (const itemId of itemIds) {
+        const cur = itemNow(tx, itemId);
+        sequenceId = cur.sequence_id;
+        insertVerdict(tx, randomUUID(), { sequenceId, itemId, verdict: 'undo', by: 'session', note, prior: cur }, now);
+        tx.run("UPDATE decision_item SET state = 'reopened', state_reason = ?, decided_at = NULL, decided_by = NULL WHERE id = ?", [note, itemId]);
+      }
+    });
+    this.changed(sequenceId);
+  }
+
   // A plan the daemon approved itself: every undecided item is accepted by session, the note saying why; one the user rejected stays rejected
   acceptAll(sequenceId: string, note: string, now = Date.now()): void {
     this.db.write((tx) => {

@@ -2,6 +2,14 @@ import { execFileSync } from 'node:child_process';
 import type { WorkspaceRef } from './work-types.js';
 import { hasUserSession } from './work-launch.js';
 
+export function sameWorkspace(a: WorkspaceRef | undefined, b: WorkspaceRef | undefined): boolean {
+  const flat = (w: WorkspaceRef | undefined) => {
+    const r = w as { kind?: unknown; repoCwd?: unknown; ref?: unknown; branch?: unknown } | undefined;
+    return JSON.stringify([r?.kind ?? null, r?.repoCwd ?? null, r?.ref ?? null, r?.branch ?? null]);
+  };
+  return flat(a) === flat(b);
+}
+
 // A step's workspace is authored outside the daemon — by a planner via submit_plan, or by the
 // plan editor — so it needs checking where it enters. A `readonly`/`writable` ref missing
 // repoCwd materializes fine and then fails at provision time, which is a dead end: the step

@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { openScratchDb } from '../../src/db/store.js';
 import { createDecisionIntake, planRefs, sequenceRefusal } from '../../src/decisions/intake.js';
 import { DecisionStore, type DraftKey } from '../../src/decisions/store.js';
+import { answering } from '../../src/decisions/drafts.js';
 
 describe('decision intake', () => {
   it('refuses a sequence-declaring action or a stage without decisions, and stores nothing', () => {
@@ -32,5 +33,46 @@ describe('decision intake', () => {
     expect(sequence.planTarget).toEqual({ kind: 'initial', at: 5 });
     expect(sequence.items.map((i) => [i.state, i.decidedBy])).toEqual([['accepted', 'session'], ['accepted', 'session']]);
     expect(store.verdicts(sequence.id).map((v) => [v.verdict, v.by, v.note])).toEqual([['accept', 'session', 'auto: x'], ['accept', 'session', 'auto: x']]);
+  });
+
+  // Left standing, a sent Reject holds its decision and every dependent as "the author is revising" for good
+  it('hands back a revise turn that ended without a redraft by undoing only its sent Rejects', () => {
+    const store = new DecisionStore(openScratchDb());
+    const intake = createDecisionIntake({ store, decisionOf: () => 'sequence' });
+    const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
+    const decision = (id: string, dependsOn: string[] = []) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: ['step:1'], noAlternative: 'only one', dependsOn });
+    const taken = intake.take({
+      action: 'meta.orchestrate', key, args: { decisions: [decision('a'), decision('b', ['a']), decision('c')] }, refs: () => planRefs([{ title: 's' }]),
+    })!;
+    const seq = intake.save(taken).sequence;
+    const item = (id: string) => store.current(key)!.items.find((i) => i.authorId === id)!;
+    expect(store.decide({ itemId: item('a').id, verdict: 'accept', version: seq.version }).ok).toBe(true);
+    expect(store.decide({ itemId: item('a').id, verdict: 'reject', version: seq.version, note: 'no' }).ok).toBe(true);
+    store.markSent(store.nextQueued(seq.id)!.id);
+    expect(store.decide({ itemId: item('c').id, verdict: 'reject', version: seq.version, note: 'later' }).ok).toBe(true);
+    expect(answering(store, store.current(key)!, item('b'))?.authorId).toBe('a');
+
+    intake.handBack(key, 'decide it again');
+
+    expect(item('a').state).toBe('reopened');
+    expect(answering(store, store.current(key)!, item('b'))).toBeUndefined();
+    expect(item('c').state).toBe('rejected');
+    expect(store.nextQueued(seq.id)?.itemId).toBe(item('c').id);
+  });
+
+  // Left complete, the applier would approve the very payload the user asked to change
+  it('reopens a fully accepted sequence after a Propose changes that got no redraft', () => {
+    const store = new DecisionStore(openScratchDb());
+    const intake = createDecisionIntake({ store, decisionOf: () => 'sequence' });
+    const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
+    const decision = (id: string) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: ['step:1'], noAlternative: 'only one' });
+    const seq = intake.save(intake.take({
+      action: 'meta.orchestrate', key, args: { decisions: [decision('a'), decision('b')] }, refs: () => planRefs([{ title: 's' }]),
+    })!).sequence;
+    for (const i of seq.items) expect(store.decide({ itemId: i.id, verdict: 'accept', version: seq.version }).ok).toBe(true);
+
+    intake.handBack(key, 'decide it again');
+
+    expect(store.current(key)!.items.map((i) => i.state)).toEqual(['reopened', 'reopened']);
   });
 });

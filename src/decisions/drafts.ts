@@ -248,13 +248,13 @@ export function createDraftAdapters(deps: DraftDeps): DraftAdapters {
         const d = step && pendingDraft(seq, step);
         if (!d) return undefined;
         const by = d.raisedBy;
-        const raiserRunning = by.kind === 'dispatch'
-          ? step.type === 'orchestrated' && step.dispatches.some((x) => x.id === by.dispatchId && x.status === 'running')
-          : step.state === 'running';
-        return { postedAt: d.requestedAt, draftId: d.id, calls: d.calls, raiserRunning };
+        const dispatch = by.kind === 'dispatch' && step.type === 'orchestrated' ? step.dispatches.find((x) => x.id === by.dispatchId) : undefined;
+        const raiserRunning = by.kind === 'dispatch' ? dispatch?.status === 'running' : step.state === 'running';
+        const sessionId = by.kind === 'dispatch' ? dispatch?.sessionId : step.sessionId;
+        return { postedAt: d.requestedAt, draftId: d.id, calls: d.calls, raiserRunning, sessionId };
       },
-      // After a Reject's reviseDraft the raiser is revising, and a second one would land mid-turn
-      busy: (live) => (live.raiserRunning ? 'wait for the author to finish revising this draft' : undefined),
+      // After a Reject's reviseDraft the raiser is revising, and a second one would land mid-turn; a session still mid-turn may redraft
+      busy: (live) => (live.raiserRunning || engine.isSessionWorking(live.sessionId) ? 'wait for the author to finish its turn' : undefined),
       async approve(seq, live) {
         const r = await engine.acceptDraft(seq.jobId, seq.stepId!, live.draftId!, live.calls!);
         return r.ok ? OK : { ok: false, reason: r.reason };

@@ -108,6 +108,8 @@ export interface WriteDraft {
   skippedCalls?: PinnedCall[];
   evidence?: string;
   feedback?: string[];
+  // Set by a Reject's reviseDraft until the raiser redrafts or moves on; `resumed` once that resume has reached the launcher
+  revising?: { id: string; resumed?: true };
   requestedAt: number;
   approvedAt?: number;
   approvedBy?: 'user' | 'preapproval';

@@ -110,6 +110,17 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       if (bound && !declined) deps.store.recordVerdict({ sequenceId: cur.id, verdict: 'decline', note, by: 'user' });
       deps.store.resolve(key);
     },
+    // A revise turn ended without a redraft. Its sent Rejects reopen, releasing their dependents; after a plain
+    // Propose changes there are none, and a sequence left complete would approve the payload the user asked to change
+    handBack(key: DraftKey, note: string): void {
+      const cur = deps.store.current(key);
+      if (!cur || cur.resolvedAt !== undefined) return;
+      const sent = deps.store.sentRejectIds(cur.id);
+      const reopen = sent.size ? cur.items.filter((i) => sent.has(i.authorId))
+        : cur.items.every((i) => i.state === 'dropped' || i.state === 'accepted' || i.state === 'reworded')
+          ? cur.items.filter((i) => i.state !== 'dropped') : [];
+      deps.store.reopen(reopen.map((i) => i.id), note);
+    },
     current: (key: DraftKey) => deps.store.current(key),
     // The author's answer to a question the user asked about one decision; throws the refusal the author reads
     answer(a: { jobId: string; stepId?: string; itemId: string; text: unknown }): void {
