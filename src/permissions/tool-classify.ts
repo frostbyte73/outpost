@@ -458,7 +458,13 @@ function classifyClause(text: string, depth: number, loose: boolean): ToolVerdic
   // Inline code is scanned on the loose reading only: the exact one keeps escapes like `\n` the code scan reads as computed
   const looseVerdict = escalate(base, clauseArgv(text), depth, assigned, { loose: true, code: true });
   const exact = escalate(base, clauseArgv(text, true), depth, assigned, { loose, code: false });
-  return EFFECT_SEVERITY[exact.effect] > EFFECT_SEVERITY[looseVerdict.effect] ? exact : looseVerdict;
+  let worst = EFFECT_SEVERITY[exact.effect] > EFFECT_SEVERITY[looseVerdict.effect] ? exact : looseVerdict;
+  // bash drops a backslash-newline inside double quotes, which the loose reading keeps
+  if (text.includes('\\\n')) {
+    const joined = escalate(base, clauseArgv(text.replace(/\\\n/g, '')), depth, assigned, { loose: true, code: true });
+    if (EFFECT_SEVERITY[joined.effect] > EFFECT_SEVERITY[worst.effect]) worst = joined;
+  }
+  return worst;
 }
 
 // A hidden write only ever raises a verdict to external-write; nothing found leaves `base` standing

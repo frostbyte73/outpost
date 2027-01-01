@@ -2,6 +2,7 @@
 
 import { splitShellClauses } from './shell-split.js';
 import { COMMAND_WRAPPERS, NODE_MODULE_OPTS, SHELLS, langOf, walkInterpreter, walkShell, walkWrapper, type Lang } from './command-opts.js';
+import { isReplModule, isRunner, presenceHit, runnerReaches } from './inline-presence.js';
 
 export type CodeLang = Lang | 'shell';
 
@@ -60,6 +61,8 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
   if ('unaccounted' in walk) return `${walk.unaccounted} ${UNACCOUNTED}`;
   if (lang === 'node' && argv.slice(1).some((w) => DATA_URL.test(w))) return `${prog} loading a data: URL`;
   if (walk.interactive) return stdin;
+  if (walk.module && isReplModule(walk.module.name)) return stdin;
+  if (walk.module && runnerReaches(walk.module.name, argv.slice(walk.module.at))) return `timeit or a REPL reached through ${walk.module.name}`;
   if (walk.module?.name === 'timeit') {
     const words = argv.slice(walk.module.at);
     if (words.includes(XARGS_OPERAND)) return stdin;
@@ -166,6 +169,8 @@ function peelWrappers(argv: string[]): Peeled | undefined {
 // `tail` is everything after xargs' own options, `cmd` the command left once any wrappers in it are peeled
 function xargsCommand(tail: string[], cmd: string[], replace: string | undefined): Peeled {
   if (!cmd.length) return tail.length ? { hit: 'xargs reading the command under its wrappers from stdin' } : { argv: ['echo'] };
+  const words = replace === undefined ? [...cmd, XARGS_OPERAND] : cmd.map((w) => w.split(replace).join(XARGS_OPERAND));
+  if (feedsOptions(words)) return { hit: 'interpreter options xargs reads from stdin' };
   if (replace !== undefined) {
     const inWord = (w: string, k: number) => w.includes(replace) && (k === 0 || SUBCOMMAND_WORD.test(w));
     if (tail.some(inWord) || inWord(cmd[0]!, 0)) return { hit: 'xargs replace-string inside the command or a subcommand word' };
@@ -175,6 +180,28 @@ function xargsCommand(tail: string[], cmd: string[], replace: string | undefined
     return { hit: 'a subcommand xargs reads from stdin' };
   }
   return { argv: [...cmd, XARGS_OPERAND] };
+}
+
+// An interpreter or shell reads xargs' stdin words as its own options when no code or script comes before them
+function feedsOptions(cmd: string[]): boolean {
+  const fed = (w: string | undefined) => w === undefined || w.includes(XARGS_OPERAND);
+  const prog = baseName(cmd[0]);
+  if (SHELLS.has(prog)) {
+    const args = cmd.slice(1);
+    const w = walkShell(args, prog);
+    return 'unaccounted' in w || fed(w.operandAt === undefined ? undefined : args[w.operandAt]);
+  }
+  const lang = langOf(prog);
+  if (!lang) return false;
+  const w = walkInterpreter(cmd, lang, prog);
+  if ('unaccounted' in w) return true;
+  // Only python's -c ends option parsing; ruby and perl read more switches after -e
+  if (w.code.length) return lang !== 'python' || w.code.some(fed);
+  // A runner's own options aren't modelled, so stdin anywhere among its words may supply -m or --module
+  if (w.module) return fed(w.module.name) || (isRunner(w.module.name) && cmd.slice(w.module.at).some((x) => fed(x)));
+  // ruby -v turns on verbose mode and goes on parsing, unlike the info flags that exit
+  if (w.info && lang !== 'ruby') return false;
+  return fed(w.operand);
 }
 
 function baseName(word: string | undefined): string {
@@ -195,11 +222,12 @@ function skipAssignments(argv: string[], from: number): { next: number; hit?: st
   return { next: i };
 }
 
-// Variables that make node or perl load code before the command runs
+// Variables that make node or perl load code before the command runs, or python open a REPL after it
 function assignmentHit(word: string): string | undefined {
   const eq = word.indexOf('=');
   const name = word.slice(0, eq);
   const value = word.slice(eq + 1);
+  if (name === 'PYTHONINSPECT') return value ? 'PYTHONINSPECT opens a REPL on stdin' : undefined;
   if (name !== 'NODE_OPTIONS' && name !== 'PERL5OPT') return undefined;
   if (/[$`{]/.test(value)) return `${name} expanded at run time`;
   if (name === 'NODE_OPTIONS') return nodeOptionsLoadData(value) ? 'NODE_OPTIONS loading a data: URL' : undefined;
@@ -330,25 +358,35 @@ const SINKS: Record<Lang, Sink[]> = {
   ],
 };
 
+// CPython's tokenizer reads a lone CR as a newline, so backslash-CR continues a line too
+const CONTINUATION = /\\(\r\n?|\n)/g;
+
 // Inline or script code: commands it runs are checked as clauses; HTTP writes and code it builds count as external
 function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | undefined {
   if (lang === 'shell') return scanShellScript(code, check);
   if (code.length > MAX_CODE) return `${lang} code too long to scan`;
   // python drops a backslash-newline inside literals too, so only the name patterns read the joined text
-  const joined = lang === 'python' ? code.replace(/\\\r?\n/g, ' ') : code;
+  const joined = lang === 'python' ? code.replace(CONTINUATION, ' ') : code;
+  // A continuation can also split a call's own tokens (`os.\⏎system(`), so calls are read with it removed as well
+  const removed = lang === 'python' ? code.replace(CONTINUATION, '') : code;
+  const texts = [...new Set([code, joined, removed])];
   for (const re of UNFOLLOWED[lang]) {
-    if (re.test(code) || (joined !== code && re.test(joined))) return `${lang} code reaching a process or network API by another name`;
+    if (texts.some((t) => re.test(t))) return `${lang} code reaching a process or network API by another name`;
   }
+  const presence = presenceHit(texts, lang);
+  if (presence) return presence;
   if (lang === 'python') {
     // Tested one statement at a time, so no pattern spans the whole code
     const imports = joined.split(/[\r\n;]/).filter((s) => /\bimport\b/.test(s) && PROCESS_MODULE.test(s));
     if (imports.some((s) => /\bas\b/.test(s))) return 'python code importing a process module under another name';
     if (imports.length && DYNAMIC_LOOKUP.test(joined)) return 'python code looking up a process API by name';
   }
-  // A continuation can also split a call's own tokens (`os.\⏎system(`), so calls are read with it removed as well
-  const removed = lang === 'python' ? code.replace(/\\\r?\n/g, '') : code;
-  const call = scanCalls(code, lang, check) ?? (removed !== code ? scanCalls(removed, lang, check) : undefined);
-  if (call) return call;
+  // and on the CRLF-only join, since the lone-CR one also rewrites a backslash-CR inside a literal
+  const crlfOnly = lang === 'python' ? code.replace(/\\\r?\n/g, '') : code;
+  for (const t of new Set([code, removed, crlfOnly])) {
+    const call = scanCalls(t, lang, check);
+    if (call) return call;
+  }
   if (lang === 'ruby' || lang === 'perl') {
     // Every consecutive pair, since a stray backtick in a regex or an escape shifts a left-to-right pairing
     const ticks = [...code.matchAll(/`/g)].map((m) => m.index);

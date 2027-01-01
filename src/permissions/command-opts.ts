@@ -273,6 +273,8 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       // A repl takes --eval code or reads stdin; bun exec runs a Bun shell script, whose syntax isn't bash's
       if ((deno || prog === 'bun') && a === 'repl') return { unaccounted: `${prog} repl` };
       if (prog === 'bun' && a === 'exec') return { unaccounted: 'bun exec' };
+      // `node inspect` runs the script under a debugger that reads stdin
+      if (nodeItself && a === 'inspect') interactive = true;
       return { code, operand: a, operandAt: i, info, interactive };
     }
     if (LANG_INFO[lang].has(a)) { info = true; continue; }
@@ -356,7 +358,10 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
         else if (argv[i + 1] !== undefined) code.push(argv[++i]!);
         break;
       }
-      if (lang === 'perl' && c === 'F' && /^["'/]/.test(rest) && !PERL_SPLIT.test(rest)) return { unaccounted: 'perl option -F' };
+      // perl reads a switch word's text after whitespace as more switches, so `-F: -e…` carries code
+      if (lang === 'perl' && c === 'F' && (/\s/.test(rest) || (/^["'/]/.test(rest) && !PERL_SPLIT.test(rest)))) {
+        return { unaccounted: 'perl option -F' };
+      }
       if (ATTACHED_LETTERS[lang].includes(c)) break;
       if (VALUE_LETTERS[lang].includes(c)) {
         if (!rest) i++;
