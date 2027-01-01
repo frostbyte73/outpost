@@ -24,6 +24,8 @@ export const COMPUTED_WORD = /^["']?[$`]/;
 const SUBCOMMAND_DISPATCHERS = new Set(['git', 'gh', 'npm', 'yarn', 'pnpm', 'docker', 'kubectl', 'helm', 'terraform']);
 const SUBCOMMAND_WORD = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const POSITIONAL_REF = /\$[@*]|\$\{?[0-9]/;
+const DATA_URL = /^[\u0000- ]*data:/i;
+const PIPE_OPERAND = /^\s*\||\|\s*$/;
 const UNACCOUNTED = "the parser can't account for";
 
 // A write a clause hides behind a wrapper, `eval`, a shell's -c, inline code, or stdin; undefined when none is seen
@@ -56,11 +58,62 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
   if (!lang || !check.code) return undefined;
   const walk = walkInterpreter(argv, lang, prog);
   if ('unaccounted' in walk) return `${walk.unaccounted} ${UNACCOUNTED}`;
+  if (lang === 'node' && argv.slice(1).some((w) => DATA_URL.test(w))) return `${prog} loading a data: URL`;
+  if (walk.interactive) return stdin;
+  if (walk.module?.name === 'timeit') {
+    const words = argv.slice(walk.module.at);
+    if (words.includes(XARGS_OPERAND)) return stdin;
+    return scanCode(timeitProgram(words), 'python', check) ?? scanCode(words.join('\n'), 'python', check);
+  }
+  const operands = argv.slice(walk.operandAt ?? argv.length);
+  // xargs may hand a perl <> loop or a deno/bun subcommand its script words from stdin
+  if ((lang === 'perl' && operands.includes(XARGS_OPERAND)) || (lang === 'node' && argv.includes(XARGS_OPERAND))) return stdin;
+  // perl's <> 2-arg-opens each operand, so `|cmd` or `cmd|` runs a command
+  if (lang === 'perl' && operands.some((w) => PIPE_OPERAND.test(w))) return 'perl reading a pipe operand';
   if (walk.code.length) {
     const code = walk.code.join('\n');
     return code.includes(XARGS_OPERAND) ? stdin : scanCode(code, lang, check);
   }
   return !walk.info && (walk.operand === undefined || argv.includes('-')) ? stdin : undefined;
+}
+
+const TIMEIT_VALUED = ['number', 'setup', 'repeat', 'unit'];
+const TIMEIT_LONG = [...TIMEIT_VALUED, 'time', 'clock', 'process', 'verbose', 'help'];
+
+// The setup and statements timeit runs, read with its getopt spec (3.9-3.11's letters, a superset of later ones)
+function timeitProgram(words: readonly string[]): string {
+  const setup: string[] = [];
+  let i = 0;
+  options: for (; i < words.length; i++) {
+    const w = words[i]!;
+    if (w === '--') {
+      i++;
+      break;
+    }
+    if (!w.startsWith('-') || w === '-') break;
+    if (w.startsWith('--')) {
+      const eq = w.indexOf('=');
+      const name = w.slice(2, eq < 0 ? undefined : eq);
+      const matches = TIMEIT_LONG.filter((o) => o.startsWith(name));
+      const opt = matches.includes(name) ? name : matches.length === 1 ? matches[0]! : undefined;
+      if (!opt) break;
+      if (TIMEIT_VALUED.includes(opt)) {
+        const value = eq < 0 ? (words[++i] ?? '') : w.slice(eq + 1);
+        if (opt === 'setup') setup.push(value);
+      }
+      continue;
+    }
+    for (let j = 1; j < w.length; j++) {
+      const c = w[j]!;
+      if ('nusr'.includes(c)) {
+        const value = w.slice(j + 1) || (words[++i] ?? '');
+        if (c === 's') setup.push(value);
+        continue options;
+      }
+      if (!'tcpvh'.includes(c)) break options;
+    }
+  }
+  return [...setup, ...words.slice(i)].join('\n');
 }
 
 type Peeled = { argv: string[] } | { script: string } | { hit: string };
@@ -153,7 +206,7 @@ function assignmentHit(word: string): string | undefined {
   // perl reads each whitespace-separated word of PERL5OPT as its own switch, skipping a bare `-`, and the dash is optional
   const hides = value.split(/\s+/).filter(Boolean).some((w) => {
     const walk = walkInterpreter(['perl', w.startsWith('-') ? w : `-${w}`], 'perl', 'perl');
-    return 'unaccounted' in walk || walk.code.length > 0;
+    return 'unaccounted' in walk || walk.code.length > 0 || !!walk.interactive;
   });
   return hides ? `PERL5OPT ${UNACCOUNTED}` : undefined;
 }
@@ -229,11 +282,21 @@ const UNFOLLOWED: Record<Lang, RegExp[]> = {
     /__import__\s*\(|\bimportlib\b|\bgetattr\s*\(\s*(os|subprocess)\b|\bpty\.|create_subprocess_(exec|shell)/,
     /HTTPS?Connection[\s\S]*['"](POST|PUT|PATCH|DELETE)['"]/,
     /\bctypes\b|\bsys\.modules\s*\[/,
+    /\bfrom\s+(os|posix)\s+import\s*\(|\bfrom\s+posix\s+import\b/,
   ],
-  node: [/\b(require|import)\s*\(\s*(?!(['"`])[^'"`$]*\2\s*\))/],
+  node: [
+    /\b(require|import)\s*\(\s*(?!(['"`])[^'"`$]*\2\s*\))/,
+    // Any Bun or Deno reference but a plain Bun.spawn call, which the argv sink reads
+    /\bBun\b(?!\.spawn(Sync)?\s*\()|\bDeno\b/,
+    /\b(globalThis|self|global|window)\s*(\?\.)?\[|\bReflect\.get\b|\bgetOwnPropertyDescriptor\b/,
+    /\bfrom\s*['"`]bun[:'"`]|\b(require|import)\s*\(\s*['"`]bun[:'"`]/,
+  ],
   ruby: [/\bopen\s*\(?\s*['"]\|/],
   perl: [/\bopen\s*\(?[^;]*['"]\s*(\|-?|-\|)\s*['"]|\bopen\s*\(?\s*\w+\s*,\s*['"]\s*\|/],
 };
+const PROCESS_MODULE = /\b(os|subprocess|pty|posix)\b/;
+// With a process module imported, a lookup by name can reach any of its functions under any alias
+const DYNAMIC_LOOKUP = /\b(getattr|vars|globals|locals|attrgetter|methodcaller)\s*\(|__dict__|__builtins__/;
 // child_process functions renamed on the way in (`{execSync: run}`, `{spawn as s}`, `cp['exec' + 'Sync']`)
 // Neither bracket run crosses a `[`, so an unclosed `[+[+[+…` can't make it backtrack
 const NODE_RENAMED = /\b(exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)\s*(:|\bas\b)|[\w)\]]\s*\[\s*['"`][^\][]*\]|\[[^\][+]*\+[^\][]*\]/;
@@ -255,6 +318,7 @@ const SINKS: Record<Lang, Sink[]> = {
     { re: /\b(execSync|exec)\s*\(/g, form: 'shell' },
     { re: /\b(spawnSync|spawn|execFileSync|execFile|fork)\s*\(/g, form: 'argv' },
     { re: /\beval\s*\(/g, form: 'shell' },
+    { re: /\bBun\.(spawnSync|spawn)\s*\(/g, form: 'argv' },
   ],
   ruby: [
     { re: /(\bsystem|\bexec|\bspawn|IO\.popen|Open3\.\w+|%x)\s*\(?/g, form: 'shell' },
@@ -270,10 +334,42 @@ const SINKS: Record<Lang, Sink[]> = {
 function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | undefined {
   if (lang === 'shell') return scanShellScript(code, check);
   if (code.length > MAX_CODE) return `${lang} code too long to scan`;
+  // python drops a backslash-newline inside literals too, so only the name patterns read the joined text
+  const joined = lang === 'python' ? code.replace(/\\\r?\n/g, ' ') : code;
+  for (const re of UNFOLLOWED[lang]) {
+    if (re.test(code) || (joined !== code && re.test(joined))) return `${lang} code reaching a process or network API by another name`;
+  }
+  if (lang === 'python') {
+    // Tested one statement at a time, so no pattern spans the whole code
+    const imports = joined.split(/[\r\n;]/).filter((s) => /\bimport\b/.test(s) && PROCESS_MODULE.test(s));
+    if (imports.some((s) => /\bas\b/.test(s))) return 'python code importing a process module under another name';
+    if (imports.length && DYNAMIC_LOOKUP.test(joined)) return 'python code looking up a process API by name';
+  }
+  // A continuation can also split a call's own tokens (`os.\⏎system(`), so calls are read with it removed as well
+  const removed = lang === 'python' ? code.replace(/\\\r?\n/g, '') : code;
+  const call = scanCalls(code, lang, check) ?? (removed !== code ? scanCalls(removed, lang, check) : undefined);
+  if (call) return call;
+  if (lang === 'ruby' || lang === 'perl') {
+    // Every consecutive pair, since a stray backtick in a regex or an escape shifts a left-to-right pairing
+    const ticks = [...code.matchAll(/`/g)].map((m) => m.index);
+    for (let k = 0; k + 1 < ticks.length; k++) {
+      const body = code.slice(ticks[k]! + 1, ticks[k + 1]);
+      if (/[$@]|#\{/.test(body)) return `${lang} backticks with a computed command`;
+      // perl and ruby resolve every escape (`\x67`, `\ `) before the shell sees the command
+      if (body.includes('\\')) return `${lang} backticks with escapes`;
+      // The pair may be two unrelated backticks (`s/[`"]//`), so text that isn't a script isn't escalated as one
+      if (!splitShellClauses(body)) continue;
+      const hit = check.command(body);
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
+function scanCalls(code: string, lang: Lang, check: WriteCheck): string | undefined {
   for (const re of HTTP_WRITES) if (re.test(code)) return `${lang} HTTP write`;
   if (HTTP_CLIENT.test(code) && HTTP_METHOD_CALL.test(code)) return `${lang} HTTP write`;
   for (const re of OPAQUE) if (re.test(code)) return `${lang} code that decodes or builds what it runs`;
-  for (const re of UNFOLLOWED[lang]) if (re.test(code)) return `${lang} code reaching a process or network API by another name`;
   // Node runs commands only through child_process, so `re.exec(s)` elsewhere isn't a sink
   const childProcess = lang === 'node' && code.includes('child_process');
   if (childProcess && NODE_RENAMED.test(code)) return 'node code renaming a child_process function';
@@ -281,15 +377,6 @@ function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | und
   for (const sink of sinks) {
     for (const m of code.matchAll(sink.re)) {
       const hit = sinkExternal(code, m.index + m[0].length, sink.form, lang, m[0], check);
-      if (hit) return hit;
-    }
-  }
-  if (lang === 'ruby' || lang === 'perl') {
-    for (const m of code.matchAll(/`([^`]*)`/g)) {
-      if (/#\{|\$/.test(m[1]!)) return `${lang} backticks with a computed command`;
-      // The pair may be two unrelated backticks (`s/[`"]//`), so text that isn't a script isn't escalated as one
-      if (!splitShellClauses(m[1]!)) continue;
-      const hit = check.command(m[1]!);
       if (hit) return hit;
     }
   }
@@ -387,6 +474,7 @@ function readLiteral(code: string, i: number, lang: CodeLang): { value: string; 
   if (k >= code.length) return undefined;
   if (q === '`' && value.includes('${')) return undefined;
   if (q === '"' && /#\{|\$[A-Za-z_{]/.test(value)) return undefined;
+  if ((lang === 'ruby' || lang === 'perl') && !verbatim && /[$@]|#\{/.test(value)) return undefined;
   return { value, end: k + close.length };
 }
 

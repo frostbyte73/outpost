@@ -235,26 +235,46 @@ const LANG_INFO: Record<Lang, ReadonlySet<string>> = {
 
 export type InterpWalk =
   | { unaccounted: string }
-  | { code: string[]; operand: string | undefined; info: boolean };
+  | {
+      code: string[];
+      operand: string | undefined;
+      operandAt?: number;
+      info: boolean;
+      // A REPL or debugger that reads stdin once the code or script has run
+      interactive?: boolean;
+      module?: { name: string; at: number };
+    };
+
+// perl splices a /…/, "…" or '…' -F value into `split(…)` verbatim, so only one plain delimited pattern is accounted for
+const PERL_SPLIT = /^(["'/])(?:\\.|(?!\1)[^\\$@(){};`\s])*\1$/;
 
 // An interpreter's options in order up to its script operand: the code handed inline, and any info flag before it
 export function walkInterpreter(argv: readonly string[], lang: Lang, prog: string): InterpWalk {
   // deno's -r is --reload and its --env-file takes a value only with `=`; for node both take the next word
   const deno = prog === 'deno';
+  const nodeItself = prog === 'node' || prog === 'nodejs';
   const code: string[] = [];
   let info = false;
+  let interactive = false;
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === '--') return { code, operand: argv[i + 1], info };
+    if (a === '--') return { code, operand: argv[i + 1], operandAt: i + 1, info, interactive };
     // `deno eval <code>` (and node's own `eval` alias) takes its code as the next word
     if (lang === 'node' && a === 'eval') {
       let k = i + 1;
       while (argv[k] !== undefined && DENO_EVAL_OPT.test(argv[k]!)) k++;
       const next = argv[k];
       if (next?.startsWith('-')) return { unaccounted: `${prog} eval option ${next}` };
-      return next === undefined ? { code, operand: a, info } : { code: [...code, next], operand: undefined, info };
+      return next === undefined
+        ? { code, operand: a, operandAt: i, info, interactive }
+        : { code: [...code, next], operand: undefined, operandAt: k + 1, info, interactive };
     }
-    if (a === '-' || !a.startsWith('-')) return { code, operand: a, info };
+    if (a === '-' || !a.startsWith('-')) {
+      // A repl takes --eval code or reads stdin; bun exec runs a Bun shell script, whose syntax isn't bash's
+      if ((deno || prog === 'bun') && a === 'repl') return { unaccounted: `${prog} repl` };
+      if (prog === 'bun' && a === 'exec') return { unaccounted: 'bun exec' };
+      return { code, operand: a, operandAt: i, info, interactive };
+    }
     if (LANG_INFO[lang].has(a)) { info = true; continue; }
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
@@ -273,7 +293,10 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       if (lang === 'node' && NODE_MODULE_OPTS.has(name) && /^data:/i.test(moduleValue)) {
         return { unaccounted: `node ${name} with a data: URL` };
       }
+      if (nodeItself && name === '--interactive') interactive = true;
       if (eq >= 0 || FLAG_LONG[lang].has(name) || (deno && name === '--env-file')) continue;
+      // bun's --config value is optional, so whether the next word is its value or the script can't be told
+      if (prog === 'bun' && name === '--config') return { unaccounted: 'bun option --config' };
       if (VALUED_LONG.has(name) && (lang === 'node' || lang === 'python')) { i++; continue; }
       if (lang === 'node' && NODE_FLAG_PREFIX.test(name)) continue;
       if (lang === 'ruby' && /^--(enable|disable)-/.test(name)) continue;
@@ -282,7 +305,11 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
     for (let j = 1; j < a.length; j++) {
       const c = a[j]!;
       const rest = a.slice(j + 1);
-      if (lang === 'python' && c === 'm') return { code, operand: undefined, info: true };
+      if (lang === 'python' && c === 'm') {
+        const mod = rest ? { name: rest, at: i + 1 } : { name: argv[i + 1] ?? '', at: i + 2 };
+        return { code, operand: undefined, info: true, interactive, module: mod };
+      }
+      if (c === 'i' && (lang === 'python' || nodeItself)) interactive = true;
       if (OCTAL_LETTERS[lang].includes(c)) {
         if (lang === 'perl' && c === '0' && /^[xX]/.test(rest)) return { unaccounted: 'perl option -0x' };
         j += /^[0-7]*/.exec(rest)![0].length;
@@ -296,24 +323,40 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       }
       // perl -d takes `:Module` attached, and is otherwise a flag
       if (lang === 'perl' && c === 'd') {
-        if (!/^[:=]/.test(rest)) continue;
+        if (!/^[:=]/.test(rest)) {
+          interactive = true;
+          continue;
+        }
         if (!/^:[A-Za-z_]\w*(::\w+)*$/.test(rest)) return { unaccounted: `perl option -d${rest}` };
         break;
       }
       if (deno && c === 'r') continue;
+      // deno's -c takes a config path; a word that could be a subcommand or an option instead is left unaccounted
+      if (deno && c === 'c') {
+        const value = argv[i + 1];
+        if (rest || !value || !/^[\w./-]+$/.test(value) || value.startsWith('-') || value === 'eval' || value === 'repl') {
+          return { unaccounted: 'deno option -c' };
+        }
+        // With a `-` in argv, reading the value as the operand keeps the stdin verdict
+        if (argv.includes('-')) return { code, operand: value, operandAt: i + 1, info, interactive };
+        i++;
+        break;
+      }
+      if (prog === 'bun' && c === 'c') return { unaccounted: 'bun option -c' };
       // perl splices a -M/-m value into the program as `use …;`, so only a value PERL_MODULE vouches for is accounted for
       if (lang === 'perl' && (c === 'M' || c === 'm') && !PERL_MODULE.test(rest || (argv[i + 1] ?? ''))) {
         return { unaccounted: `perl option -${c}` };
       }
       if (CODE_LETTERS[lang].includes(c)) {
         // CPython hands everything after -c to the script as sys.argv
-        if (lang === 'python') return { code: [...code, rest || (argv[i + 1] ?? '')], operand: undefined, info };
+        if (lang === 'python') return { code: [...code, rest || (argv[i + 1] ?? '')], operand: undefined, info, interactive };
         // node takes its code only as the next argument, so `-pe` is two flags, and `-p` before a flag is one too
         if (lang === 'node' && (rest || (c === 'p' && argv[i + 1]?.startsWith('-')))) continue;
         if (lang !== 'node') code.push(rest || (argv[++i] ?? ''));
         else if (argv[i + 1] !== undefined) code.push(argv[++i]!);
         break;
       }
+      if (lang === 'perl' && c === 'F' && /^["'/]/.test(rest) && !PERL_SPLIT.test(rest)) return { unaccounted: 'perl option -F' };
       if (ATTACHED_LETTERS[lang].includes(c)) break;
       if (VALUE_LETTERS[lang].includes(c)) {
         if (!rest) i++;
@@ -322,5 +365,5 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       if (!FLAG_LETTERS[lang].includes(c)) return { unaccounted: `${lang} option -${c}` };
     }
   }
-  return { code, operand: undefined, info };
+  return { code, operand: undefined, info, interactive };
 }
