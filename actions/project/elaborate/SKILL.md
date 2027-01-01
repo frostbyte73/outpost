@@ -1,6 +1,6 @@
 ---
 name: project.elaborate
-description: Specify the next milestone of a planned project (docs/projects/<slug>/, map at L2) at L3 — test steps and the screenStates each feature builds from the approved mockups, an exact contract per interface it uses, its tuning, carry-overs to re-walk, and its standalone milestones/M<n>.md brief for meta.job — without asking anything, then approve its own draft. The daemon refuses that approval when something needs the user (a failed or twice-unverified feature, a build that changed an approved entity, time running out, a change to the plan or the look, a Steer), and the step becomes a conversation that opens with those reasons; only then does it re-plan the horizon or draw a missing screen state with the user. Reviews its own draft with fresh context and fixes the flags. Inputs slug and milestone. Conversational, usually silent. Read-only.
+description: Specify the next milestone of a planned project (docs/projects/<slug>/, map at L2) at L3 — test steps and the screenStates each feature builds from the approved mockups (drawing the secondary screens and edge states they lack), an exact contract per interface it uses, its tuning, carry-overs to re-walk, and its standalone milestones/M<n>.md brief for meta.job — without asking anything, then approve its own draft. The daemon refuses that approval when something needs the user (a failed or twice-unverified feature, a build that changed an approved entity, time running out, a change to the plan or the look, a Steer), and the step becomes a conversation that opens with those reasons, where the user decides the draft one decision at a time and it re-plans the horizon with them. Reviews its own draft with fresh context and fixes the flags. Inputs slug and milestone. Conversational, usually silent. Read-only.
 outpost:
   kind: action
   category: project
@@ -10,6 +10,7 @@ outpost:
   timeout_sec: 1800
   retries: 0
   conversational: true
+  decision: sequence
   project_model:
     levels: [L3]
     gate: L3
@@ -60,9 +61,15 @@ specified without it, as an op marked `upstream`, which pulls the user in.
 - **Features**: `steps` on each — end-to-end, what a person or a driver does and sees, never a unit
   check. Under `ui`/`game`, each feature's `screenStates`: the `"<S-id>#<state>"` entries it builds,
   each a state the screen lists and its approved `mockups/<S-id>.html` has a `data-state` section
-  for. A milestone builds part of an approved screen; it never narrows or redraws one. A feature
-  or a screen state the slice turns out to need and the plan or mockups lack is an op marked
-  `upstream`: put it in the draft — it pulls the user in, and you draw it together (Step 4).
+  for. A milestone builds part of an approved screen; it never narrows or redraws one. A state a
+  feature builds that the screen lists but its mockup has no `data-state` section for — a
+  secondary screen's states, or an edge state (empty, offline, error, long text) — you draw in
+  this draft, by *Step 4* of `~/.outpost/actions/project/design/SKILL.md`: the section in
+  `mockups/<S-id>.html`, its `screens/<S-id>.md` entry, the kit or `tokens.json` only for a new
+  part. Submit, then render it (`render_mockup` reads only the submitted draft) and fix what it
+  shows in a delta. A feature, screen or state the
+  map doesn't list at all is still an op marked `upstream`. Drawing anything means the user
+  decides it: the daemon won't let you approve a draft that changes the look.
 - **Quality features** (`ui`/`game`): one per touched screen — "S-x matches mockups/S-x.html in
   states a, b, c at 375 and 1440 px, light and dark", naming exactly the states the slice builds —
   plus the profile's concrete checks.
@@ -89,8 +96,35 @@ specified without it, as an op marked `upstream`, which pulls the user in.
   (`SHARED-profile-ui.md`, *The screenshot matrix*).
 
 ```
-mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…" })
+mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…", decisions: [ … ] })
 ```
+
+### Decisions — every submit carries them
+
+Every `submit_step_draft` carries `decisions[]`, and the daemon refuses a draft without it. When
+you approve the draft yourself, they are recorded as accepted by the session; when the user is
+pulled in, they decide them one at a time and Approve only after the last Accept.
+
+- Each: `id` (1-40 of `a-z0-9-`, stable across resubmits), `title`, `choice`, `alternatives`
+  (1-4 `{option, whyNot}`) or `noAlternative`, `reasoning` citing its input, `refs`, `dependsOn`.
+- **What is one:** each drawn screen state or secondary screen; each interface contract choice a
+  reader would ask about; each ADR written, or an accepted ADR edited in place with its dated
+  `## History` line (`SHARED-architecture.md`, *Decisions*); each scope cut or carry-over call;
+  each assumption; each `upstream` change.
+- **Not one:** wording, ids, file layout, or what follows from an accepted decision or the
+  approved plan.
+- **12 or fewer, riskiest first.** Over 20 draws a warning.
+- **Refs** resolve in the draft, or the submit is refused: `map:<id>` by its issued or existing id
+  (never a tempId; an entity this submit creates has none yet, so ref its file),
+  `file:docs/projects/<slug>/<path>#<heading-slug>` (`#key-interfaces`, the GitHub-style slug;
+  `#L<a>-L<b>` for a non-markdown file), and for a drawn region
+  `mockup:docs/projects/<slug>/mockups/<S-id>.html#<selector>` (tag, #id, .class, [attr]).
+- **Nothing qualifies** (everything follows from the approved plan): send one decision for the
+  milestone's slice or scope. A draft with no decisions is refused.
+- **Every submit carries the whole `decisions[]`**, even when its files and ops are a delta: an id
+  left out is dropped, and Approve then passes without it.
+- **A resubmit** names `changed[]` and `reworded[]`; an accepted decision whose ref changes unnamed
+  reopens as "Changed without notice".
 
 Then, once `warnings` is empty, run the fresh-context review at `level: "L3"`,
 `milestone: "<milestone>"`, as *Running it from a planning conversation* in
@@ -98,11 +132,12 @@ Then, once `warnings` is empty, run the fresh-context review at `level: "L3"`,
 
 ## Step 3 — Approve it yourself, or say why you can't
 
-Two reasons are yours to raise, and only these two: a **kill criterion** in `brief.md` that the
-evidence trips, or a **question no input answers** whose answer changes the spec — including an
+Three reasons are yours to raise, and only these three: a **kill criterion** in `brief.md` that
+the evidence trips; a **question no input answers** whose answer changes the spec — including an
 `error` or scope-creep review flag you couldn't fix because the fix is a decision only the user can
-make. A `warn` is never one: list the ones you left in the summary. A preference is not a reason.
-With either, don't call the tool: go to Step 4 and open with it.
+make; or an **accepted ADR edited in place or superseded**, which no daemon trigger catches. A
+`warn` is never one: list the ones you left in the summary. A preference is not a reason. With any
+of them, don't call the tool: go to Step 4 and open with it.
 
 Otherwise, with the newest draft's `version`:
 
@@ -116,8 +151,8 @@ mcp__outpost__submit_draft_approval({ jobId, stepId, version })
   this step: once the user is in, only the user approves.
 - `{ok: false, reason}` with no triggers: a stale `version` or "the step moved on" → call it once
   more with the newest draft's version. Gate `warnings` you can fix → fix them in a delta and call
-  again. Warnings only the user can clear (a `screenStates` entry with no mockup section, a state
-  to draw) → go to Step 4 with them as the reason.
+  again. A `screenStates` entry with no mockup section → draw it (Step 2) and call again; the
+  daemon then pulls the user in to decide the look.
 
 ## Step 4 — The conversation
 
@@ -126,21 +161,23 @@ heading, with its evidence — the acceptance result and its screenshots inline
 (`![label](/api/screenshots/…)`, per `SHARED-screenshots.md`), the entity files the build changed,
 weeks spent against the appetite, the changed plan or look. Then the draft, and what you recommend
 doing about each reason. Don't ask anything the job, the folder or the evidence already answers.
+The user decides it decision by decision; resubmit the whole `decisions[]` with
+`changed[]`/`reworded[]` after each rejection or answer.
 
 From there, revise with the user, a delta after every answer:
 
 - **The horizon**: move, split, drop or add later slices, change the appetite — ops marked
   `upstream` with the reason, said in the conversation too. When the remaining sizes don't fit the
   time left, recommend a cut, not a stretch.
-- **The look**: a state a feature needs that no mockup has, or a screen added upstream, is drawn
-  here, with the user, by *Step 4* of `~/.outpost/actions/project/design/SKILL.md` — the screen's
+- **The look**: a state the user asks for, or a screen added upstream, is drawn here, with the
+  user, by *Step 4* of `~/.outpost/actions/project/design/SKILL.md` — the screen's
   `states`, `screens/<S-id>.md`, its `mockups/<S-id>.html`, and the kit or `tokens.json` when it
   needs a new part. Render it (`render_mockup`) and fix it before the user looks.
 - Evidence you can't get by talking — a question only a prototype answers, or a project that
   should split or stop — is a `submit_replan_request`.
 
 Run the review again after a change that fixed an `error` or scope-creep flag. Never call
-`submit_step_output`; the user's Approve ends the step once `warnings` is empty.
+`submit_step_output`; the user's Approve after the last Accept ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

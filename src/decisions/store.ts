@@ -96,6 +96,7 @@ type Row = Record<string, string | number | null>;
 type ItemNow = { sequence_id: string; state: ItemState; state_reason: string | null; resolved_at: number | null; seq_version: number };
 
 const isAccepted = (s: ItemState) => s === 'accepted' || s === 'reworded';
+const SESSION_ACCEPTS: ReadonlySet<ItemState> = new Set<ItemState>(['open', 'reopened', 'updated']);
 
 // Unsent Rejects and Asks with what their liveness turns on
 const UNSENT = `SELECT v.id, v.verdict, v.note, v.item_id, v.item_version, v.sequence_id, v.at, i.version AS i_version, i.state AS i_state
@@ -283,6 +284,33 @@ export class DecisionStore {
     const seq = this.current(key)!;
     this.changed(seq.id);
     return seq;
+  }
+
+  // A self-approved draft: what the user never decided is recorded as the session's, in the write that resolves it
+  acceptOpenAndResolve(key: DraftKey, now = Date.now()): { ok: true } | { ok: false; reason: string } {
+    let reason: string | undefined;
+    let seqId: string | undefined;
+    this.db.write((tx) => {
+      const cur = latest(tx, key);
+      if (!cur || cur.resolved_at !== null) return;
+      const id = String(cur.id);
+      const items = tx.all<{ id: string; state: ItemState; state_reason: string | null }>(
+        "SELECT id, state, state_reason FROM decision_item WHERE sequence_id = ? AND state <> 'dropped'", [id]);
+      if (items.some((i) => i.state === 'rejected')) { reason = 'a decision the user rejected is still waiting on the author'; return; }
+      if (this.standingDeclineAt(tx, id) !== undefined) { reason = 'the user declined this draft'; return; }
+      // Resolving drops an unsent Ask or Reject: queuedSequenceIds only sweeps open sequences
+      if (this.queued(id).length) { reason = 'a verdict is still on its way to the author'; return; }
+      for (const i of items) {
+        if (!SESSION_ACCEPTS.has(i.state)) continue;
+        insertVerdict(tx, randomUUID(), { sequenceId: id, itemId: i.id, verdict: 'accept', by: 'session', prior: i }, now);
+        tx.run("UPDATE decision_item SET state = 'accepted', decided_at = ?, decided_by = 'session' WHERE id = ?", [now, i.id]);
+      }
+      tx.run('UPDATE decision_sequence SET resolved_at = ? WHERE id = ?', [now, id]);
+      seqId = id;
+    });
+    if (reason) return { ok: false, reason };
+    this.changed(seqId);
+    return { ok: true };
   }
 
   recordVerdict(v: NewVerdict, now = Date.now()): DecisionVerdict {

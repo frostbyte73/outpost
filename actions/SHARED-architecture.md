@@ -2,7 +2,7 @@
 
 An architecture planned from a brief tends to fail in two ways. It over-builds: services, queues and caches for load nobody has, new technology because it's interesting, and extension points for futures nobody asked for. Or it looks plausible but skips the hard constraints: who owns which data, what happens when a call fails, and what "fast enough" means in numbers. Models do both readily, because a familiar stack of boxes reads as competent. This file is the bar for every action that plans or reviews a project's architecture: its containers, interfaces, decisions and checks.
 
-Precedence: the repo's `CLAUDE.md` / `AGENTS.md` and an accepted ADR win, then this file. An accepted ADR stands until a new ADR supersedes it.
+Precedence: the repo's `CLAUDE.md` / `AGENTS.md` and an accepted ADR win, then this file. An accepted ADR stands until it is edited in place or superseded (*Decisions* below).
 
 ## Start small (L1, `project.plan`)
 
@@ -43,14 +43,15 @@ Precedence: the repo's `CLAUDE.md` / `AGENTS.md` and an accepted ADR win, then t
   - `Decision` in the form "We will…";
   - `Alternatives`: at least two that someone could reasonably pick, and for the stack at least three, including the boring one and anything the user already runs;
   - `Consequences`, at least one of them negative;
-  - `Confirmation`: the fitness check that enforces it, or "manual review" with the reason.
+  - `Confirmation`: the fitness check that enforces it, or "manual review" with the reason;
+  - `History`: a dated line per change (`- YYYY-MM-DD: what changed and why`), starting with `written`.
 - **Failures:**
   - only pros;
   - hidden costs;
   - an alternative nobody would choose;
   - a single option;
   - pages of design detail inside the record.
-- **An accepted ADR is never edited.** A changed decision is a new ADR whose Status supersedes the old one. The old one's Status is updated to point at the new one; that is the only edit an accepted ADR gets.
+- **An accepted ADR is edited in place when a decision changes how it works.** Edit its sections and append a dated line to `## History` saying what changed and why; git keeps every past version. Each in-place edit is its own decision in the step's sequence, never silent. A new ADR that supersedes the old one is only for a decision replaced by a different one (another store, another runtime): the old one's Status then reads `superseded by NNNN`, and that is the only edit it gets.
 
 ## Interfaces and contracts (L2 table, L3 contract)
 

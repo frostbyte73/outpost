@@ -413,8 +413,8 @@ describe('self-approval', () => {
       summary: 's', gate: 'none', ops: [], upstream: [], warnings,
     }),
   });
-  function setup(extra: Partial<ActionStep> = {}) {
-    const h = makeEngine(registry);
+  function setup(extra: Partial<ActionStep> = {}, decisions?: DecisionIntake) {
+    const h = makeEngine(registry, decisions);
     const jobId = seed(h.queue, h.engine, shapeStep({
       action: 'project.elaborate', title: 'Specify M2', conversational: true,
       inputs: { slug: SLUG, milestone: 'M2' }, authorDraft: specDraft(1), ...extra,
@@ -446,6 +446,40 @@ describe('self-approval', () => {
     });
     expect(events.find((e) => e.kind === 'step_resolved')).toMatchObject({ who: 'session' });
     expect(queue.get(jobId)!.steerNext).toBeFalsy();
+  });
+
+  it('records the open decisions as the session\'s, unless the user rejected one or has a verdict on its way', async () => {
+    const run = async (bState?: 'rejected', asked?: boolean) => {
+      const store = new DecisionStore(openScratchDb());
+      const h = setup({}, createDecisionIntake({ store, decisionOf: () => 'sequence' }));
+      h.queue.mutate(h.jobId, (j): JobRecord => ({ ...j, steerNext: false }));
+      const key = { jobId: h.jobId, stepId: 's', draftKind: 'author_draft' as const, draftRef: 'author-draft' };
+      const item = (authorId: string, position: number) => ({
+        authorId, position, title: authorId, choice: 'c', alternatives: [{ option: 'o', whyNot: 'w' }],
+        reasoning: 'r', refs: [{ ref: 'file:x', hash: 'h' }], dependsOn: [],
+      });
+      const saved = store.save({ ...key, draftVersion: 1, items: [item('a', 1), { ...item('b', 2), ...(bState ? { state: bState } : {}) }] });
+      if (asked) store.recordVerdict({ sequenceId: saved.id, itemId: saved.items[0]!.id, verdict: 'ask', note: 'why?' });
+      await h.engine.requestSelfApproval(h.jobId, 's', 1);
+      await h.endTurn();
+      return { step: stepOf(h.queue, h.jobId), seq: store.current(key)!, store };
+    };
+
+    const clear = await run();
+    expect(clear.step.state).toBe('resolved');
+    expect(clear.seq.resolvedAt).toBeDefined();
+    expect(clear.seq.items.map((i) => [i.state, i.decidedBy])).toEqual([['accepted', 'session'], ['accepted', 'session']]);
+    expect(clear.store.verdicts(clear.seq.id).map((v) => [v.verdict, v.by])).toEqual([['accept', 'session'], ['accept', 'session']]);
+
+    const rejected = await run('rejected');
+    expect(rejected.step.state).toBe('waiting');
+    expect(rejected.seq.resolvedAt).toBeUndefined();
+    expect(rejected.seq.items.some((i) => i.decidedBy === 'session')).toBe(false);
+
+    const asked = await run(undefined, true);
+    expect(asked.step.state).toBe('waiting');
+    expect(asked.seq.resolvedAt).toBeUndefined();
+    expect(asked.store.queued(asked.seq.id)).toHaveLength(1);
   });
 
   it('refuses for an action without self_approve', async () => {

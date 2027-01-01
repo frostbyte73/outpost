@@ -27,8 +27,10 @@ level: <L1|L2|L3>. milestone: <M<n>, L3 only>. Reply with the review JSON only.
 the inputs and the folder usually settle what the fix should be. Don't walk the user through
 findings you resolved. Show the user only the flags that need a decision only they can make — a
 no-go the plan seems to need, a cut, a risk to accept — each with its file and line and what you'd
-do, in the same list as your questions beside the draft, not as a separate round. Record their
-answer in the draft: the fix, or their acceptance with a reason (a risk
+do, in the same list as your questions beside the draft, not as a separate round. An action that
+declares `decision: sequence` sends each instead as a decision in the draft's sequence, with what
+you'd do as its `choice`. Record their answer in the draft: the fix, or their acceptance with a
+reason (a risk
 `resolvedBy: {kind: "accepted", ref: "<reason>"}`, or a concern). A flag that needs evidence you
 can't get by talking (a question only a prototype answers) is a `submit_replan_request` asking for
 a `project.spike`. The draft is ready when every `error` and scope-creep flag is fixed or accepted.
@@ -94,8 +96,10 @@ Hold the folder against the shared bars, at the level just approved. Each sectio
 - **Architecture** (every project; `SHARED-architecture.md`): a container with no stated reason;
   an innovation token spent for nothing; data with two writers; an interface with no failure
   behaviour; a quality attribute with no number; an ADR with one real option, no negative
-  consequence, no `Status` or no `Confirmation`; an accepted ADR edited in place instead of
-  superseded; a fitness check that can't fail or that no ADR names; (L3) a contract missing
+  consequence, no `Status` or no `Confirmation`; an accepted ADR changed in place with no dated
+  `## History` line, superseded where only how it works changed, or edited in place where the
+  decision was replaced by a different one; a fitness check that can't fail or that no ADR names;
+  (L3) a contract missing
   errors, auth, idempotency or limits.
 - **UX** (`ui`; `SHARED-ux.md`): walk each scenario through the screens as well as the
   containers — entry, affordance, screen, the state shown on failure, recovery. A core activity

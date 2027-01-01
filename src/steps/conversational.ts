@@ -244,8 +244,14 @@ export function approveAuthorDraft(
     if ('refusal' in approved) return { ok: false, status: 409, reason: approved.refusal };
     output = approved.output;
   }
+  const key = authorKey(jobId, stepId);
+  // A user Approve passed the route's decision guard; the session's own approval records what it accepted
+  if (opts.selfApproved) {
+    const settled = host.decisions?.settleBySession(key);
+    if (settled && !settled.ok) return { ok: false, status: 409, reason: settled.reason };
+  }
   host.resolve(jobId, stepId, output, opts.who ?? 'user');
-  host.decisions?.settle(authorKey(jobId, stepId));
+  if (!opts.selfApproved) host.decisions?.settle(key);
   if (host.projectSpec(step.action)?.selfApprove) host.specSettled(jobId, stepId, !!opts.selfApproved);
   // The transcript stays as history; only the live session goes.
   if (step.sessionId) host.closeSession(step.sessionId);
