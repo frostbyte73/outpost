@@ -2,7 +2,7 @@
 import { describe, it, expect, vi } from 'vitest';
 
 if (typeof CSS === 'undefined') (globalThis as any).CSS = { escape: (s: string) => s };
-vi.mock('../../src/pwa/state/work.js', () => ({ work: { acceptDraft: vi.fn(), reviseDraft: vi.fn(), denyDraft: vi.fn(), setStepPreapprovals: vi.fn() } }));
+vi.mock('../../src/pwa/state/work.js', () => ({ work: { acceptDraft: vi.fn(), reviseDraft: vi.fn(), denyDraft: vi.fn(), setStepPreapprovals: vi.fn(), get: () => ({ byId: new Map() }), forBackend: () => null } }));
 vi.mock('../../src/pwa/app-bridge.js', () => ({ showStatusToast: vi.fn(), openSession: vi.fn() }));
 
 // @ts-expect-error PWA modules are plain JS; tests import them at runtime.

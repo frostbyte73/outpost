@@ -7,6 +7,7 @@
 
 import { work } from '../../state/work.js';
 import { nav } from '../../state/nav.js';
+import { decisions } from '../../state/decisions.js';
 import { setHtmlIfChanged } from '../../utils/keyed-rows.js';
 import { focusAction, sessionsOnJob } from '../../vm/tracked.js';
 import { renderActivityStream } from '../work/activity-stream.js';
@@ -115,7 +116,13 @@ function focusCardHtml(job, fa) {
   let cta = '';
   const ctaStep = sessionCta(job, fa.cta);
   if (ctaStep) cta = sessionDoneComposerHtml(ctaStep, 'data-focus-cta');
-  else if (fa.cta.action !== 'none') cta = `<button type="button" class="o-focus-cta" data-focus-cta>${escapeHtml(fa.cta.label)} →</button>`;
+  // An open decision card carries the job's one primary action, so the rail's pointer to it steps back
+  else if (fa.cta.action !== 'none') {
+    const quiet = (decisions.get().byJob.get(job.id) ?? []).some((q) => (fa.cta.stepId
+      ? q.stepId === fa.cta.stepId
+      : fa.cta.action === 'review-plan' && q.draftKind === 'plan'));
+    cta = `<button type="button" class="o-focus-cta${quiet ? ' is-quiet' : ''}" data-focus-cta>${escapeHtml(fa.cta.label)} →</button>`;
+  }
   return `
     <div class="o-focus-card">
       <div class="o-focus-label">◆ ${escapeHtml(focusLabel(fa))}</div>
@@ -150,7 +157,9 @@ export function renderFocusCard(mount, jobId) {
     wireFocusCard(mount, job, fa);
   };
   paint();
-  return work.subscribe(paint);
+  const unsubWork = work.subscribe(paint);
+  const unsubDecisions = decisions.subscribe(paint);
+  return () => { unsubWork(); unsubDecisions(); };
 }
 
 export function renderContext(mount) {
@@ -246,5 +255,6 @@ export function renderContext(mount) {
   paint();
   unsubWork = work.subscribe(paint);
   unsubNav = nav.subscribe(paint);
-  return () => { unsubWork(); unsubNav(); };
+  const unsubDecisions = decisions.subscribe(paint);
+  return () => { unsubWork(); unsubNav(); unsubDecisions(); };
 }

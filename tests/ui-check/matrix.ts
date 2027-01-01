@@ -6,22 +6,26 @@ import { chromium, type Browser, type BrowserContext, type Page, type Route, typ
 import { resolveOutputPath, writePngAtomic } from '../../src/permissions/screenshot/capture.mjs';
 import { startDaemon, type DaemonHandle } from '../e2e/harness/daemon.js';
 import { click, DESKTOP_SURFACES, FIRST_ROW, HarnessError, MOBILE_TABS, overflowScan } from './rendered.js';
-import { DECISION_JOB, DECISION_STATES, DECISION_THREAD, decisionSnapshot, seedOpts, type DecisionState } from './seed.js';
+import {
+  DECISION_KINDS, DECISION_STATES, DECISION_THREAD, decisionSnapshot, KIND_JOB, KIND_STATES, kindSnapshot, seedOpts,
+  type DecisionKind, type DecisionState,
+} from './seed.js';
 
 const STATES = ['empty', 'loading', 'error', 'long-text'] as const;
 const VIEWPORTS = [{ width: 375, height: 812 }, { width: 768, height: 1024 }, { width: 1440, height: 900 }];
 const SCHEMES = ['light', 'dark'] as const;
-const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--peer | --peer-offline] [--decisions] [--json]';
+const USAGE = 'usage: npm run ui:matrix -- --surface <sessions|tracked|skills|cockpit|runs|schedules|settings> [--detail] [--open <selector>] [--peer | --peer-offline] [--decisions [plan|gate|write_draft]] [--json]';
 
 type State = (typeof STATES)[number] | DecisionState;
 // `open`: a selector clicked after navigation, for an overlay only reachable from inside a surface.
 // `peer`: register a second seeded daemon as another backend, so the workspace rail and switcher render.
 // `peerOffline`: boot into the peer's workspace, then drop its sockets so it goes read-only.
-// `decisions`: Tracked's conversational step with a decision sequence, in DECISION_STATES instead of STATES.
-type Args = { surface: string; detail: boolean; open: string; json: boolean; peer: boolean; peerOffline: boolean; decisions: boolean };
+// `decisions`: a Tracked draft with a decision sequence — the conversational step in DECISION_STATES,
+// or a plan, gate or write draft (`decisionKind`) in KIND_STATES — instead of STATES.
+type Args = { surface: string; detail: boolean; open: string; json: boolean; peer: boolean; peerOffline: boolean; decisions: boolean; decisionKind: DecisionKind };
 
-const statesFor = (args: Args): readonly State[] => (args.decisions ? DECISION_STATES : STATES);
-const isDecisionState = (s: State): s is DecisionState => (DECISION_STATES as readonly string[]).includes(s);
+const statesFor = (args: Args): readonly State[] => (!args.decisions ? STATES : args.decisionKind === 'author_draft' ? DECISION_STATES : KIND_STATES);
+const isDecisionState = (s: State): s is DecisionState => ([...DECISION_STATES, ...KIND_STATES] as readonly string[]).includes(s);
 type Scheme = (typeof SCHEMES)[number];
 type Raw = { rule: string; locator: string; detail: string };
 
@@ -53,6 +57,7 @@ function parseArgs(argv: string[]): Args {
   let peer = false;
   let peerOffline = false;
   let decisions = false;
+  let decisionKind: DecisionKind = 'author_draft';
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--surface') surface = argv[++i] ?? '';
@@ -61,13 +66,20 @@ function parseArgs(argv: string[]): Args {
     else if (a === '--json') json = true;
     else if (a === '--peer') peer = true;
     else if (a === '--peer-offline') { peer = true; peerOffline = true; }
-    else if (a === '--decisions') decisions = true;
-    else throw new UsageError(`unknown argument ${a}`);
+    else if (a === '--decisions') {
+      decisions = true;
+      const kind = argv[i + 1];
+      if (kind && !kind.startsWith('--')) {
+        if (!(DECISION_KINDS as readonly string[]).includes(kind)) throw new UsageError(`unknown decision kind ${kind}`);
+        decisionKind = kind as DecisionKind;
+        i++;
+      }
+    } else throw new UsageError(`unknown argument ${a}`);
   }
   if (!DESKTOP_SURFACES.includes(surface)) throw new UsageError(surface ? `unknown surface ${surface}` : '--surface is required');
   if (argv.includes('--open') && (!open || open.startsWith('--'))) throw new UsageError('--open needs a selector');
   if (decisions && surface !== 'tracked') throw new UsageError('--decisions needs --surface tracked');
-  return { surface, detail: detail || decisions, open, json, peer, peerOffline, decisions };
+  return { surface, detail: detail || decisions, open, json, peer, peerOffline, decisions, decisionKind };
 }
 
 // Runs in the page. Line boxes, not the bounding box: a wrapped inline's bounding box covers its neighbours.
@@ -121,8 +133,9 @@ function fontScan(): { used: string[]; allowed: string[] } {
 }
 
 // The sequence rides the job snapshot, so it's added to the daemon's own job list rather than seeded in its store
-async function routeDecisions(context: BrowserContext, state: DecisionState): Promise<void> {
-  const add = (j: { id?: string } | undefined) => (j?.id === DECISION_JOB ? { ...j, decisions: decisionSnapshot(state) } : j);
+async function routeDecisions(context: BrowserContext, state: DecisionState, kind: DecisionKind): Promise<void> {
+  const snapshot = () => (kind === 'author_draft' ? decisionSnapshot(state) : kindSnapshot(kind, state));
+  const add = (j: { id?: string } | undefined) => (j?.id === KIND_JOB[kind] ? { ...j, decisions: snapshot() } : j);
   await context.route(/\/api\/work\/jobs(\/[\w.-]+)?(\?.*)?$/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const res = await route.fetch();
@@ -130,7 +143,7 @@ async function routeDecisions(context: BrowserContext, state: DecisionState): Pr
     await route.fulfill({ response: res, json: Array.isArray(body?.jobs) ? { ...body, jobs: body.jobs.map(add) } : { ...body, job: add(body?.job) } });
   });
   await context.route('**/decisions/*/thread', (route) => route.fulfill({ json: { itemId: 'd3', messages: DECISION_THREAD } }));
-  const items = decisionSnapshot(state).sequences[0]!.items;
+  const items = snapshot().sequences[0]!.items as Record<string, unknown>[];
   await context.route(/\/decisions\/[\w-]+$/, (route) => {
     if (route.request().method() === 'POST') return route.fulfill({ json: {} });
     const item = items.find((i) => route.request().url().endsWith(`/decisions/${i.id}`));
@@ -155,13 +168,15 @@ async function decisionInteraction(page: Page, state: DecisionState): Promise<st
     await page.keyboard.type('Tablets come out at the reservoir sites.');
   } else if (state === 'ask') {
     await page.locator('.dc-msg').first().waitFor({ timeout: 3000 }).catch(() => {});
+  } else if (state === 'whole') {
+    await page.locator('[data-dc-whole]').locator('visible=true').first().click();
   }
   // At 375 the card starts below the fold; wider, scrolling would tuck its head under the sticky job header
   await card.evaluate((el) => { if (el.getBoundingClientRect().top > innerHeight * 0.6) el.scrollIntoView({ block: 'start' }); });
   return undefined;
 }
 
-async function navigate(page: Page, surface: string, detail: boolean, decisions = false): Promise<string | undefined> {
+async function navigate(page: Page, surface: string, detail: boolean, decisionJob?: string): Promise<string | undefined> {
   const mobile = (await page.locator('.m-tab').count()) > 0;
   if (mobile) {
     if (MOBILE_TABS.includes(surface)) await click(page, `.m-tab[data-tab="${surface}"]`);
@@ -174,8 +189,8 @@ async function navigate(page: Page, surface: string, detail: boolean, decisions 
   }
   if (!detail) return undefined;
   // Mobile lists aren't inside .o-frame-list; :visible skips the More screen's rows left in the DOM.
-  const row = decisions
-    ? page.locator(`[data-job-id="${DECISION_JOB}"]`).locator('visible=true').first()
+  const row = decisionJob
+    ? page.locator(`[data-job-id="${decisionJob}"]`).locator('visible=true').first()
     : page.locator(mobile ? '.o-row:visible, .settings-nav-item:visible' : FIRST_ROW).first();
   if (!(await row.count())) return 'no row for --detail';
   await row.click();
@@ -228,7 +243,7 @@ async function captureCell(
     await context.route('**/api/**', (route) => route.fulfill({ status: 500, body: 'error' }));
     await context.routeWebSocket(/.*/, (ws) => ws.close());
   }
-  if (isDecisionState(state)) await routeDecisions(context, state);
+  if (isDecisionState(state)) await routeDecisions(context, state, args.decisionKind);
   const page = await context.newPage();
   const consoleErrors: string[] = [];
   page.on('console', (m) => {
@@ -240,7 +255,7 @@ async function captureCell(
   try {
     if (!settlesOffline) await setDaemonMode(baseUrl, scheme);
     await page.goto(baseUrl, { waitUntil: settlesOffline ? 'domcontentloaded' : 'networkidle' });
-    cell.error = await navigate(page, args.surface, args.detail, args.decisions);
+    cell.error = await navigate(page, args.surface, args.detail, args.decisions ? KIND_JOB[args.decisionKind] : undefined);
     if (isDecisionState(state) && !cell.error) cell.error = await decisionInteraction(page, state);
     if (args.open && !cell.error) {
       // The detail pane paints its transcript after the row click resolves, so wait for the target rather than count it.

@@ -1,4 +1,4 @@
-// One decision at a time above a conversational draft; it paints itself, because a verdict frame never repaints the step card.
+// One decision at a time above any draft that carries a sequence; it paints itself, because a verdict frame never repaints the card it sits in.
 
 import { decisions } from '../../state/decisions.js';
 import { work } from '../../state/work.js';
@@ -16,6 +16,8 @@ const shownAt = new Map();
 const threads = new Map();
 const detailTried = new Set();
 const repaints = new Map();
+// The live mount per draft: a host rebuild mounts again, and the one it replaced must let go of its subscriptions and detached DOM
+const mounts = new Map();
 
 const KEYS = { 'decision.accept': 'accept', 'decision.reject': 'reject', 'decision.ask': 'ask', 'decision.undo': 'undo' };
 const FIELDS = {
@@ -32,35 +34,39 @@ const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const itemKey = (item) => `${item.id}@${item.version}`;
 const textKey = (u) => `${u.field}:${u.fieldItem}`;
 
-// The Whole draft expansion: the draft behind the card, or the card's body behind the draft
-export function toggleWhole(jobId, stepId) {
-  const u = ui(`${jobId}:${stepId}`);
-  u.whole = !u.whole;
-  repaints.get(`${jobId}:${stepId}`)?.();
-}
+// The card's place in a host ([data-dc-host]) and its Whole toggle, which shows the draft behind the card or the card's body behind the draft
+export const decisionMountHtml = (label) => `<div class="dc-mount"></div>
+  <button type="button" class="o-chip dc-whole-toggle" data-dc-whole aria-expanded="false" hidden><span>${escapeHtml(label)}</span></button>`;
 
-export function mountDecisionCard(mount, { jobId, stepId }) {
-  const k = `${jobId}:${stepId}`;
-  const pane = mount.closest('.ad-pane');
+// `scope` holds the host's [data-dc-approve="<draftKind>"] controls when they sit outside it; `passage` draws what a decision refers to
+export function mountDecisionCard(mount, { jobId, stepId, draftKind, draftRef, scope, passage, lock }) {
+  const k = [jobId, stepId ?? '-', draftKind, draftRef ?? ''].join(':');
+  mounts.get(k)?.();
+  const host = mount.closest('[data-dc-host]');
+  const within = scope ?? host;
   const step = () => work.get().byId.get(jobId)?.steps.find((s) => s.id === stepId);
   const repaintLive = () => repaints.get(k)?.();
-  const sessionId = step()?.sessionId;
+  const sessionId = draftKind === 'author_draft' ? step()?.sessionId : undefined;
   let view = null;
   let seq = null;
   let lastKey = '';
   let working = false;
-  let timer, ticker, attached = false;
+  let lockApplied = false;
+  let timer, ticker, attached = false, stopped = false;
   const boundAt = Date.now();
 
   const stop = () => {
+    if (stopped) return;
+    stopped = true;
     unsubDecisions();
     unsubSlice();
     clearTimeout(timer);
     clearInterval(ticker);
     if (repaints.get(k) === repaintNow) repaints.delete(k);
+    if (mounts.get(k) === stop) mounts.delete(k);
   };
 
-  // A pane can be bound before its card is in the document, so only a mount that was attached, or never got there, is gone
+  // A host can be bound before it is in the document, so only a mount that was attached, or never got there, is gone
   function gone() {
     if (mount.isConnected) { attached = true; return false; }
     return attached || Date.now() - boundAt > 2000;
@@ -70,17 +76,21 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
     if (gone()) { stop(); return; }
     const u = ui(k);
     const s = decisions.get();
-    seq = sequenceFor(s.byJob, jobId, stepId);
+    seq = sequenceFor(s.byJob, jobId, { draftKind, stepId, draftRef });
+    // The key is the draft's, not the sequence's: the next sequence on it starts from a clean card
+    if (seq && u.seqId !== seq.id) {
+      Object.assign(u, { seqId: seq.id, afterId: undefined, field: null, fieldItem: null, text: {}, whole: false, refusal: null, refusalKey: null });
+    }
     view = seq && sequenceView(seq, { pending: s.pending, details: s.details, skewMs: s.skewMs, afterId: u.afterId, working });
     // A reason box belongs to the decision it was opened on; once another is current it would send the wrong verdict
     if (u.field && u.field !== 'decline' && u.fieldItem !== view?.item?.id) u.field = null;
-    syncPane(view, u);
+    syncHost(view, u);
     const thread = view?.item && threads.get(view.item.id);
     const key = JSON.stringify([seq, view && [view.undo != null, view.apply != null, view.declineUndo != null, view.queuedLabel],
       [...s.pending].filter(([id]) => seq?.items.some((i) => i.id === id)), view?.item?.refs, u.field, u.afterId, u.refusal, u.busy, thread, working]);
     if (!force && key === lastKey) return;
     lastKey = key;
-    mount.innerHTML = view ? cardHtml(view, seq, u, thread) : '';
+    mount.innerHTML = view ? cardHtml(view, seq, u, thread, passage) : '';
     if (!view) { clearTimeout(timer); clearInterval(ticker); return; }
     const input = mount.querySelector('[data-dc-input]');
     if (input) input.value = u.text[textKey(u)] ?? '';
@@ -98,19 +108,28 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
     schedule(view);
   }
 
-  function syncPane(v, u) {
-    if (!pane) return;
+  function syncHost(v, u) {
+    if (!host) return;
     const on = !!v;
-    pane.classList.toggle('has-sequence', on);
-    pane.classList.toggle('is-whole', on && u.whole);
-    const toggle = pane.querySelector('[data-ad-whole]');
+    // While the approval is the applier's, a whole-draft edit would be dropped by it and an Approve would go past the sequence.
+    // Once it is the user's, the draft unfolds: an ack or a pre-approval Approve sends must be on screen beside it.
+    const folded = on && !v.approve;
+    host.classList.toggle('has-sequence', folded);
+    host.classList.toggle('is-whole', folded && u.whole);
+    const toggle = host.querySelector('[data-dc-whole]');
     if (toggle) {
-      toggle.hidden = !on;
-      toggle.setAttribute('aria-expanded', String(on && u.whole));
+      toggle.hidden = !folded;
+      toggle.setAttribute('aria-expanded', String(folded && u.whole));
     }
-    const hideApprove = on && !v.approve;
-    pane.querySelectorAll('.ad-foot > [data-author-draft="approve"], .ad-foot > .field-hint').forEach((el) => { el.hidden = hideApprove; });
-    if (on) pane.classList.toggle('is-approvable', !working && (!!(v.item && isDecidable(v.item) && v.canDecide) || v.approve));
+    within?.querySelectorAll(`[data-dc-approve="${draftKind}"]`).forEach((el) => { el.hidden = folded; });
+    // The card's Decline draft is the sequence's one refusal, so a host's own stands down while it shows
+    within?.querySelectorAll(`[data-dc-refuse="${draftKind}"]`).forEach((el) => { el.hidden = on; });
+    // Only what this card locked is unlocked, so a decided draft's disabled inputs stay disabled
+    if (lock && (folded || lockApplied)) {
+      host.querySelectorAll(lock).forEach((el) => { if (el.type === 'checkbox') el.disabled = folded; else el.readOnly = folded; });
+      lockApplied = folded;
+    }
+    if (on) host.classList.toggle('is-approvable', !working && (!!(v.item && isDecidable(v.item) && v.canDecide) || v.approve));
   }
 
   function fetchDetail(v, q) {
@@ -235,6 +254,7 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
 
   function openField(field) {
     if (!view?.canDecide && field !== 'decline') return;
+    if (field === 'ask' && !view.canAsk) return;
     if (field !== 'decline' && !(view?.item && isDecidable(view.item))) return;
     const u = ui(k);
     u.field = field; u.refusal = null;
@@ -243,6 +263,13 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
     paint(true);
   }
 
+  // The host rebuilds the toggle with the mount, so it never carries a second listener
+  host?.querySelector('[data-dc-whole]')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const u = ui(k);
+    u.whole = !u.whole;
+    paint(true);
+  });
   mount.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-dc]');
     if (!btn || btn.disabled) return;
@@ -287,6 +314,7 @@ export function mountDecisionCard(mount, { jobId, stepId }) {
   }) : () => {};
   const repaintNow = () => paint(true);
   repaints.set(k, repaintNow);
+  mounts.set(k, stop);
   paint(true);
   return stop;
 }
@@ -306,7 +334,7 @@ function fitBody(body) {
   body.classList.add('is-overflowing');
 }
 
-function cardHtml(v, seq, u, thread) {
+function cardHtml(v, seq, u, thread, passage) {
   const item = v.item;
   const refusal = u.refusal && (u.refusalKey === 'sequence' || (item && u.refusalKey === itemKey(item))) ? u.refusal : null;
   // A reopened decision's reason already says what the mark would
@@ -320,7 +348,7 @@ function cardHtml(v, seq, u, thread) {
     </div>
     <div class="dc-marks">${v.marks.map((m) => `<span class="dc-mark is-${m.shape}" role="img" aria-label="Decision ${m.position}: ${m.shape}"></span>`).join('')}</div>
     ${reason ? `<p class="dc-reason">${escapeHtml(reason)}</p>` : ''}
-    ${item ? bodyHtml(v, item) : ''}
+    ${item ? bodyHtml(v, item, passage) : ''}
     ${threaded ? threadHtml(v, thread) : ''}
     ${u.field ? fieldHtml(v, seq, item, u) : actionsHtml(v, item)}
     ${v.queuedLabel ? `<p class="dc-note">${escapeHtml(v.queuedLabel)}</p>` : ''}
@@ -329,7 +357,10 @@ function cardHtml(v, seq, u, thread) {
   </div>`;
 }
 
-function bodyHtml(v, item) {
+function bodyHtml(v, item, passage) {
+  const own = passage?.(item);
+  const refs = own ? `<section class="dc-sec"><span class="o-microhead">Passage</span>${own}</section>`
+    : item.refs?.some((r) => r.text !== undefined) ? `<section class="dc-sec"><span class="o-microhead">Passage</span>${item.refs.map(refHtml).join('')}</section>` : '';
   const alts = item.alternatives?.length
     ? `<ul class="dc-alts">${item.alternatives.map((a) => `<li><span class="dc-alt">${escapeHtml(a.option)}</span> — <span class="dc-why">${escapeHtml(a.whyNot)}</span></li>`).join('')}</ul>`
     : `<p class="dc-why">No real alternative: ${escapeHtml(item.noAlternative ?? '')}</p>`;
@@ -339,12 +370,12 @@ function bodyHtml(v, item) {
         ${item.wasChoice ? `<p class="dc-was">Was: ${escapeHtml(item.wasChoice)}</p>` : ''}</section>
       <section class="dc-sec"><span class="o-microhead">Alternatives</span>${alts}</section>
       <section class="dc-sec"><span class="o-microhead">Reasoning</span><p class="dc-text">${escapeHtml(item.reasoning)}</p></section>
-      ${item.refs?.some((r) => r.text !== undefined) ? `<section class="dc-sec"><span class="o-microhead">Passage</span>${item.refs.map(refHtml).join('')}</section>` : ''}
+      ${refs}
       ${item.refs?.some((r) => r.truncated) ? '<button type="button" class="o-btn o-btn--ghost sm" data-dc="whole">Show the whole passage</button>' : ''}
     </div>`;
 }
 
-function refHtml(r) {
+export function refHtml(r) {
   if (r.text === undefined) return '';
   const where = r.path ? `${r.path}${r.line ? `:${r.line}` : ''}` : r.ref;
   const body = r.path?.endsWith('.md') ? `<div class="md-body">${renderMarkdown(r.text)}</div>` : `<pre class="md-pre"><code>${escapeHtml(r.text)}</code></pre>`;
@@ -382,7 +413,8 @@ function actionsHtml(v, item) {
   const decide = v.waitingOnAuthor ? `<p class="dc-note">${escapeHtml(cap(v.author))} is revising after your reject.</p>`
     : item ? `<button type="button" class="o-btn o-btn--primary" data-dc="accept"${off}>Accept <kbd class="o-kbd">a</kbd></button>
     <button type="button" class="o-btn o-btn--default" data-dc="reject"${off}>Reject <kbd class="o-kbd">x</kbd></button>
-    <button type="button" class="o-btn o-btn--default" data-dc="ask"${off}>Ask <kbd class="o-kbd">q</kbd></button>` : '';
+    ${v.canAsk ? `<button type="button" class="o-btn o-btn--default" data-dc="ask"${off}>Ask <kbd class="o-kbd">q</kbd></button>` : ''}`
+    : v.approve ? '<p class="dc-note">Every decision stands. Approve the draft below to finish.</p>' : '';
   return `<div class="dc-actions">${decide}<span class="dc-spacer"></span>
     <button type="button" class="o-btn o-btn--danger" data-dc="decline"${v.canDecline ? '' : ' disabled'}>Decline draft</button>
   </div>`;
@@ -399,6 +431,5 @@ function toastHtml(v, seq) {
     const pos = v.marks.find((m) => m.id === v.undo.itemId)?.position;
     return `<div class="dc-toast" role="status">Accepted decision ${pos} ${secs(v.undo.msLeft)} ${undo}${bar(v.undo.msLeft)}</div>`;
   }
-  if (v.approve) return '<p class="dc-note">Every decision stands. Approve the draft below to finish.</p>';
   return '';
 }

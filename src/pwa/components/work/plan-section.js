@@ -18,6 +18,7 @@ import { daemonPrefs } from '../../state/daemon-prefs.js';
 import { workspace } from '../../state/workspace.js';
 import { daemonPrefsNote } from '../../vm/settings.js';
 import { apiUrl } from '../../net/backend.js';
+import { decisionMountHtml, mountDecisionCard } from './decision-card.js';
 
 const diagramUrl = (j) => apiUrl(`/api/work/jobs/${encodeURIComponent(j.id)}/diagram.svg`);
 
@@ -85,6 +86,7 @@ export function renderReconciliation(j) {
     `;
   }).join('');
   const gate = prefsGate(recon.proposed.some((p) => p.type === 'orchestrated' && diffKindFor(p, current) !== 'done'));
+  const reviewing = j.state === 'plan_pending_review';
 
   const cancelledRows = cancelled.map((s) => {
     const idx = String(current.indexOf(s) + 1).padStart(2, '0');
@@ -102,19 +104,20 @@ export function renderReconciliation(j) {
   }).join('');
 
   return `
-    <div class="plan-card is-reconciling">
+    <div class="plan-card is-reconciling"${reviewing ? ' data-dc-host' : ''}>
       <div class="recon-banner">
         <span class="label o-microhead">Plan amendment</span>
         ${recon.feedback ? `<span class="feedback">"${escapeHtml(recon.feedback)}"</span>` : ''}
       </div>
-      ${renderFinding(j.plan?.findings, 'Investigation', diagramUrl(j))}
-      <div class="step-list">
+      ${reviewing ? decisionMountHtml('Whole plan') : ''}
+      <div data-dc-content>${renderFinding(j.plan?.findings, 'Investigation', diagramUrl(j))}</div>
+      <div class="step-list" data-dc-content>
         ${proposedRows}
         ${cancelledRows}
       </div>
       <div class="plan-card-foot">
         <button class="o-btn o-btn--default" type="button" data-job-action="recon-discard" aria-expanded="false">Discard</button>
-        ${gate.note}<button class="o-btn o-btn--primary" type="button" data-job-action="recon-apply"${gate.attr}>Apply changes</button>
+        ${gate.note}<button class="o-btn o-btn--primary" type="button" data-job-action="recon-apply" data-dc-approve="plan"${gate.attr}>Apply changes</button>
       </div>
       ${renderDiscardComposer()}
     </div>
@@ -178,7 +181,22 @@ function prefsGate(needed) {
 function planApproveButton(j) {
   if (j.state !== 'plan_pending_review' || j.pendingReconciliation) return '';
   const gate = prefsGate((j.steps ?? []).some((s) => !s.cancelled && s.type === 'orchestrated'));
-  return `${gate.note}<button class="o-btn o-btn--primary" type="button" data-job-action="approve-plan"${gate.attr}>Approve plan</button>`;
+  return `${gate.note}<button class="o-btn o-btn--primary" type="button" data-job-action="approve-plan" data-dc-approve="plan"${gate.attr}>Approve plan</button>`;
+}
+
+const STEP_REF = /^step:(after-)?(\d+)$/;
+
+// The plan as a decision sees it: its steps with the named ones tinted, and a marker where it names a step left out
+function planPassageHtml(j, item) {
+  const refs = (item.refs ?? []).map((r) => STEP_REF.exec(r.ref)).filter(Boolean);
+  if (!refs.length) return '';
+  const steps = j.pendingReconciliation?.proposed ?? j.steps ?? [];
+  const tinted = new Set(refs.filter((m) => !m[1]).map((m) => Number(m[2])));
+  const gaps = new Set(refs.filter((m) => m[1]).map((m) => Number(m[2])));
+  const gap = (n) => (gaps.has(n) ? `<li class="dc-plan-gap">${n === 0 ? 'Left out before step 1' : `Left out after step ${n}`}</li>` : '');
+  const rows = steps.map((s, i) => `<li class="dc-plan-row${tinted.has(i + 1) ? ' is-ref' : ''}">
+    <span class="plan-row-idx">${String(i + 1).padStart(2, '0')}</span>${typeChip(s)}<span class="plan-row-title">${escapeHtml(s.title ?? s.goal ?? '')}</span></li>${gap(i + 1)}`);
+  return `<ol class="dc-plan">${gap(0)}${rows.join('')}</ol>`;
 }
 
 // Seeded from the planner's proposal; only the user's Approve makes it real.
@@ -293,13 +311,15 @@ export function renderPlanSection(j, { timelineHtml = '', editing = false } = {}
   `;
   }
 
+  const reviewing = j.state === 'plan_pending_review';
   return `
     <section class="plan-section plan-section--review">
       ${header}
-      <div class="plan-card">
+      <div class="plan-card"${reviewing ? ' data-dc-host' : ''}>
         ${replanMount}
-        ${findings}
-        <div class="plan-index">
+        ${reviewing ? decisionMountHtml('Whole plan') : ''}
+        <div data-dc-content>${findings}</div>
+        <div class="plan-index" data-dc-content>
           ${steps.length === 0
             ? (orchestratorLive
                 ? `<div class="orchestrator-inline-session-mount" data-session-id="${escapeHtml(j.orchestratorSessionId)}" data-job-id="${escapeHtml(j.id)}"></div>`
@@ -369,6 +389,8 @@ export const PLAN_ACTIONS = new Set([
 ]);
 
 export function wirePlanActions(root, job) {
+  const mount = job.state === 'plan_pending_review' && root.querySelector('.plan-card[data-dc-host] > .dc-mount');
+  if (mount) mountDecisionCard(mount, { jobId: job.id, draftKind: 'plan', passage: (item) => planPassageHtml(job, item) });
   const scope = `plan:${job.id}`;
   root.querySelectorAll('[data-job-action]').forEach((el) => {
     const action = el.getAttribute('data-job-action');

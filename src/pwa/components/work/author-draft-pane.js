@@ -8,7 +8,7 @@ import { diagram } from './finding.js';
 import { escapeHtml } from '../../util.js';
 import { apiUrl } from '../../net/backend.js';
 import { bindMockups, changesHtml, checklistHtml, triggersHtml, mockupsHtml, storyMapHtml } from './project-draft-panels.js';
-import { mountDecisionCard, toggleWhole } from './decision-card.js';
+import { decisionMountHtml, mountDecisionCard } from './decision-card.js';
 
 // UI mode, not job state: which tab is open and the last refusal both outlive the repaint a
 // draft or a refetch triggers.
@@ -65,9 +65,9 @@ function approveHtml(view, { settled }) {
   if (settled || view.version == null) return '';
   const label = `Approve draft v${view.version}`;
   const hint = view.approvable ? ''
-    : view.blockers ? `<span class="field-hint">${view.blockers} item${view.blockers === 1 ? '' : 's'} on the checklist block approve.</span>`
-      : '<span class="field-hint">Claude is replying — approve once it finishes.</span>';
-  return `${hint}<button type="button" class="o-btn o-btn--primary" data-author-draft="approve"
+    : view.blockers ? `<span class="field-hint" data-dc-approve="author_draft">${view.blockers} item${view.blockers === 1 ? '' : 's'} on the checklist block approve.</span>`
+      : '<span class="field-hint" data-dc-approve="author_draft">Claude is replying — approve once it finishes.</span>';
+  return `${hint}<button type="button" class="o-btn o-btn--primary" data-author-draft="approve" data-dc-approve="author_draft"
     data-version="${view.version}"${view.approvable ? '' : ' disabled'}>${escapeHtml(label)}</button>`;
 }
 
@@ -97,15 +97,14 @@ export function authorDraftPaneHtml(view, ids) {
   const title = view.version == null ? 'No draft yet' : `${draftWord(ids)} v${view.version}`;
   // The warn rail marks the user's move (DESIGN.md §6): a draft they can approve right now.
   const yourMove = view.approvable && !ids.settled;
-  return `<div class="ad-pane${yourMove ? ' is-approvable' : ''}">
+  return `<div class="ad-pane${yourMove ? ' is-approvable' : ''}" data-dc-host>
     <div class="ad-head">
       <span class="o-microhead">${escapeHtml(title)}</span>
       ${view.summary ? `<span class="ad-summary">${escapeHtml(view.summary)}</span>` : ''}
     </div>
     ${view.version == null ? '<div class="ad-empty">Claude posts a draft here once it has one. Reply in the conversation meanwhile.</div>' : ''}
-    ${ids.settled || view.version == null ? '' : `<div class="dc-mount"></div>
-      <button type="button" class="o-chip ad-whole-toggle" data-ad-whole aria-expanded="false" hidden><span>Whole draft</span></button>`}
-    <div class="ad-draft">
+    ${ids.settled || view.version == null ? '' : decisionMountHtml('Whole draft')}
+    <div class="ad-draft" data-dc-content>
       ${strip}
       ${panels}
     </div>
@@ -161,11 +160,7 @@ export function bindAuthorDraftPane(root, jobId, stepId) {
   });
   bindMockups(pane);
   const mount = pane.querySelector('.dc-mount');
-  if (mount) mountDecisionCard(mount, { jobId, stepId });
-  pane.querySelector('[data-ad-whole]')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    toggleWhole(jobId, stepId);
-  });
+  if (mount) mountDecisionCard(mount, { jobId, stepId, draftKind: 'author_draft' });
   pane.querySelector('[data-author-draft="approve"]')?.addEventListener('click', (e) => {
     e.stopPropagation();
     void approve(pane, e.currentTarget, jobId, stepId);

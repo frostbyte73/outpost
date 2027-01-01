@@ -46,9 +46,10 @@ export function markLabel(mark) {
   }
 }
 
-// A step's own conversational draft sequence, among the job's
-export function sequenceFor(byJob, jobId, stepId) {
-  return (byJob.get(jobId) ?? []).find((q) => q.draftKind === 'author_draft' && q.stepId === stepId) ?? null;
+// A draft's own sequence among the job's: a plan's has no step, a write draft's is named by its raiser
+export function sequenceFor(byJob, jobId, { draftKind, stepId, draftRef }) {
+  return (byJob.get(jobId) ?? []).find((q) => q.draftKind === draftKind && q.stepId === stepId
+    && (draftRef === undefined || q.draftRef === draftRef)) ?? null;
 }
 
 function markShape(item, cur) {
@@ -89,6 +90,8 @@ export function sequenceView(seq, { pending = new Map(), details = new Map(), no
     approve: complete && !(seq.applyAt > serverNow) && !unconfirmed && !seq.declined && !seq.stage,
     // The daemon refuses every verdict while a Decline stands, even one past its undo window
     canDecide: !seq.declined,
+    // The daemon takes no question on a plan, and a write draft's raiser can't answer one without redrafting
+    canAsk: !seq.declined && (seq.draftKind === 'author_draft' || seq.draftKind === 'gate'),
     canDecline: !seq.declined && !seq.selfApproving && !busy,
     declineUndo: countdown(seq.declineUndoUntil),
     waitingOnAuthor: !items.some(isDecidable) && items.some((i) => i.state === 'rejected'),

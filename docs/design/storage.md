@@ -208,7 +208,13 @@ A draft that is gone resolves its sequence without applying, which is also why a
 
 A sequence decides a draft only if it was saved for it: its last version event is at or after the draft was posted (`authorDraft.at` with the same `draftVersion`, `gate.requestedAt`, the write draft's `requestedAt`, the plan's `postedAt` or its amendment's `proposedAt`). A redraft sent without `decisions[]` leaves the old sequence behind without binding it, as does a plan auto-approved past its sequence.
 
-While a binding sequence still has an item that isn't accepted, the approve route answers 409 `decide its decisions` for a draft kind in `ENFORCED_KINDS` (`src/decisions/drafts.ts`). Today that is `author_draft` alone (`approve-draft`), the one kind whose surface mounts the decision card (conversational-steps.md D8). The gate approve, the plan approve, `reconciliation/apply` and a write draft's accept still approve past an open sequence: until their surfaces mount the card nothing can send them a verdict, and refusing would leave a draft sent with `decisions[]` unapprovable. Each kind joins the set in the step that mounts its card. A step's self-approval (conversational-steps.md D9) calls `approveAuthorDraft` directly and never meets the guard.
+While a binding sequence still has an item that isn't accepted, every approve route answers 409 `decide its decisions`: `approve-draft`, the gate approve, the plan approve, `reconciliation/apply` and a write draft's accept. A kind is in `ENFORCED_KINDS` (`src/decisions/drafts.ts`) only once its surface mounts the decision card (`work/decision-card.js`), since without it nothing can send a verdict and the draft would be unapprovable. All four now are, each surface hiding its own Approve while the sequence is open:
+- the conversational draft pane (conversational-steps.md D8);
+- plan review and its amendment card (`work/plan-section.js`);
+- the controller gate (`work/controller-controls.js`, shared by the step card and the cockpit);
+- the write-draft card (`work/write-draft-card.js`).
+
+A choices gate is never decided by a sequence. pr-block's reply drafts don't mount the card yet, so a reply draft sent with `decisions[]` can't be approved there until they do. A step's self-approval (conversational-steps.md D9) calls `approveAuthorDraft` directly and never meets the guard.
 
 Once every item is accepted, every approve route, enforced kind or not, finishes the draft as the applier would. They are how the user finishes a draft with what only they carry: a plan's per-step pre-approvals, or the `ack` on a confirm-risk write call, without which the applier's `acceptDraft` keeps being refused. Each such route runs its approval holding the sequence's slot in the in-flight set, and is refused while the applier holds it. It resolves the sequence once its approval went through, so the applier and a route never both approve. The plan approve also refuses a job no longer in `plan_pending_review`, and `reconciliation/apply` refuses when no amendment is pending: an applied sequence may already have approved the plan, and `onPlanApproved` has no state check of its own.
 
@@ -219,6 +225,7 @@ Known gaps:
 - The direct plan Reject and amendment Discard routes don't check the planner is idle.
 - The approve routes' guard doesn't wait for adoption, so before it a busy author reads as idle.
 - A self-approving author that asks to approve itself after a verdict was queued in the same turn approves past it.
+- The applier approves a completed plan or gate with no per-step pre-approvals and no gate note. Pre-approvals edited under Whole plan are dropped; they can be set afterwards on each step.
 - A plan's ask waits for the engine's plan auto-approve to respect sequences.
 
 ## Adding a store

@@ -12,7 +12,14 @@ export type SeedVariant = 'default' | 'empty' | 'long-text' | 'decisions';
 export const DECISION_JOB = 'uic-job-dec';
 export const DECISION_STEP = 'uic-step-dec';
 export const DECISION_STATES = ['opened', 'accepted', 'reject-open', 'ask', 'reopened', 'staged'] as const;
-export type DecisionState = (typeof DECISION_STATES)[number];
+// A plan, a gate or a write draft decided one decision at a time: opened, with its whole draft expanded, and every decision accepted
+export const KIND_STATES = ['opened', 'whole', 'approvable'] as const;
+export type DecisionState = (typeof DECISION_STATES)[number] | (typeof KIND_STATES)[number];
+export type DecisionKind = 'author_draft' | 'plan' | 'gate' | 'write_draft';
+export const DECISION_KINDS: readonly DecisionKind[] = ['author_draft', 'plan', 'gate', 'write_draft'];
+// The gate kind decides the default seed's gated controller step
+export const KIND_JOB: Record<DecisionKind, string> = { author_draft: 'uic-job-dec', plan: 'uic-job-dec-plan', gate: 'uic-job-1', write_draft: 'uic-job-dec-write' };
+const KIND_STEP = { gate: 'uic-step-1', write_draft: 'uic-step-dec-write' };
 
 // Long enough to wrap twice at 1440, with one unbroken token that can only ellipsize or overflow.
 const LONG_TITLE = 'Stop the mergeable flag flapping between UNKNOWN and MERGEABLE while CI reruns after a force-push, and keep the cockpit row from reordering every time the watcher polls the pull request again';
@@ -67,7 +74,7 @@ export function seedOpts(variant: SeedVariant = 'default'): { opts: StartDaemonO
     opts: {
       fixturePath: join(FIXTURES, 'simple-text-response.jsonl'),
       initialProjects: [{ cwd: repo, sessions: [{ id: '77777777-7777-7777-7777-777777777777', jsonl }] }],
-      initialJobs: variant === 'decisions' ? [job, decisionJob(repo, now)] : [job],
+      initialJobs: variant === 'decisions' ? [job, decisionJob(repo, now), planJob(now), writeJob(repo, now)] : [job],
       localhostOnly: true,
       extraEnv: { HOME: home },
     },
@@ -149,6 +156,76 @@ export function decisionSnapshot(state: DecisionState) {
   const sequence = {
     id: 'uic-seq-1', draftKind: 'author_draft', draftRef: `${DECISION_JOB}:${DECISION_STEP}`, stepId: DECISION_STEP, version: 2,
     stage: state === 'staged', busy: false, selfApproving: false, declined: false, currentItemId: 'd3', items,
+  };
+  return { asOf: Date.now(), sequences: [sequence] };
+}
+
+const PLAN_STEPS = [
+  { title: 'Hold UNKNOWN for one poll in the watcher', action: 'code.orchestrate-pr' },
+  { title: 'Keep the cockpit row in place while unknown', action: 'code.orchestrate-pr' },
+  { title: 'Restart the daemon and watch a force-push', action: 'meta.session' },
+];
+
+function planJob(now: number) {
+  return {
+    id: KIND_JOB.plan, source: 'manual', title: 'Stop mergeable flapping', description: '', state: 'plan_pending_review',
+    plan: { postedAt: now },
+    steps: PLAN_STEPS.map((s, i) => ({
+      id: `uic-step-plan-${i + 1}`, type: 'action', action: s.action, title: s.title, description: '', goal: s.title, inputs: {},
+      state: 'pending', workspace: { kind: 'none' }, createdAt: now, updatedAt: now,
+    })),
+    createdAt: now, updatedAt: now,
+  };
+}
+
+const WRITE_CALLS = [
+  { id: 'c1', label: 'comment on OUT-12', bash: 'linear issue comment OUT-12 --body-file /tmp/outpost-out-12.md', files: { '/tmp/outpost-out-12.md': 'Shipped in #412: the watcher holds UNKNOWN for one poll.' } },
+  { id: 'c2', label: 'move OUT-12 to Done', bash: 'linear issue update OUT-12 --state Done' },
+];
+
+function writeJob(repo: string, now: number) {
+  return {
+    id: KIND_JOB.write_draft, source: 'manual', title: 'Close out OUT-12', description: '', state: 'executing',
+    steps: [{
+      id: KIND_STEP.write_draft, type: 'orchestrated', controller: 'code.orchestrate-pr', title: 'Report the fix on the ticket', description: '',
+      workspace: { kind: 'writable', repoCwd: repo, branch: 'outpost/uic-step-dec-write' }, goal: 'g', inputs: {},
+      phase: 'pr_open', state: 'gate_pending_approval',
+      drafts: [{ id: 'uic-wd-1', action: 'write.linear-comment', raisedBy: { kind: 'controller' }, summary: 'comment on OUT-12 and move it to Done', calls: WRITE_CALLS, requestedAt: now }],
+      dispatches: [], inbox: [], roundsSpent: 3, consecutiveSelfRounds: 0, createdAt: now, updatedAt: now,
+    }],
+    createdAt: now, updatedAt: now,
+  };
+}
+
+const KIND_DECISIONS: Record<Exclude<DecisionKind, 'author_draft'>, { title: string; choice: string; whyNot: string; refs: { ref: string; text?: string }[] }[]> = {
+  plan: [
+    { title: 'Fix the watcher before the cockpit', choice: 'Land the watcher change first; the cockpit step reads its new flag.', whyNot: 'One PR for both mixes a daemon change with a screen.', refs: [{ ref: 'step:1' }, { ref: 'step:2' }] },
+    { title: 'No separate test step', choice: 'Each PR carries its own tests; no step runs the suite on its own.', whyNot: 'A test-only step would land after the code it checks.', refs: [{ ref: 'step:after-3' }] },
+    { title: 'Check it by hand after a restart', choice: 'A meta.session step restarts the daemon and force-pushes a branch.', whyNot: 'A unit test can’t see a real GitHub poll.', refs: [{ ref: 'step:3' }] },
+  ],
+  gate: [
+    { title: 'Name the problem as flapping', choice: 'The spec calls it flapping between UNKNOWN and MERGEABLE.', whyNot: 'Calling it a watcher bug hides that GitHub is the source.', refs: [{ ref: 'draft:#problem', text: '## Problem\n\nUNKNOWN flaps.' }] },
+    { title: 'Hold one poll, not a timer', choice: 'Report a flip to UNKNOWN only when the next poll agrees.', whyNot: 'A timer adds a second clock to a loop that already polls.', refs: [{ ref: 'draft:#problem', text: '## Problem\n\nUNKNOWN flaps.' }] },
+    { title: 'Keep the row where it is', choice: 'The cockpit row keeps its place while the flag is unknown.', whyNot: 'Reordering on every poll is the symptom users see.', refs: [{ ref: 'draft:', text: '## Problem\n\nUNKNOWN flaps.' }] },
+  ],
+  write_draft: [
+    { title: 'Comment with the PR number', choice: 'The comment names #412 and what it changed.', whyNot: 'A bare "fixed" sends readers hunting for the change.', refs: [{ ref: 'call:1' }] },
+    { title: 'Move the ticket to Done now', choice: 'Move OUT-12 to Done as soon as the comment posts.', whyNot: 'Leaving it In Review waits on a QA pass this ticket never had.', refs: [{ ref: 'call:2' }] },
+  ],
+};
+
+// A sequence for the plan, gate or write draft at its second decision, or with every decision accepted
+export function kindSnapshot(kind: Exclude<DecisionKind, 'author_draft'>, state: DecisionState) {
+  const items = KIND_DECISIONS[kind].map((d, i) => ({
+    id: `${kind}-d${i + 1}`, authorId: `${kind}-${i + 1}`, position: i + 1, version: 1, draftVersion: 1,
+    title: d.title, choice: d.choice, alternatives: [{ option: 'The other way', whyNot: d.whyNot }],
+    reasoning: d.whyNot, dependsOn: [], renderAs: 'text', refs: d.refs,
+    state: state === 'approvable' || i === 0 ? 'accepted' : 'open',
+  }));
+  const sequence = {
+    id: `uic-seq-${kind}`, draftKind: kind, version: 1, stage: false, busy: false, selfApproving: false, declined: false, items,
+    ...(kind === 'plan' ? { draftRef: 'plan:0' } : { stepId: KIND_STEP[kind], draftRef: kind === 'gate' ? 'gate' : 'raiser:controller' }),
+    ...(state === 'approvable' ? {} : { currentItemId: items[1]!.id }),
   };
   return { asOf: Date.now(), sequences: [sequence] };
 }

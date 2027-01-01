@@ -9,6 +9,7 @@ import { work } from '../../state/work.js';
 import { renderMarkdown } from '../../markdown.js';
 import { escapeHtml } from '../../util.js';
 import { showStatusToast } from '../../app-bridge.js';
+import { decisionMountHtml, mountDecisionCard, refHtml } from './decision-card.js';
 
 export function cssId(s) { return String(s).replace(/[^A-Za-z0-9_-]/g, '_'); }
 
@@ -204,7 +205,7 @@ export function draftFeedbackHtml(draft) {
 export function draftEvidenceHtml(draft) {
   if (!draft.evidence) return '';
   return `
-    <details class="plan-findings tl-findings wd-evidence-${cssId(draft.id)}">
+    <details class="plan-findings tl-findings wd-evidence-${cssId(draft.id)}" data-dc-content>
       <summary class="tl-findings-sum"><span class="plan-findings-label o-microhead">Evidence</span><span class="tl-findings-caret" aria-hidden="true">▾</span></summary>
       <div class="step-findings md-body">${renderMarkdown(draft.evidence)}</div>
     </details>`;
@@ -218,9 +219,9 @@ export function draftDecisionHtml(draft, { deny = true, acceptLabel = 'Accept' }
   return `
     <div class="wd-error work-error" data-wd-error role="alert" hidden></div>
     <div class="step-actions">
-      <button type="button" class="o-btn o-btn--primary" data-wd-action="accept">${escapeHtml(acceptLabel)}</button>
-      <button type="button" class="o-btn o-btn--default" data-wd-action="toggle-revise">Propose changes</button>
-      ${deny ? '<button type="button" class="o-btn o-btn--danger" data-wd-action="toggle-deny">Deny</button>' : ''}
+      <button type="button" class="o-btn o-btn--primary" data-wd-action="accept" data-dc-approve="write_draft">${escapeHtml(acceptLabel)}</button>
+      <button type="button" class="o-btn o-btn--default" data-wd-action="toggle-revise" data-dc-approve="write_draft">Propose changes</button>
+      ${deny ? '<button type="button" class="o-btn o-btn--danger" data-wd-action="toggle-deny" data-dc-refuse="write_draft">Deny</button>' : ''}
       <div class="thread-composer" data-composer="wd-revise-${escapeHtml(draft.id)}" hidden>
         <textarea class="thread-compose-input" data-autogrow placeholder="What should change about this draft?"></textarea>
         <div class="thread-composer-row">
@@ -262,11 +263,12 @@ export function renderAutoApprovedDraft(draft) {
 // so a future caller can pass render-time context without changing the signature.
 export function renderWriteDraft(draft, ctx = {}) {
   return `
-    <div class="wd-card" data-draft-id="${escapeHtml(draft.id)}">
+    <div class="wd-card" data-draft-id="${escapeHtml(draft.id)}" data-dc-host>
       <div class="wd-head">⚠ ${escapeHtml(draft.action)} wants to ${escapeHtml(draft.summary)}</div>
       ${draftMissHtml(draft)}
       ${draftFeedbackHtml(draft)}
-      <div class="wd-calls">${draft.calls.map((c, i) => callHtml(draft.id, c, i)).join('')}</div>
+      ${decisionMountHtml('Whole draft')}
+      <div class="wd-calls" data-dc-content>${draft.calls.map((c, i) => callHtml(draft.id, c, i)).join('')}</div>
       ${draftEvidenceHtml(draft)}
       ${draftDecisionHtml(draft)}
     </div>`;
@@ -363,12 +365,38 @@ function collectCalls(card, draft) {
   return { calls, errors };
 }
 
+const CALL_REF = /^call:([1-9]\d*)$/;
+
+// The call exactly as it would run: what Accept on this decision lets through
+function callPassageHtml(draft, item) {
+  return (item.refs ?? []).map((r) => {
+    const m = CALL_REF.exec(r.ref);
+    const c = m && draft.calls[Number(m[1]) - 1];
+    if (!c) return refHtml(r);
+    const cmd = c.bash ?? `${c.tool?.name ?? ''} ${JSON.stringify(c.tool?.args ?? {}, null, 2)}`;
+    const files = Object.entries(c.files ?? {})
+      .map(([path, body]) => `<span class="dc-where">${escapeHtml(path)}</span><pre class="md-pre dc-call"><code>${escapeHtml(body)}</code></pre>`).join('');
+    const notes = (c.findings ?? []).map((f) => `<p class="dc-note">${escapeHtml(f.message ?? '')}</p>`).join('');
+    return `<div class="dc-ref"><span class="dc-note">${escapeHtml(c.label || `Call ${m[1]}`)}</span>${notes}<pre class="md-pre dc-call"><code>${escapeHtml(cmd)}</code></pre>${files}</div>`;
+  }).join('');
+}
+
 // Mounts behavior onto the markup renderWriteDraft produced somewhere inside `root` (the
 // step's whole content root, not necessarily this card alone — step-card.js/orchestrated-
 // card.js wire a step's full body in one pass, and a step can carry more than one draft).
 export function wireWriteDraft(root, { jobId, stepId, draft }) {
   const card = root.querySelector(`.wd-card[data-draft-id="${CSS.escape(draft.id)}"]`);
   if (!card) return;
+
+  // Keyed as draftKey (src/work/write-draft-runner.ts) keys the draft's sequence: one per raiser
+  const mount = card.matches('[data-dc-host]') && card.querySelector(':scope > .dc-mount');
+  const by = draft.raisedBy;
+  if (mount && by) {
+    mountDecisionCard(mount, {
+      jobId, stepId, draftKind: 'write_draft', draftRef: `raiser:${by.kind === 'dispatch' ? by.dispatchId : by.kind}`,
+      lock: '.wd-calls textarea, .wd-calls input:not(.wd-ack-box)', passage: (item) => callPassageHtml(draft, item),
+    });
+  }
 
   const errEl = card.querySelector('[data-wd-error]');
   const showError = (msg) => { errEl.hidden = false; errEl.textContent = msg; };

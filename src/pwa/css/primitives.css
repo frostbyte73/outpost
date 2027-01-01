@@ -327,6 +327,7 @@
   cursor: pointer;
   transition: background var(--dur-1) var(--ease);
 }
+.o-focus-cta.is-quiet { background: var(--bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
 
 /* ── Button system (DESIGN.md §7.1) ───────────────────────────────────────
    One system, colored by role. Body font, sentence case, NO letter-spacing,

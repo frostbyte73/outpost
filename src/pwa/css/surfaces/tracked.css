@@ -215,6 +215,10 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* On a phone the plan is what you open to read, so a title wraps rather than losing its end. */
+@media (max-width: 420px) {
+  .plan-row-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+}
 
 /* ── Steps timeline ───────────────────────────────────────────────────── */
 .tl-rail { display: flex; flex-direction: column; }
@@ -686,6 +690,12 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
    step's version replaced. The margin applies only there: the orchestrated card nests this
    inside `.orc-card`, whose own flex gap already spaces it. */
 .tl-ident { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+/* On a phone the path chips are capped with an ellipsis, so the branch fits the chip row; whatever else the row holds still wraps. */
+@media (max-width: 420px) {
+  .tl-ident > :is(.tl-ident-repo, .o-pill.code) { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tl-ident > .tl-ident-repo { max-width: 22%; }
+  .tl-ident > .o-pill.code { max-width: 38%; }
+}
 .tl-content > .tl-ident { margin: 0 0 8px; }
 .tl-ident-spacer { flex: 1 1 auto; }
 .tl-ident-repo {
@@ -856,14 +866,20 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
 }
 /* Inline beside Approve, so it drops the block margin it carries elsewhere. */
 .ad-foot > .work-error { margin: 0 auto 0 0; padding: var(--gap-1) var(--gap-2); overflow-wrap: anywhere; }
-.ad-foot > [hidden], .ad-whole-toggle[hidden] { display: none; }
+.ad-foot > [hidden], :is([data-dc-approve], [data-dc-refuse])[hidden], .dc-whole-toggle[hidden] { display: none; }
 
-/* Only one of the card and the draft scrolls at a time, so the composer under the pane stays on screen. */
-.ad-pane.has-sequence:not(.is-whole) .ad-draft { display: none; }
-.ad-pane.is-whole :is(.dc-body, .dc-thread) { display: none; }
+/* Only one of the card and the draft scrolls at a time, so the composer under it stays on screen. */
+[data-dc-host].has-sequence:not(.is-whole) [data-dc-content] { display: none; }
+[data-dc-host].is-whole :is(.dc-body, .dc-thread) { display: none; }
 .ad-draft { display: flex; flex-direction: column; gap: var(--gap-2); min-width: 0; }
-.ad-whole-toggle { align-self: flex-start; }
-.ad-whole-toggle[aria-expanded="true"] { box-shadow: 0 0 0 1px var(--accent); }
+.dc-whole-toggle { align-self: flex-start; }
+.dc-whole-toggle[aria-expanded="true"] { box-shadow: 0 0 0 1px var(--accent); }
+/* The plan card's children carry their own inset, and the card's own edge already rules off the top. */
+.plan-card > .dc-mount { padding: 0 var(--gap-4); }
+.plan-card > .dc-mount > .dc-card { border-top: 0; }
+.plan-card > .dc-whole-toggle { margin: var(--gap-2) var(--gap-4) var(--gap-3); }
+.tl-gate > .dc-mount > .dc-card { margin-top: var(--gap-2); border-top-color: var(--line); }
+.tl-gate > .dc-whole-toggle { margin-top: var(--gap-2); }
 
 .dc-mount:empty { display: none; }
 .dc-card {
@@ -938,8 +954,17 @@ html[data-layout="desktop"] .o-frame-list .o-row.lr-row[hidden] { display: none;
 .dc-ref > .md-body { font-size: 13px; }
 .dc-ref > .md-body :is(h1, h2, h3, h4) { margin: 0 0 var(--gap-1); font-size: 13px; font-weight: 600; }
 .dc-ref > .md-pre { margin: 0; }
-.dc-ref > .md-pre code { white-space: pre-wrap; }
+.dc-ref > .md-pre code { white-space: pre-wrap; min-width: 0; overflow-wrap: anywhere; }
 .dc-body > .o-btn { align-self: flex-start; }
+/* The command the user accepts is read whole: it wraps, and only a long one scrolls, downward. */
+.dc-call { max-height: 16lh; overflow-x: hidden; overflow-y: auto; }
+
+/* A plan decision's passage: the plan with the steps it names tinted, and where it leaves one out. */
+.dc-plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--gap-1); }
+.dc-plan-row { display: flex; align-items: baseline; gap: var(--gap-2); min-width: 0; padding: var(--gap-1) var(--gap-2); border-radius: var(--r-control); font-size: 13px; color: var(--text-mute); }
+.dc-plan-row.is-ref { background: var(--accent-soft); color: var(--text); }
+.dc-plan-row .plan-row-title { min-width: 0; white-space: normal; overflow: visible; overflow-wrap: anywhere; }
+.dc-plan-gap { padding: var(--gap-1) var(--gap-2); border: 1px dashed var(--accent); border-radius: var(--r-control); font-size: 13px; color: var(--text-mute); }
 
 .dc-msgs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--gap-2); }
 .dc-msg { display: flex; flex-direction: column; gap: var(--gap-1); }
@@ -2066,7 +2091,8 @@ a.thread-loc:hover { text-decoration: underline; }
 }
 
 .step-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.step-actions .o-btn { flex: 1; min-width: 0; justify-content: center; }
+/* A button that doesn't fit moves to the next row whole; only a label wider than the row itself wraps. */
+.step-actions .o-btn { flex: 1 1 max-content; max-width: 100%; justify-content: center; }
 .step-actions .thread-composer { flex-basis: 100%; margin-top: 0; }
 
 /* Reconciliation diff */
@@ -2213,7 +2239,7 @@ a.thread-loc:hover { text-decoration: underline; }
   padding: 12px 16px;
   border-top: 1px solid var(--line-soft);
 }
-.plan-card-foot .o-btn { flex: 1; min-width: 0; justify-content: center; }
+.plan-card-foot .o-btn { flex: 1 1 max-content; max-width: 100%; justify-content: center; }
 
 /* Inline replan composer — collapses by default, animates to full height on open. */
 .replan-composer {

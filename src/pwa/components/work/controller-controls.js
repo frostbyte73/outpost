@@ -3,6 +3,7 @@
 
 import { work } from '../../state/work.js';
 import { renderMarkdown } from '../../markdown.js';
+import { decisionMountHtml, mountDecisionCard } from './decision-card.js';
 
 function escapeHtml(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c])); }
 // The trail's chips carry DOM ids so they can point `aria-controls` at their bodies, and a
@@ -16,11 +17,14 @@ export function controllerGateHtml(vm) {
   const feedback = vm.gate.feedback
     .map((f) => `<div class="tl-gate-feedback">↩ ${escapeHtml(f)}</div>`)
     .join('');
+  // A choices gate is answered by a pick, so no sequence ever decides it
+  const decidable = !!vm.gate.draft && !vm.gate.choices?.length;
   return `
-    <div class="tl-gate">
+    <div class="tl-gate"${decidable ? ' data-dc-host' : ''}>
       <div class="tl-gate-head">⚠ ${escapeHtml(vm.gate.question || 'Approve before this move runs')}</div>
+      ${decidable ? decisionMountHtml('Whole draft') : ''}
       ${vm.gate.draft
-        ? `<div class="tl-gate-body md-body">${renderMarkdown(vm.gate.draft)}</div>`
+        ? `<div class="tl-gate-body md-body" data-dc-content>${renderMarkdown(vm.gate.draft)}</div>`
         : '<div class="tl-gate-body muted">Drafting…</div>'}
       ${feedback ? `<div class="tl-gate-feedbacks">${feedback}</div>` : ''}
     </div>`;
@@ -38,7 +42,7 @@ export function controllerGateActionsHtml(vm) {
   const choices = vm.gate.choices;
   const approve = choices
     ? choices.map((c) => `<button class="o-btn o-btn--primary" data-orc-action="choose-gate" data-choice="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')
-    : '<button class="o-btn o-btn--primary" data-orc-action="approve-gate">Approve</button>';
+    : '<button class="o-btn o-btn--primary" data-orc-action="approve-gate" data-dc-approve="gate">Approve</button>';
   return `
     <div class="step-actions">
       ${approve}
@@ -46,7 +50,7 @@ export function controllerGateActionsHtml(vm) {
       <div class="thread-composer" data-composer="orc-gate-feedback" hidden>
         <textarea class="thread-compose-input" data-autogrow placeholder="A note for the controller — then pick a verdict below."></textarea>
         <div class="thread-composer-row">
-          ${choices ? '' : '<button class="o-btn o-btn--primary" data-orc-action="approve-gate-note" disabled>Approve with this note</button>'}
+          ${choices ? '' : '<button class="o-btn o-btn--primary" data-orc-action="approve-gate-note" data-dc-approve="gate" disabled>Approve with this note</button>'}
           <button class="o-btn o-btn--default" data-orc-action="submit-gate-feedback" disabled>Request changes</button>
         </div>
       </div>
@@ -125,9 +129,19 @@ export function wireArtifactTrail(root) {
   });
 }
 
+// draft: refs resolve to the gate's own markdown, so the section is shown rendered
+function gatePassageHtml(item) {
+  return (item.refs ?? []).filter((r) => r.ref.startsWith('draft:') && r.text !== undefined)
+    .map((r) => `<div class="dc-ref"><span class="dc-where">${escapeHtml(r.ref)}</span><div class="md-body">${renderMarkdown(r.text)}</div></div>`)
+    .join('');
+}
+
 const CONTROL_ACTIONS = new Set(['approve-gate', 'choose-gate', 'toggle-gate-feedback', 'approve-gate-note', 'submit-gate-feedback', 'send-message']);
 
 export function wireControllerControls(root, job, step) {
+  // The gate's Approve sits beside .tl-gate rather than in it, so the card looks for it in root
+  const mount = root.querySelector('.tl-gate[data-dc-host] > .dc-mount');
+  if (mount) mountDecisionCard(mount, { jobId: job.id, stepId: step.id, draftKind: 'gate', scope: root, passage: gatePassageHtml });
   root.querySelectorAll('[data-orc-action]').forEach((btn) => {
     const kind = btn.getAttribute('data-orc-action');
     if (!CONTROL_ACTIONS.has(kind)) return;

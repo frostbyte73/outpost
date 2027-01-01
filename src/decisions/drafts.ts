@@ -53,8 +53,9 @@ export type GuardResult = { refusal: string } | { done(approved: boolean): void 
 
 export type DecisionGuard = (q: GuardQuery) => GuardResult;
 
-// Only kinds whose surface mounts the decision card: without it nothing can send a verdict, so refusing would wedge every draft with decisions[]
-export const ENFORCED_KINDS: ReadonlySet<DraftKind> = new Set<DraftKind>(['author_draft']);
+// Only kinds whose surface mounts the decision card: without it nothing can send a verdict, so refusing would wedge every draft with decisions[].
+// pr-block's reply drafts are write drafts that mount none yet, so one sent with decisions[] can't be approved there
+export const ENFORCED_KINDS: ReadonlySet<DraftKind> = new Set<DraftKind>(['author_draft', 'plan', 'gate', 'write_draft']);
 
 const OK: Outcome = { ok: true };
 
