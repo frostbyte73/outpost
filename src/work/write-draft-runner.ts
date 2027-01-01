@@ -496,7 +496,7 @@ function settleDraftUnrun(
   host.mutateStep(jobId, stepId, (s) => ({
     ...s, drafts: (s.drafts ?? []).filter((d) => d.id !== draft.id), updatedAt: host.now(),
   }));
-  host.decisions?.settle(draftKey(jobId, stepId, draft.raisedBy));
+  host.decisions?.decline(draftKey(jobId, stepId, draft.raisedBy), record.event, draft.requestedAt);
   host.appendStepEvent(jobId, stepId, 'user', record.event);
 
   if (draft.raisedBy.kind === 'dispatch') {

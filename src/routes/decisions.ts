@@ -4,12 +4,15 @@ import type { WorkEngine } from '../work/engine.js';
 import { answering, binds, isComplete, sendNext, type DraftAdapters } from '../decisions/drafts.js';
 import { UNDO_MS, type DecisionItem, type DecisionStore, type SequenceWithItems, type UserVerdict } from '../decisions/store.js';
 import { itemContext, itemView } from '../decisions/snapshot.js';
+import { sequenceRows, singleDrafts, singleRow, summarize } from '../decisions/stats.js';
+import type { JobQueue } from '../work/work-queue.js';
 import { engagedRouter, readJsonObject } from './util.js';
 
 export interface DecisionRoutesDeps {
   store: DecisionStore;
   adapters: DraftAdapters;
   engine: Pick<WorkEngine, 'markEngaged'>;
+  jobs: Pick<JobQueue, 'get' | 'list' | 'readEvents'>;
   // The applier's in-flight set: a verdict waits while its sequence is being approved or another send-back is out
   inFlight: Set<string>;
   // False until sessions are adopted, when a session still mid-turn reads as idle to busy()
@@ -38,6 +41,33 @@ export function registerDecisionRoutes(server: Server, deps: DecisionRoutesDeps)
   server.route('GET', '/api/work/jobs/:id/decisions/:itemId/thread', async (req, res) => handleThread(deps, req, res));
   server.route('GET', '/api/work/jobs/:id/steps/:stepId/decisions/:itemId', async (req, res) => handleItem(deps, req, res));
   server.route('GET', '/api/work/jobs/:id/decisions/:itemId', async (req, res) => handleItem(deps, req, res));
+  server.route('GET', '/api/decisions/stats', async (req, res) => handleStats(deps, req, res));
+}
+
+const DAY_MS = 86_400_000;
+
+// Per draft how it was decided, or with summary=1 the medians per action over the last `days` (default 7)
+function handleStats(deps: DecisionRoutesDeps, req: IncomingMessage, res: ServerResponse): void {
+  const q = new URL(req.url ?? '', 'http://internal').searchParams;
+  const jobId = q.get('jobId') || undefined;
+  const action = q.get('action') || undefined;
+  const summary = q.get('summary') === '1';
+  const rawDays = q.get('days');
+  const days = rawDays === null ? (summary ? 7 : undefined) : Number(rawDays);
+  if (days !== undefined && (!Number.isInteger(days) || days < 1 || days > 365)) {
+    refuse(res, { status: 400, text: 'days must be an integer from 1 to 365' });
+    return;
+  }
+  const sinceMs = days === undefined ? undefined : Date.now() - days * DAY_MS;
+  const found = jobId ? deps.jobs.get(jobId) : undefined;
+  const jobs = (jobId ? (found ? [found] : []) : deps.jobs.list()).filter((j) => sinceMs === undefined || j.updatedAt >= sinceMs);
+  const src = deps.store.statsSource({ jobId, sinceMs });
+  const events = new Map(jobs.map((j) => [j.id, deps.jobs.readEvents(j.id, -1)]));
+  const seqRows = sequenceRows(src, new Map(jobs.map((j) => [j.id, j])), events);
+  const rows = [...seqRows, ...singleDrafts(jobs, events, src.sequences).map(singleRow)]
+    .filter((r) => (!action || r.action === action) && (sinceMs === undefined || r.submitted_at >= sinceMs))
+    .sort((a, b) => b.submitted_at - a.submitted_at);
+  respond(res, summary ? { summary: summarize(rows, sinceMs!), days } : { rows });
 }
 
 // The whole passage, which the job snapshot cuts to 8 KB and sends for the current decision only

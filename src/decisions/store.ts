@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { OutpostDb } from '../db/store.js';
 import type { Alternative, CheckedDecision } from './check.js';
+import { loadStatsSource, type StatsQuery, type StatsSource } from './stats-source.js';
 
 // Decision sequences, their items, verdicts and Ask threads, written only inside OutpostDb.write (storage.md D15)
 
@@ -126,7 +127,7 @@ export class DecisionStore {
 
   // A resubmit revises the newest unresolved sequence for the draft; items it omits stay as they were unless listed in dropped
   save(
-    input: DraftKey & { draftVersion?: number; stage?: boolean; planTarget?: PlanTarget; items: SavedItem[]; dropped?: string[] },
+    input: DraftKey & { action?: string; draftVersion?: number; stage?: boolean; planTarget?: PlanTarget; items: SavedItem[]; dropped?: string[] },
     now = Date.now(),
   ): SequenceWithItems {
     const draftVersion = input.draftVersion ?? null;
@@ -141,18 +142,19 @@ export class DecisionStore {
         version = 1;
         tx.run(
           `INSERT INTO decision_sequence (id, job_id, step_id, draft_kind, draft_ref, version, draft_version, stage, created_at, version_events,
-             plan_target)
-           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+             plan_target, action)
+           VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)`,
           [seqId, input.jobId, input.stepId ?? null, input.draftKind, input.draftRef, draftVersion, stage, now,
-            JSON.stringify([event(1, now, draftVersion)]), planTarget],
+            JSON.stringify([event(1, now, draftVersion)]), planTarget, input.action ?? null],
         );
       } else {
         seqId = String(cur.id);
         version = Number(cur.version) + 1;
         const events = [...JSON.parse(String(cur.version_events)) as VersionEvent[], event(version, now, draftVersion)];
         tx.run(
-          'UPDATE decision_sequence SET version = ?, draft_version = ?, stage = ?, version_events = ?, plan_target = COALESCE(?, plan_target) WHERE id = ?',
-          [version, draftVersion, stage, JSON.stringify(events), planTarget, seqId],
+          `UPDATE decision_sequence SET version = ?, draft_version = ?, stage = ?, version_events = ?, plan_target = COALESCE(?, plan_target),
+             action = COALESCE(?, action) WHERE id = ?`,
+          [version, draftVersion, stage, JSON.stringify(events), planTarget, input.action ?? null, seqId],
         );
       }
       for (const item of input.items) upsertItem(tx, seqId, version, item, now);
@@ -339,6 +341,10 @@ export class DecisionStore {
   verdict(id: string): DecisionVerdict | undefined {
     const row = this.db.get<Row>('SELECT * FROM decision_verdict WHERE id = ?', [id]);
     return row && toVerdict(row);
+  }
+
+  statsSource(q: StatsQuery): StatsSource {
+    return loadStatsSource(this.db, q);
   }
 
   sequence(id: string): SequenceWithItems | undefined {

@@ -45,7 +45,7 @@ export function projectRefs(d: { files: DraftFile[]; ops: unknown[]; ids: Record
 
 export interface DecisionArgs { decisions?: unknown; changed?: unknown; reworded?: unknown; stage?: unknown }
 
-export interface Taken { key: DraftKey; stage: boolean; checked: Checked; named: Named }
+export interface Taken { key: DraftKey; action: string; stage: boolean; checked: Checked; named: Named }
 
 // retried: a Retry's fresh author, whose items keep their verdicts on matching ref hashes alone
 function revise(store: DecisionStore, cur: SequenceWithItems, t: Taken, retried: boolean): { items: SavedItem[]; dropped: string[] } {
@@ -82,7 +82,7 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       }
       const refs = p.refs();
       const checked = checkDecisionsOrThrow(sent, refs.resolve, p.carried ?? refs.carried, limitsFor(p.action));
-      return { key: p.key, stage, checked, named: namedOrThrow(p.args, checked.sent) };
+      return { key: p.key, action: p.action, stage, checked, named: namedOrThrow(p.args, checked.sent) };
     },
     // auto: why the daemon already approved the draft, which leaves nothing for the user to decide
     save(t: Taken, draftVersion?: number, opts: { retried?: boolean; planTarget?: PlanTarget; auto?: string } = {}):
@@ -90,8 +90,8 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       const cur = deps.store.current(t.key);
       const revised = cur && cur.resolvedAt === undefined ? revise(deps.store, cur, t, !!opts.retried) : { items: t.checked.items, dropped: [] };
       let sequence = deps.store.save({
-        ...t.key, ...(draftVersion !== undefined ? { draftVersion } : {}), ...(opts.planTarget ? { planTarget: opts.planTarget } : {}),
-        stage: t.stage, items: revised.items, dropped: revised.dropped,
+        ...t.key, action: t.action, ...(draftVersion !== undefined ? { draftVersion } : {}),
+        ...(opts.planTarget ? { planTarget: opts.planTarget } : {}), stage: t.stage, items: revised.items, dropped: revised.dropped,
       });
       if (opts.auto !== undefined) {
         deps.store.acceptAll(sequence.id, `auto: ${opts.auto}`);
@@ -101,6 +101,15 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
     },
     settle: (key: DraftKey) => deps.store.resolve(key),
     settleBySession: (key: DraftKey) => deps.store.acceptOpenAndResolve(key),
+    // A denied write draft is the user's Decline, unless the card already recorded one or the sequence is an older draft's (binds(), drafts.ts)
+    decline(key: DraftKey, note: string, requestedAt: number): void {
+      const cur = deps.store.current(key);
+      if (!cur || cur.resolvedAt !== undefined) return;
+      const declined = deps.store.verdicts(cur.id).filter((v) => v.itemId === undefined).at(-1)?.verdict === 'decline';
+      const bound = (cur.versionEvents.at(-1)?.at ?? cur.createdAt) >= requestedAt;
+      if (bound && !declined) deps.store.recordVerdict({ sequenceId: cur.id, verdict: 'decline', note, by: 'user' });
+      deps.store.resolve(key);
+    },
     // The author's answer to a question the user asked about one decision; throws the refusal the author reads
     answer(a: { jobId: string; stepId?: string; itemId: string; text: unknown }): void {
       const found = deps.store.item(a.itemId);

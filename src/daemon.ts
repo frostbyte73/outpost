@@ -1061,7 +1061,7 @@ async function main() {
   registerJobsRoutes(server, { jobQueue, engine, prWatcher, prFilePatches, scheduler, sessionStore, worktreeManager, projectRegistry, jobsDir: join(RUNTIME_DIR, 'jobs'), interactive, runtimes, decisionGuard, decisionsFor });
   registerAuthorDraftRoutes(server, { jobQueue, engine, decisionGuard });
   registerDecisionRoutes(server, {
-    store: decisionStore, adapters: draftAdapters, engine, inFlight: decisionsInFlight, ready: () => decisionSweeps !== undefined,
+    store: decisionStore, adapters: draftAdapters, engine, jobs: jobQueue, inFlight: decisionsInFlight, ready: () => decisionSweeps !== undefined,
   });
   registerMockupRoutes(server, { jobQueue, screenshotsDir: screenshotsDir(RUNTIME_DIR), repoDir: bundledRepoDir(SRC_DIR) });
   registerPushRoutes(server, { pushStore, pushSender, userPrsWatcher });
