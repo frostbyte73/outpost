@@ -31,7 +31,7 @@ function hasUnquotedExpansion(clause: string): boolean {
 // out. Approximate — an expansion survives as its literal text — but exact enough for flag
 // matching, which is the whole point: `find . -delete`, `find . '-delete'`, `find . "-delete"`
 // and `find . -de""lete` reach argv as one flag that a regex blocklist reads as four strings.
-export function clauseArgv(clause: string): string[] {
+export function clauseArgv(clause: string, exact = false): string[] {
   const body = stripLeadingAssignments(clause);
   const words: string[] = [];
   let cur = '';
@@ -60,7 +60,9 @@ export function clauseArgv(clause: string): string[] {
     }
     if (c === '"') {
       const end = skipDoubleQuoted(body, i);
-      cur += body.slice(i + 1, Math.max(i + 1, end - 1)).replace(/\\(.)/g, '$1');
+      const inner = body.slice(i + 1, Math.max(i + 1, end - 1));
+      // The shell drops a backslash in double quotes only before $ ` " \ or a newline; `exact` reads it that way
+      cur += exact ? inner.replace(/\\([$`"\\\n])/g, (_, c: string) => (c === '\n' ? '' : c)) : inner.replace(/\\(.)/g, '$1');
       started = true; i = end; continue;
     }
     cur += c; started = true; i++;

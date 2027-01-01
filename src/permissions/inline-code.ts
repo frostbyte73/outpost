@@ -1,7 +1,7 @@
 // Ported from frostbyte73/majula packages/policy/src/inline-code.ts; carry its fixes over.
 
 import { splitShellClauses } from './shell-split.js';
-import { COMMAND_WRAPPERS, SHELLS, langOf, walkInterpreter, walkShell, walkWrapper, type Lang } from './command-opts.js';
+import { COMMAND_WRAPPERS, NODE_MODULE_OPTS, SHELLS, langOf, walkInterpreter, walkShell, walkWrapper, type Lang } from './command-opts.js';
 
 export type CodeLang = Lang | 'shell';
 
@@ -11,6 +11,8 @@ export interface WriteCheck {
   argv(argv: string[]): string | undefined;
   // A command reached by peeling wrappers, which costs no nesting level
   peeled(argv: string[]): string | undefined;
+  // False when inline interpreter code is left to another reading of the same clause
+  code: boolean;
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -51,7 +53,7 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
     return !opts.info && !opts.c && (opts.operandAt === undefined || opts.s) ? stdin : undefined;
   }
   const lang = langOf(prog);
-  if (!lang) return undefined;
+  if (!lang || !check.code) return undefined;
   const walk = walkInterpreter(argv, lang, prog);
   if ('unaccounted' in walk) return `${walk.unaccounted} ${UNACCOUNTED}`;
   if (walk.code.length) {
@@ -69,26 +71,39 @@ const XARGS_OPERAND = 'xargs-operand';
 
 // The command under any leading assignments and COMMAND_WRAPPERS, peeled in one pass; undefined when there were none
 function peelWrappers(argv: string[]): Peeled | undefined {
-  let i = skipAssignments(argv, 0);
+  const lead = skipAssignments(argv, 0);
+  if (lead.hit) return { hit: lead.hit };
+  let i = lead.next;
   let peeled = i > 0;
   let xargsAt: number | undefined;
   let replace: string | undefined;
   while (i < argv.length && COMMAND_WRAPPERS.has(baseName(argv[i]))) {
     const prog = baseName(argv[i]);
+    // The outer xargs appends stdin words to the inner one's argv, so its command can come from stdin
+    if (prog === 'xargs' && xargsAt !== undefined) return { hit: 'xargs under xargs' };
     const w = walkWrapper(argv, i, prog);
     if ('unaccounted' in w) return { hit: `${w.unaccounted} ${UNACCOUNTED}` };
     if ('runsNothing' in w) break;
     if ('split' in w) {
       if (xargsAt !== undefined) return { hit: 'env -S under xargs taking its command from stdin' };
+      // env -S reads `#` comments, `\_`-style escapes and `${VAR}` expansions the shell doesn't
+      if (/[#\\$]/.test(w.split)) return { hit: `env -S string ${UNACCOUNTED}` };
       // env -S splits its string into env's own arguments, options included
       return { script: ['env', w.split, ...argv.slice(w.next).map(shellQuote)].join(' ') };
     }
     if (w.stdinShell) return { hit: `${prog} shell reading its program from stdin` };
     if (prog === 'xargs') {
       xargsAt = w.next;
-      replace = w.replace ?? replace;
+      replace = w.replace;
     }
-    i = skipAssignments(argv, w.next);
+    for (const a of w.assigned ?? []) {
+      // env's operands are ordinary words, so their names expand too (`NODE_OPTION{S,}=…`)
+      const hit = /[{$`]/.test(a.slice(0, a.indexOf('='))) ? `env assignment name ${UNACCOUNTED}` : assignmentHit(a);
+      if (hit) return { hit };
+    }
+    const after = skipAssignments(argv, w.next);
+    if (after.hit) return { hit: after.hit };
+    i = after.next;
     peeled = true;
   }
   if (!peeled) return undefined;
@@ -118,10 +133,65 @@ function shellQuote(word: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
 }
 
-function skipAssignments(argv: string[], from: number): number {
+function skipAssignments(argv: string[], from: number): { next: number; hit?: string } {
   let i = from;
-  while (i < argv.length && ASSIGNMENT.test(argv[i]!)) i++;
-  return i;
+  for (; i < argv.length && ASSIGNMENT.test(argv[i]!); i++) {
+    const hit = assignmentHit(argv[i]!);
+    if (hit) return { next: i, hit };
+  }
+  return { next: i };
+}
+
+// Variables that make node or perl load code before the command runs
+function assignmentHit(word: string): string | undefined {
+  const eq = word.indexOf('=');
+  const name = word.slice(0, eq);
+  const value = word.slice(eq + 1);
+  if (name !== 'NODE_OPTIONS' && name !== 'PERL5OPT') return undefined;
+  if (/[$`{]/.test(value)) return `${name} expanded at run time`;
+  if (name === 'NODE_OPTIONS') return nodeOptionsLoadData(value) ? 'NODE_OPTIONS loading a data: URL' : undefined;
+  // perl reads each whitespace-separated word of PERL5OPT as its own switch, skipping a bare `-`, and the dash is optional
+  const hides = value.split(/\s+/).filter(Boolean).some((w) => {
+    const walk = walkInterpreter(['perl', w.startsWith('-') ? w : `-${w}`], 'perl', 'perl');
+    return 'unaccounted' in walk || walk.code.length > 0;
+  });
+  return hides ? `PERL5OPT ${UNACCOUNTED}` : undefined;
+}
+
+function nodeOptionsLoadData(value: string): boolean {
+  const words = nodeOptionWords(value);
+  return words.some((w, k) => {
+    const eq = w.indexOf('=');
+    const name = (eq < 0 ? w : w.slice(0, eq)).replace(/_/g, '-');
+    if (name !== '-r' && !NODE_MODULE_OPTS.has(name)) return false;
+    // A URL parser drops tabs and newlines anywhere, and control characters and spaces before the scheme
+    const url = ((eq < 0 ? words[k + 1] : w.slice(eq + 1)) ?? '').replace(/[\t\n\r]/g, '');
+    return /^[\u0000- ]*data:/i.test(url);
+  });
+}
+
+// Node splits NODE_OPTIONS on spaces outside double quotes, a backslash inside them escapes the next character, and
+// only an appended character starts a word, so `""` adds none
+function nodeOptionWords(value: string): string[] {
+  const words: string[] = [];
+  let cur = '';
+  let started = false;
+  let quoted = false;
+  for (let i = 0; i < value.length; i++) {
+    const c = value[i]!;
+    if (quoted && c === '\\' && i + 1 < value.length) { cur += value[++i]; started = true; continue; }
+    if (c === '"') { quoted = !quoted; continue; }
+    if (c === ' ' && !quoted) {
+      if (started) words.push(cur);
+      cur = '';
+      started = false;
+      continue;
+    }
+    cur += c;
+    started = true;
+  }
+  if (started) words.push(cur);
+  return words;
 }
 
 const HTTP_WRITES: RegExp[] = [
@@ -217,6 +287,8 @@ function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | und
   if (lang === 'ruby' || lang === 'perl') {
     for (const m of code.matchAll(/`([^`]*)`/g)) {
       if (/#\{|\$/.test(m[1]!)) return `${lang} backticks with a computed command`;
+      // The pair may be two unrelated backticks (`s/[`"]//`), so text that isn't a script isn't escalated as one
+      if (!splitShellClauses(m[1]!)) continue;
       const hit = check.command(m[1]!);
       if (hit) return hit;
     }

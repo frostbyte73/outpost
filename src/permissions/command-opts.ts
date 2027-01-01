@@ -61,7 +61,7 @@ export type WrapperWalk =
   | { unaccounted: string }
   | { runsNothing: true }
   | { split: string; next: number }
-  | { next: number; replace?: string; stdinShell?: true };
+  | { next: number; replace?: string; stdinShell?: true; assigned?: string[] };
 
 // Walks the options of the wrapper at argv[at] up to the command it runs, at `next`
 export function walkWrapper(argv: readonly string[], at: number, prog: string): WrapperWalk {
@@ -71,12 +71,14 @@ export function walkWrapper(argv: readonly string[], at: number, prog: string): 
   const split = (value: string | undefined, next: number) => ({ split: value ?? '', next });
   let replace: string | undefined;
   let shell = false;
+  const assigned: string[] = [];
   let i = at + 1;
   for (; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--') { i++; break; }
+    if (env && a === '-') continue;
     // env takes any NAME=value before the command, not just a shell identifier
-    if (env && (a === '-' || (!a.startsWith('-') && a.includes('=')))) continue;
+    if (env && !a.startsWith('-') && a.includes('=')) { assigned.push(a); continue; }
     if (!a.startsWith('-') || a === '-') break;
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
@@ -117,7 +119,10 @@ export function walkWrapper(argv: readonly string[], at: number, prog: string): 
       return { unaccounted: `${prog} option -${c}` };
     }
   }
+  // GNU env takes every NAME=value operand before the command as an assignment, after `--` too
+  if (env) while (i < argv.length && argv[i]!.includes('=')) assigned.push(argv[i++]!);
   if (shell && i >= argv.length) return { next: i, stdinShell: true };
+  if (assigned.length) return { next: i, assigned };
   return replace ? { next: i, replace } : { next: i };
 }
 
@@ -148,6 +153,8 @@ export function walkShell(args: readonly string[], prog: string): ShellWalk {
     if (/^[-+][A-Za-z]+$/.test(a)) {
       // zsh and ksh also take `-oname`, an option name attached to the o
       if ((prog === 'zsh' || prog === 'ksh') && /[oO][A-Za-z]/.test(a.slice(1))) return { unaccounted: `shell option ${a}` };
+      // ksh93's -R takes a file
+      if (prog === 'ksh' && a.includes('R')) return { unaccounted: `shell option ${a}` };
       if (a[0] === '-') {
         c ||= a.includes('c');
         s ||= a.includes('s');
@@ -155,6 +162,8 @@ export function walkShell(args: readonly string[], prog: string): ShellWalk {
       i += a.replace(/[^oO]/g, '').length;
       continue;
     }
+    // zsh reads digits as options too (`zsh -1c`), so an option word this can't read isn't the script
+    if (/^[-+]/.test(a)) return { unaccounted: `shell option ${a}` };
     return { c, s, info, operandAt: i };
   }
   return { c, s, info, operandAt: undefined };
@@ -193,7 +202,7 @@ const VALUED_LONG = new Set([
   '--test-coverage-branches', '--test-coverage-functions',
 ]);
 // Module options whose value node loads as code; a data: URL is inline code the scan can't see
-const NODE_MODULE_OPTS = new Set(['--import', '--loader', '--experimental-loader', '--test-reporter', '--require', '--preload']);
+export const NODE_MODULE_OPTS = new Set(['--import', '--loader', '--experimental-loader', '--test-reporter', '--require', '--preload']);
 // perl splices the module name into `use` verbatim but NUL-quotes an `=` value, which only a backslash
 // (escaping the delimiter) or a brace (perls that used q{…}) can break out of; O.pm evals its value as code
 const PERL_MODULE = /^-?(?:O(=[\w:,.-]*)?|(?!O=)[A-Za-z_]\w*(::\w+)*(=[^{}\\]*)?|v?\d+(\.\d+)*)$/;

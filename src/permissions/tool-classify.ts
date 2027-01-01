@@ -445,17 +445,29 @@ export function bareBuiltinOf(text: string): string {
 const MAX_DEPTH = 4;
 const LEADING_ASSIGNMENT = /^\s*[A-Za-z_][A-Za-z0-9_]*=/;
 
-function classifyClause(text: string, depth = 0): ToolVerdict {
-  return escalate(baseVerdict(text), clauseArgv(text), depth, LEADING_ASSIGNMENT.test(text));
+interface Reading {
+  // A backslash the shell keeps in double quotes was dropped on the way here, so an unsplittable script may be that misreading
+  loose: boolean;
+  code: boolean;
+}
+
+function classifyClause(text: string, depth: number, loose: boolean): ToolVerdict {
+  const base = baseVerdict(text);
+  const assigned = LEADING_ASSIGNMENT.test(text);
+  if (!text.includes('\\') || !text.includes('"')) return escalate(base, clauseArgv(text), depth, assigned, { loose, code: true });
+  // Inline code is scanned on the loose reading only: the exact one keeps escapes like `\n` the code scan reads as computed
+  const looseVerdict = escalate(base, clauseArgv(text), depth, assigned, { loose: true, code: true });
+  const exact = escalate(base, clauseArgv(text, true), depth, assigned, { loose, code: false });
+  return EFFECT_SEVERITY[exact.effect] > EFFECT_SEVERITY[looseVerdict.effect] ? exact : looseVerdict;
 }
 
 // A hidden write only ever raises a verdict to external-write; nothing found leaves `base` standing
-function escalate(base: ToolVerdict, argv: string[], depth: number, assigned = false): ToolVerdict {
+function escalate(base: ToolVerdict, argv: string[], depth: number, assigned: boolean, read: Reading): ToolVerdict {
   if (base.effect === 'external-write') return base;
   // A nested script's command word is expanded only when it runs
   if (depth > 0 && COMPUTED_WORD.test(argv[0] ?? '')) return { effect: 'external-write', reason: 'command computed at run time' };
   if (depth >= MAX_DEPTH) return unwraps(argv) ? { effect: 'external-write', reason: 'nested past the depth cap' } : base;
-  const check = writeCheckAt(depth);
+  const check = writeCheckAt(depth, read);
   // The table read a leading NAME=value as the program, and clauseArgv has dropped the safe ones
   const hit = assigned ? check.peeled(argv) : hiddenExternal(argv, check);
   return hit ? { effect: 'external-write', reason: hit } : base;
@@ -469,13 +481,15 @@ function unwraps(argv: string[]): boolean {
 }
 
 // An argv stays an array: joined and split again, a multi-word argument like a -c script falls apart
-function writeCheckAt(depth: number): WriteCheck {
+function writeCheckAt(depth: number, read: Reading): WriteCheck {
   const reason = (v: ToolVerdict) => (v.effect === 'external-write' ? v.reason : undefined);
-  const argvAt = (d: number) => (argv: string[]) => (argv.length ? reason(escalate(baseVerdict(argv.join(' ')), argv, d)) : undefined);
+  const argvAt = (d: number, r: Reading) => (argv: string[]) =>
+    (argv.length ? reason(escalate(baseVerdict(argv.join(' ')), argv, d, false, r)) : undefined);
   return {
-    command: (script) => reason(classifyBashCommand(script, depth + 1)),
-    argv: argvAt(depth + 1),
-    peeled: argvAt(depth),
+    command: (script) => reason(classifyBashCommand(script, depth + 1, read.loose)),
+    argv: argvAt(depth + 1, { loose: read.loose, code: true }),
+    peeled: argvAt(depth, read),
+    code: read.code,
   };
 }
 
@@ -532,15 +546,16 @@ const EFFECT_SEVERITY: Record<ToolEffect, number> = {
   'external-write': 4,
 };
 
-export function classifyBashCommand(command: string, depth = 0): ToolVerdict {
+export function classifyBashCommand(command: string, depth = 0, loose = false): ToolVerdict {
   const clauses = splitShellClauses(command);
+  if (!clauses && depth > 0 && !loose) return { effect: 'external-write', reason: "nested script the parser can't split" };
   if (!clauses || clauses.length === 0) {
     return { effect: 'unknown', reason: 'command could not be split into clauses' };
   }
 
-  let worst = classifyClause(clauses[0]!.text, depth);
+  let worst = classifyClause(clauses[0]!.text, depth, loose);
   for (const clause of clauses.slice(1)) {
-    const verdict = classifyClause(clause.text, depth);
+    const verdict = classifyClause(clause.text, depth, loose);
     if (EFFECT_SEVERITY[verdict.effect] > EFFECT_SEVERITY[worst.effect]) worst = verdict;
   }
   return worst;
