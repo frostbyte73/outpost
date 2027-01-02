@@ -28,6 +28,7 @@ Rejected: resuming every session from its transcript on each daemon restart (dro
 | `auth` | `{secret, boot, protocols}`; the first frame of every attach |
 | `status` | the only frame answered before auth; never attaches, so `install.sh` can probe without displacing the daemon |
 | `spawn`, `turn`, `interrupt`, `stop` | drive a session. `spawn` carries `BootValues`, because a host outlives the boot that spawned it |
+| `set_model` | `{session_id, model?}` (protocol 4+): switch a live Claude session's model from its next request; no `model` is the CLI's default. A failure comes back as an `error` entry on the session. The daemon sends it only to an attached host whose `hello` reported protocol 4 or later, since a frame queued while detached would reach whichever host attaches next |
 | `ack` | `{session_id, seq}`: the daemon has committed events up to `seq` |
 | `decide` | answer a gate by `gate_id` |
 | `mcp_result`, `rpc_result`, `tools_held` | answer a relayed call or a segment request; hold tools during a runtime switch |

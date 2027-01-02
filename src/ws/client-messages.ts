@@ -8,6 +8,7 @@ import { parseJsonObject } from '../routes/util.js';
 import type { ApprovalMode } from '../permissions/approval-mode.js';
 import { buildTurnInput, makeUploadSaver, parseAttachments } from '../session/attachments.js';
 import type { TurnInput } from '../runtime/types.js';
+import { isModelId } from '../runtime/claude/models.js';
 
 type RawFrame = Buffer | ArrayBuffer | Buffer[];
 
@@ -58,6 +59,7 @@ export function handleNotificationsMessage(raw: RawFrame, deps: NotificationsMes
 interface SessionMessageTarget {
   sendTurn(sessionId: string, turn: TurnInput): void;
   interrupt(sessionId: string): void;
+  setModel(sessionId: string, model: string | null): Promise<void>;
   broadcast(sessionId: string, message: unknown): void;
   isLive(sessionId: string): boolean;
   wake(sessionId: string): Promise<void>;
@@ -160,6 +162,23 @@ export function handleSessionMessage(raw: RawFrame, sessionId: string, deps: Ses
     } catch (e) {
       log(`[api] interrupt for ${sessionId.slice(0, 8)} failed: ${(e as Error).message}`);
     }
+  } else if (msg.type === 'model_set') {
+    // Same shape check as the spawn path's ?model=: the value becomes the CLI's model.
+    const { model } = msg as { model?: unknown };
+    const refuse = (why: string) => {
+      log(`[api] model_set for ${sessionId.slice(0, 8)} refused: ${why}`);
+      const frame = { type: 'daemon_error', kind: 'model_set', message: `Model not switched — ${why}` };
+      if (deps.reply) deps.reply(frame);
+      else deps.manager.broadcast(sessionId, frame);
+    };
+    if (model !== null && (typeof model !== 'string' || !isModelId(model))) return refuse('not a model id');
+    deps.manager.setModel(sessionId, model).then(
+      () => {
+        deps.manager.broadcast(sessionId, { type: 'session_model', sessionId, model });
+        log(`[api] model for ${sessionId.slice(0, 8)} → ${model ?? 'default'}`);
+      },
+      (e: Error) => refuse(e.message),
+    );
   } else if (msg.type === 'approval_mode_set') {
     const { mode } = msg as { mode?: string };
     if (typeof mode === 'string') {

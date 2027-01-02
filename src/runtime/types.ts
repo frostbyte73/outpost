@@ -153,6 +153,9 @@ export interface RuntimeSession {
   hasPendingTools?(): boolean;
   interrupt(): void;
   kill(): Promise<void>;
+  // Claude only: the live process answers its next request with this model (undefined = the
+  // CLI's default). Absent on runtimes that can't switch mid-session.
+  setModel?(model: string | undefined): Promise<void>;
 }
 
 export interface GateRequest {

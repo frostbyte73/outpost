@@ -56,6 +56,10 @@ function write(obj) {
 
 function onControlRequest(msg) {
   const req = msg.request ?? {};
+  // OUTPOST_TEST_CONTROL_LOG: append each control request but the initialize handshake, e.g. a mid-session set_model.
+  if (process.env.OUTPOST_TEST_CONTROL_LOG && req.subtype !== 'initialize') {
+    appendFileSync(process.env.OUTPOST_TEST_CONTROL_LOG, JSON.stringify(req) + '\n');
+  }
   let response = {};
   if (req.subtype === 'initialize') {
     for (const [event, matchers] of Object.entries(req.hooks ?? {})) {

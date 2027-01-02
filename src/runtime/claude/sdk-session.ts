@@ -45,6 +45,12 @@ export class ClaudeSdkSession {
     setTimeout(() => void this.kill(), 1000);
   }
 
+  // An exited session has nothing to switch; the manager's recorded model covers its respawn.
+  async setModel(model: string | undefined): Promise<void> {
+    if (this.ended || !this.q) return;
+    await this.q.setModel(model);
+  }
+
   async kill(): Promise<void> {
     if (!this.exited) this.closing = true;
     this.endInput();

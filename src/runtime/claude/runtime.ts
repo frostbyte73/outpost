@@ -180,6 +180,7 @@ export class ClaudeRuntime implements AgentRuntime {
       hasPendingTools: () => gating > 0 || pendingTools.size > 0,
       interrupt: () => session.interrupt(),
       kill: () => session.kill(),
+      setModel: (model) => session.setModel(model),
     };
   }
 

@@ -130,7 +130,7 @@ describe('makeUploadSaver', () => {
 describe('user_message with attachments', () => {
   const deps = (uploadsRoot?: string) => ({
     queue: { decide: vi.fn() },
-    manager: { sendTurn: vi.fn(), interrupt: vi.fn(), broadcast: vi.fn(), isLive: vi.fn(() => true), wake: vi.fn(async () => {}) },
+    manager: { sendTurn: vi.fn(), interrupt: vi.fn(), setModel: vi.fn(async () => {}), broadcast: vi.fn(), isLive: vi.fn(() => true), wake: vi.fn(async () => {}) },
     modes: { set: vi.fn() },
     uploadsRoot,
   }) satisfies SessionMessageDeps;

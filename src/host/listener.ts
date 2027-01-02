@@ -137,6 +137,9 @@ async function handle(
       return noSession(d.sessions.interrupt(f.session_id as string));
     case 'stop':
       return noSession(await d.sessions.stop(f.session_id as string));
+    case 'set_model':
+      if (!optStr(f.model)) return malformed();
+      return noSession(d.sessions.setModel(f.session_id as string, f.model as string | undefined));
     case 'tools_held':
       if (typeof f.held !== 'boolean') return malformed();
       return noSession(d.sessions.toolsHeld(f.session_id as string, f.held));

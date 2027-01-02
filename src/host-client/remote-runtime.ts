@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  FrameTooLarge, type BootValues, type EventFrame, type GateCloseReason, type GateFrame, type LiveFrame, type OutEntry, type ServerFrame, type SpawnFrame,
+  FrameTooLarge, SET_MODEL_PROTOCOL, type BootValues, type EventFrame, type GateCloseReason, type GateFrame, type LiveFrame, type OutEntry, type ServerFrame, type SpawnFrame,
 } from '../host/protocol.js';
 import type { ApprovalQueue } from '../permissions/approvals.js';
 import { AcpRuntime } from '../runtime/acp/runtime.js';
@@ -80,6 +80,12 @@ export class RemoteRuntimes implements HostHandler {
 
   get attached(): boolean {
     return this.d.client.isAttached;
+  }
+
+  // A frame sent while detached is queued for whichever host attaches next, so a protocol-gated
+  // frame needs a host that is attached now and known to speak it.
+  speaks(protocol: number): boolean {
+    return this.attached && (this.d.client.hostProtocol ?? 0) >= protocol;
   }
 
   // Throws FrameTooLarge rather than queuing a frame that can never be sent
@@ -436,6 +442,14 @@ class RemoteSession implements RuntimeSession {
     if (this.done) return;
     this.syncHeld();
     this.r.send({ t: 'interrupt', session_id: this.id });
+  }
+
+  async setModel(model: string | undefined): Promise<void> {
+    if (this.done) return;
+    if (!this.r.speaks(SET_MODEL_PROTOCOL)) {
+      throw new Error('the session host predates mid-session model switching; rerun install/install.sh once its sessions finish');
+    }
+    this.r.send({ t: 'set_model', session_id: this.id, ...(model ? { model } : {}) });
   }
 
   kill(): Promise<void> {
