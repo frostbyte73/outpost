@@ -20,10 +20,10 @@ fi
 # run double-forks to leave the tree, and reports its exit status through a file.
 if [[ -z "${OUTPOST_INSTALL_DETACHED:-}" ]]; then
   self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
-  log="${TMPDIR:-/tmp}/outpost-install.$$.log"
-  done_file="$log.status"
+  run_dir="$(mktemp -d "${TMPDIR:-/tmp}/outpost-install.XXXXXXXX")"
+  log="$run_dir/log"
+  done_file="$run_dir/status"
   : > "$log"
-  rm -f "$done_file"
   OUTPOST_INSTALL_DETACHED=1 OUTPOST_INSTALL_STATUS="$done_file" nohup perl -MPOSIX -e \
     'exit 0 if fork; POSIX::setsid(); exit 0 if fork; exec @ARGV' \
     /bin/bash "$self" "$@" > "$log" 2>&1 < /dev/null
@@ -38,9 +38,8 @@ if [[ -z "${OUTPOST_INSTALL_DETACHED:-}" ]]; then
   sleep 0.2
   kill "$tailer" 2>/dev/null || true
   wait "$tailer" 2>/dev/null || true
-  rm -f "$done_file.pid"
   status="$(cat "$done_file")"
-  rm -f "$done_file"
+  rm -rf "$run_dir"
   exit "$status"
 fi
 if [[ -n "${OUTPOST_INSTALL_STATUS:-}" ]]; then
