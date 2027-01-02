@@ -85,7 +85,6 @@ html[data-layout="mobile"] .worktree-seg { padding: 9px 12px; min-height: 40px; 
 html[data-layout="mobile"] .branch-picker { padding: 6px 8px; }
 html[data-layout="mobile"] .ac-item { padding: 10px 10px; min-height: 40px; }
 html[data-layout="mobile"] .search-mini-btn { padding: 9px 12px; min-height: 40px; }
-html[data-layout="mobile"] .model-chip { min-height: 32px; padding: 4px 10px; }
 
 html[data-layout="desktop"] .o-palette-overlay {
   position: fixed;
@@ -283,6 +282,7 @@ html[data-layout="desktop"] .o-palette {
 .p-attach { margin-top: var(--gap-2); }
 html[data-layout="mobile"] .p-attach { min-height: 40px; }
 .p-runtime { margin-top: 10px; }
+.p-model { margin-top: var(--gap-2); }
 .p-launch-error {
   margin-top: 8px;
   font-size: 12px;
@@ -312,13 +312,6 @@ html[data-layout="mobile"] .p-attach { min-height: 40px; }
   flex: none;
 }
 .p-foot .divider { opacity: 0.5; }
-/* Fill/font/radius come from .o-pill.code (index.js stamps both alongside
-   .model-chip) — this is a code/ref chip (§7.2) that happens to be clickable. */
-.p-foot .model-chip {
-  margin-left: auto;
-  border: 0;
-  cursor: pointer;
-}
 
 /* ── Step 2: worktree segmented control + base-branch picker ─────────── */
 .cwd-bar-row .worktree-from { font-size: 11px; color: var(--text-dim); }

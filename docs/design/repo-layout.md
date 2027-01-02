@@ -181,5 +181,6 @@ src/
                            #  see src/pwa/DESIGN.md, codename Signal)
     utils/                 # formatting.js, usage-bar.js (shared tier thresholds/popover), overflow-menu.js,
                            # autogrow.js, context-usage.js, hotkey.js, keyed-rows.js, row-activation.js,
-                           # diff-window.js (which slice of a PR diff sits under a review comment)
+                           # diff-window.js (which slice of a PR diff sits under a review comment),
+                           # model-choices.js (built-in model aliases; latest vs pinned grouping)
 ```
