@@ -811,7 +811,7 @@ describe('WorkEngine — dispatch worktree provisioning', () => {
       next: {
         kind: 'dispatch',
         dispatches: [{
-          action: 'code.review-diff', brief: 'review it',
+          action: 'code.security-review', brief: 'review it',
           workspace: { kind: 'readonly', repoCwd: '/tmp/fake-repo' },
         }],
       },
@@ -863,7 +863,7 @@ describe('WorkEngine — dispatch worktree provisioning', () => {
     const parentPath = pathById.get(stepId);
 
     engine.onStepProgress(jobId, stepId, {
-      next: { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'review it' }] },
+      next: { kind: 'dispatch', dispatches: [{ action: 'code.security-review', brief: 'review it' }] },
     });
     await flush();
 
@@ -891,7 +891,7 @@ describe('WorkEngine — dispatch worktree provisioning', () => {
       next: {
         kind: 'dispatch',
         dispatches: [{
-          action: 'code.review-diff', brief: 'review it',
+          action: 'code.security-review', brief: 'review it',
           workspace: { kind: 'readonly', repoCwd: '/tmp/fake-repo' },
         }],
       },
@@ -1068,7 +1068,7 @@ async function flushLaunch(): Promise<void> {
 
 async function parkDispatch(h: ReturnType<typeof makeGovernedEngine>): Promise<string> {
   h.engine.onStepProgress(h.jobId, h.stepId, {
-    next: { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'review it' }] },
+    next: { kind: 'dispatch', dispatches: [{ action: 'code.security-review', brief: 'review it' }] },
   });
   await flushLaunch();
   const dispatchId = (h.queue.get(h.jobId)!.steps[0] as OrchestratedStep).dispatches[0]!.id;
@@ -1186,7 +1186,7 @@ describe('WorkEngine.onStepResolved — a bound work round is not the controller
   it('still routes a dispatch child\'s output to the dispatch, not the parent', async () => {
     const h = makeGovernedEngine();
     h.engine.onStepProgress(h.jobId, h.stepId, {
-      next: { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'review it' }] },
+      next: { kind: 'dispatch', dispatches: [{ action: 'code.security-review', brief: 'review it' }] },
     });
     await flushLaunch();
     const dispatchId = (h.queue.get(h.jobId)!.steps[0] as OrchestratedStep).dispatches[0]!.id;
@@ -1367,9 +1367,9 @@ describe('WorkEngine — a throw outside provision() still settles the round', (
   });
 
   it('fails the dispatch (not the parent) when a child\'s spawn throws after provision', async () => {
-    const { engine, queue } = makeThrowingEngine('code.review-diff');
+    const { engine, queue } = makeThrowingEngine('code.security-review');
     engine.onStepProgress('job-1', 'step-1', {
-      next: { kind: 'dispatch', dispatches: [{ action: 'code.review-diff', brief: 'review it' }] },
+      next: { kind: 'dispatch', dispatches: [{ action: 'code.security-review', brief: 'review it' }] },
     });
     await flushLaunch();
 

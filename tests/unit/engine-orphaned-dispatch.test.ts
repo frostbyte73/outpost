@@ -37,7 +37,7 @@ function makeEngine() {
 }
 
 function dispatch(id: string, status: Dispatch['status']): Dispatch {
-  return { id, action: 'code.review-diff', brief: 'b', status, attempts: 1 };
+  return { id, action: 'code.security-review', brief: 'b', status, attempts: 1 };
 }
 
 function seed(queue: JobQueue, engine: WorkEngine, dispatches: Dispatch[], over: Partial<OrchestratedStep> = {}): string {

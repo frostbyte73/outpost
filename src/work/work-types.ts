@@ -234,6 +234,39 @@ export interface Dispatch {
   retryOf?: string;
   // The worktree snapshot a `code.review-visual` pass judged, stamped at dispatch.
   snapshotId?: string;
+  parentDispatchId?: string;
+  stage?: ReviewStage;
+  // A code.review-diff dispatch the daemon runs as a pipeline of stage children; it has no session of its own.
+  pipeline?: {
+    pass: number; worktreePath: string; base: string;
+    // Fixed when the finders first spawn, so a sibling pass settling can't change which finders this one waits on.
+    angles?: string[];
+    // Fixed when verification starts, so a concurrent pipeline rewriting reviewSeen can't shift what verdicts index into.
+    verify?: { items: ReviewCandidate[]; alreadyJudged: number };
+  };
+}
+
+export type ReviewStage = 'map' | 'finder' | 'hygiene' | 'verifier';
+
+export interface ReviewCandidate {
+  file: string;
+  line: number;
+  title: string;
+  scenario: string;
+  evidence: string[];
+  introducedByDiff: boolean;
+  // Asks the verifier whether a previously confirmed error is still present.
+  recheck?: boolean;
+}
+
+export interface SeenCandidate {
+  pass: number;
+  file: string;
+  line: number;
+  title: string;
+  verdict: 'confirmed' | 'refuted' | 'uncertain';
+  severity?: 'error' | 'warn' | 'info';
+  reason: string;
 }
 
 export type WatchedEvent = 'pr-comments' | 'ci' | 'review-state' | 'pr-state' | 'head-moved';
@@ -378,6 +411,8 @@ export interface OrchestratedStep extends StepBase {
   baseBranch?: string;
   specApprovedAt?: number;
   uiSnapshots?: UiSnapshot[];
+  // Every candidate a code.review-diff pipeline has judged on this step, so a later pass never re-raises one.
+  reviewSeen?: SeenCandidate[];
   iterations?: IterationRecord[];
   reviewComments?: ReviewComment[];
   draftedReplies?: DraftedReply[];

@@ -11,7 +11,7 @@ export const REVIEW_MAX_BLOCKING_PASSES = 6;
 
 export interface ReviewPass { pass: number; errors: number }
 
-const PASS_RE = /^\s*pass\s+(\d+)\b/i;
+export const PASS_RE = /^\s*pass\s+(\d+)\b/i;
 
 function errorCount(output: string | undefined): number | undefined {
   if (!output) return undefined;

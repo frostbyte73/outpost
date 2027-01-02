@@ -89,7 +89,7 @@ export const orchestratedHandler: StepHandler<OrchestratedStep> = {
       memo: s.memo,
       artifacts: s.artifacts,
       roundsSpent: s.roundsSpent,
-      dispatches: s.dispatches.map((d) => ({
+      dispatches: s.dispatches.filter((d) => !d.parentDispatchId).map((d) => ({
         id: d.id, action: d.action, brief: d.brief, status: d.status,
         ...(d.output !== undefined ? { output: d.output } : {}),
         ...(d.failure !== undefined ? { failure: d.failure } : {}),

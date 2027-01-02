@@ -158,7 +158,8 @@ export function reconcileSessions(h: RestartHost, live?: ReadonlySet<string>): v
       // which is what wakes the parent).
       if (s.type !== 'orchestrated') continue;
       for (const d of s.dispatches) {
-        if (d.status !== 'running') continue;
+        // A review pipeline has no session to lose; its stage children are reconciled one by one
+        if (d.status !== 'running' || d.pipeline) continue;
         const alive = !!live && !!d.sessionId && live.has(d.sessionId);
         if (alive && !lost) continue;
         h.failDispatch(j.id, s.id, d.id, live ? HOST_RESTART_DISPATCH : 'session interrupted by daemon restart');

@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "code.review-stage input",
+  "type": "object",
+  "required": ["stage", "worktreePath"],
+  "properties": {
+    "stage": { "enum": ["map", "finder", "hygiene", "verifier"] },
+    "worktreePath": { "type": "string" }
+  },
+  "additionalProperties": true
+}
