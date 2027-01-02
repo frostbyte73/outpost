@@ -53,6 +53,7 @@ import { cursorVersion, resolveCursorBin } from './runtime/cursor/bin.js';
 import { CursorRuntime } from './runtime/cursor/runtime.js';
 import { loadAcpAgents, type AcpAgentConfig } from './runtime/acp/config.js';
 import { registerRuntimesRoutes } from './routes/runtimes.js';
+import { ClaudeModelList, isModelId } from './runtime/claude/models.js';
 import { RuntimeLoginFlows } from './integrations/runtime-login.js';
 import { AcpRuntime } from './runtime/acp/runtime.js';
 import { findOnPath } from './runtime/bin.js';
@@ -1090,6 +1091,7 @@ async function main() {
   const resolveLoginBin = (r: 'codex' | 'cursor') => (r === 'codex' ? resolveCodexBin() : resolveCursorBin());
   registerRuntimesRoutes(server, {
     runtimes, login: new RuntimeLoginFlows(resolveLoginBin), resolveBin: resolveLoginBin, acpAgentsPath, buildAcpRuntime,
+    claudeModels: new ClaudeModelList(),
   });
   registerRunsRoutes(server, { runsStore, usageLedger, getAccountUsage: () => latestAccountUsage });
   registerSchedulesRoutes(server, { store: schedulesStore, scheduler, notify: notifyAll, tokenStatus: (id) => tokenScheduler.describe(id) });
@@ -1405,12 +1407,12 @@ async function main() {
     }
     const sessionId = m[1]!;
     // Query: cwd (first attach only), spawn=worktree|shared, base=<branch>,
-    // model=sonnet|opus|haiku|fable (first attach only; absent = claude default),
+    // model=<alias or model id> (first attach only; absent = claude default),
     // since=<seq> for replay-on-reconnect. SessionManager validates and may emit replay_gap.
     let cwd: string | undefined;
     let spawnMode: 'shared' | 'worktree' | undefined;
     let baseBranch: string | undefined;
-    let model: 'sonnet' | 'opus' | 'haiku' | 'fable' | undefined;
+    let model: string | undefined;
     let since: number | undefined;
     // mode=<approval mode> carries the client's default for a brand-new session
     // so it takes effect server-side at spawn, rather than the PWA healing it
@@ -1428,7 +1430,7 @@ async function main() {
       const rawBase = params.get('base');
       if (rawBase) baseBranch = rawBase;
       const rawModel = params.get('model');
-      if (rawModel === 'sonnet' || rawModel === 'opus' || rawModel === 'haiku' || rawModel === 'fable') model = rawModel;
+      if (rawModel && isModelId(rawModel)) model = rawModel;
       const rawMode = params.get('mode');
       runtimeHint = params.get('runtime') ?? undefined;
       epoch = params.get('epoch') ?? undefined;

@@ -25,6 +25,7 @@ src/
       hooks.ts               # in-process SDK hooks → RuntimeHost calls (the PreToolUse gate)
       usage.ts               # the statusLine payload, rebuilt from SDK frames
       once.ts                # one-shot runs: PR draft, eval judge, eval replay
+      models.ts              # the account's model list (SDK supportedModels), cached; the ?model= shape check
       transcripts.ts, transcript-{parse,scan}.ts  # ~/.claude/projects JSONL → canonical items
       skills.ts, config.ts   # action delivery as skills, ~/.claude.json
     codex/                 # OpenAI Codex over `codex app-server` JSON-RPC
@@ -180,5 +181,6 @@ src/
                            #  see src/pwa/DESIGN.md, codename Signal)
     utils/                 # formatting.js, usage-bar.js (shared tier thresholds/popover), overflow-menu.js,
                            # autogrow.js, context-usage.js, hotkey.js, keyed-rows.js, row-activation.js,
-                           # diff-window.js (which slice of a PR diff sits under a review comment)
+                           # diff-window.js (which slice of a PR diff sits under a review comment),
+                           # model-choices.js (built-in model aliases; latest vs pinned grouping)
 ```

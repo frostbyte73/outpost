@@ -18,11 +18,11 @@ export function syncThemeColorMeta() {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta && bg) meta.setAttribute('content', bg);
 }
-// 'default' defers to whatever the `claude` binary picks (today's behavior —
-// the daemon passes no --model flag). Named options let a session-spawn path
-// that reads this later (⌘K palette, D5) pin a family without duplicating
-// the exact model-id string this file has no authority over.
-export const VALID_DEFAULT_MODELS = ['default', 'fable', 'opus', 'sonnet', 'haiku'];
+// 'default' defers to whatever the `claude` binary picks (the daemon passes no --model flag);
+// anything else is an alias or exact id from the daemon's model list. Same shape check as the
+// daemon's isModelId (src/runtime/claude/models.ts), which is what actually guards the spawn.
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/;
+export const isValidDefaultModel = (v) => typeof v === 'string' && MODEL_ID.test(v);
 // The command the DAEMON runs to open a checkout — it's the host that has the files, so
 // this is a binary on that machine, not a URL scheme this browser can handle. Kept in sync
 // with DEFAULT_EDITOR_COMMAND in src/git/open-in-editor.ts (the daemon's own fallback,
@@ -49,7 +49,7 @@ function loadDefaultApprovalMode() {
 }
 function loadDefaultModel() {
   const v = localStorage.getItem('cr:defaultModel');
-  return VALID_DEFAULT_MODELS.includes(v) ? v : 'default';
+  return isValidDefaultModel(v) ? v : 'default';
 }
 const store = createStore({
   theme: loadTheme(),
@@ -89,7 +89,7 @@ function applyDefaultApprovalMode(mode) {
   store.set((s) => (s.defaultApprovalMode === mode ? s : { ...s, defaultApprovalMode: mode }));
 }
 function applyDefaultModel(model) {
-  if (!VALID_DEFAULT_MODELS.includes(model)) return;
+  if (!isValidDefaultModel(model)) return;
   try { localStorage.setItem('cr:defaultModel', model); } catch {}
   store.set((s) => (s.defaultModel === model ? s : { ...s, defaultModel: model }));
 }
