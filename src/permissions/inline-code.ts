@@ -145,7 +145,7 @@ function timeitProgram(words: readonly string[]): string {
   return [...setup, ...words.slice(i)].join('\n');
 }
 
-type Peeled = { argv: string[]; replacedTail?: true } | { script: string } | { hit: string };
+type Peeled = { argv: string[]; replacedTail?: true } | { script: string; split: string[]; words: string[] } | { hit: string };
 
 // xargs runs its command with operands read from stdin, so the peeled command gets one standing in for them,
 // and a replace-string (-I/-i/--replace) in the command becomes the same stand-in
@@ -173,7 +173,12 @@ function peelWrappers(argv: string[], mayShift?: (k: number) => boolean): Peeled
       // shellQuote would turn a word the shell already expanded back into a literal, quoted or split
       if (argv.slice(w.next).some((x) => /[$`]/.test(x))) return { hit: 'env -S with an expanded word after its string' };
       // env -S splits its string into env's own arguments, options included
-      return { script: ['env', w.split, ...argv.slice(w.next).map(shellQuote)].join(' ') };
+      const split = w.split.split(/\s+/).filter(Boolean);
+      return {
+        script: ['env', w.split, ...argv.slice(w.next).map(shellQuote)].join(' '),
+        split,
+        words: ['env', ...split, ...argv.slice(w.next)],
+      };
     }
     if (w.stdinShell) return { hit: `${prog} shell reading its program from stdin` };
     if (prog === 'xargs') {
@@ -288,6 +293,10 @@ function findExecHit(argv: string[], check: WriteCheck): string | undefined {
     const at = i + 1;
     const cmdShift = (k: number) => shifts(check.word(at + k));
     const peeled = peelWrappers(cmd, cmdShift);
+    if (peeled && 'script' in peeled) {
+      const hit = splitStringHit(peeled);
+      if (hit) return hit;
+    }
     const run = peeled && 'argv' in peeled ? peeled.argv : cmd;
     const word = run[0];
     if (word !== undefined && fromInput(word)) return 'find running a command taken from its input';
@@ -298,12 +307,26 @@ function findExecHit(argv: string[], check: WriteCheck): string | undefined {
   return undefined;
 }
 
+// find fills a {} into env -S's string before env splits it, so the path it fills in may become several words
+function splitStringHit(peeled: { split: string[]; words: string[] }): string | undefined {
+  if (peeled.split.some(fromInput)) return 'env -S string find fills in';
+  // env strips the quotes this split keeps, so the command it names can't be read here
+  if (peeled.split.some((w) => /['"]/.test(w)) && peeled.words.some(fromInput)) return 'env -S string with quoting before a word find fills in';
+  const inner = peelWrappers(peeled.words);
+  if (inner && 'hit' in inner) return inner.hit;
+  if (inner && 'script' in inner) return splitStringHit(inner);
+  const run = inner && 'argv' in inner ? inner.argv : peeled.words;
+  if (run[0] !== undefined && fromInput(run[0])) return 'find running a command taken from its input';
+  return subcommandFromInput(run) ? 'find running a subcommand taken from its input' : undefined;
+}
+
 function fromInput(word: string): boolean {
   return word.includes('{}') || word.includes(XARGS_OPERAND);
 }
 
 // A dispatcher's global options, split by whether they take the next word; any other option may or may not
-const DISPATCHER_OPTS: Record<string, { valued: ReadonlySet<string>; flags: ReadonlySet<string> }> = {
+type DispatcherOpts = { valued: ReadonlySet<string>; flags: ReadonlySet<string>; argsAfterDashDash?: true; cobra?: true };
+const DISPATCHER_OPTS: Record<string, DispatcherOpts> = {
   git: {
     valued: new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix', '--config-env']),
     flags: new Set(['--no-pager', '-p', '--paginate', '-P', '--bare', '--no-replace-objects', '--literal-pathspecs',
@@ -312,6 +335,7 @@ const DISPATCHER_OPTS: Record<string, { valued: ReadonlySet<string>; flags: Read
   npm: { valued: new Set(['--prefix', '--userconfig', '--cache', '--registry', '-w', '--workspace']), flags: new Set(['-g', '--global', '-s', '--silent', '-q', '--quiet', '--json', '--no-color']) },
   yarn: { valued: new Set(['--cwd']), flags: new Set(['-s', '--silent', '--verbose']) },
   pnpm: { valued: new Set(['-C', '--dir', '--filter', '-F']), flags: new Set(['-r', '--recursive', '-s', '--silent', '-w', '--workspace-root']) },
+  gh: { valued: new Set(), flags: new Set(), cobra: true },
   docker: {
     valued: new Set(['-H', '--host', '-c', '--context', '--config', '-l', '--log-level', '--tlscert', '--tlskey', '--tlscacert']),
     flags: new Set(['-D', '--debug', '--tls', '--tlsverify']),
@@ -319,28 +343,30 @@ const DISPATCHER_OPTS: Record<string, { valued: ReadonlySet<string>; flags: Read
   kubectl: {
     valued: new Set(['-n', '--namespace', '--context', '--kubeconfig', '-s', '--server', '--cluster', '--user', '--as', '--request-timeout', '-v']),
     flags: new Set(['--insecure-skip-tls-verify']),
+    cobra: true,
   },
-  helm: { valued: new Set(['-n', '--namespace', '--kube-context', '--kubeconfig']), flags: new Set(['--debug']) },
+  helm: { valued: new Set(['-n', '--namespace', '--kube-context', '--kubeconfig']), flags: new Set(['--debug']), cobra: true },
 };
 
 // Quoting is lost here, so any expansion or glob syntax may shift
 const textMayShift = (w: string) => /[$`]/.test(w) || GLOB_WORD.test(w);
 
 // Every index a dispatcher's subcommand may sit at, following both readings of each unknown option or shifting word; cmd.length means none is given
-function subcommandSlots(cmd: string[], mayShift = (k: number) => textMayShift(cmd[k]!)): number[] {
-  const opts = DISPATCHER_OPTS[baseName(cmd[0])];
+function subcommandSlots(cmd: string[], mayShift = (k: number) => textMayShift(cmd[k]!), from = 1, opts: DispatcherOpts | undefined = DISPATCHER_OPTS[baseName(cmd[0])]): number[] {
   const seen = new Set<number>();
   const slots = new Set<number>();
-  const todo = [1];
+  const todo = [from];
   while (todo.length) {
     const i = todo.pop()!;
     if (seen.has(i)) continue;
     seen.add(i);
     const w = cmd[i];
     if (w === undefined) slots.add(cmd.length);
-    else if (w === '--') slots.add(Math.min(i + 1, cmd.length));
+    else if (w === '--') { if (!opts?.argsAfterDashDash) slots.add(Math.min(i + 1, cmd.length)); }
     // An expansion there may be empty, an option or several words, so the words after it may hold the subcommand too
     else if (mayShift(i)) { slots.add(i); todo.push(i + 1, i + 2); }
+    // cobra drops an empty word and a lone `-` before it picks the subcommand
+    else if (opts?.cobra && (w === '' || w === '-')) { slots.add(i); todo.push(i + 1); }
     else if (!w.startsWith('-') || w === '-') slots.add(i);
     else if (opts?.valued.has(w)) todo.push(i + 1 < cmd.length && mayShift(i + 1) ? i + 1 : i + 2);
     // `--git-dir={}`, `-chdir={}` and `-C{}` carry their value in the word
@@ -350,8 +376,27 @@ function subcommandSlots(cmd: string[], mayShift = (k: number) => textMayShift(c
   return [...slots];
 }
 
+// cobra finds gh's second level past its options, reading any but --repo both ways; `--` ends it
+const GH_NESTED_OPTS: DispatcherOpts = { valued: new Set(['-R', '--repo']), flags: new Set(), argsAfterDashDash: true, cobra: true };
+const GIT_REMOTE_OPTS: DispatcherOpts = { valued: new Set(), flags: new Set(['-v', '--verbose']) };
+
 function subcommandFromInput(run: string[], mayShift?: (k: number) => boolean): boolean {
-  return SUBCOMMAND_DISPATCHERS.has(baseName(run[0])) && subcommandSlots(run, mayShift).some((k) => k < run.length && fromInput(run[k]!));
+  const prog = baseName(run[0]);
+  if (!SUBCOMMAND_DISPATCHERS.has(prog)) return false;
+  const input = (k: number) => k < run.length && fromInput(run[k]!);
+  return subcommandSlots(run, mayShift).some((k) => input(k) || (k < run.length && nestedFromInput(prog, run, k, input, mayShift)));
+}
+
+function nestedFromInput(prog: string, run: string[], k: number, input: (k: number) => boolean, mayShift?: (k: number) => boolean): boolean {
+  if (prog === 'gh') return !GH_OPERAND_SUBCOMMANDS.has(run[k]!) && subcommandSlots(run, mayShift, k + 1, GH_NESTED_OPTS).some(input);
+  if (prog !== 'git') return false;
+  if (run[k] === 'remote') return subcommandSlots(run, mayShift, k + 1, GIT_REMOTE_OPTS).some(input);
+  if (run[k] !== 'stash') return false;
+  // git stash with an option or `--` first is an implicit push, whose later words are pathspecs; a word that may vanish doesn't count
+  const shifts = mayShift ?? ((j: number) => textMayShift(run[j]!));
+  let j = k + 1;
+  while (j < run.length && !input(j) && shifts(j)) j++;
+  return input(j) && !run[j]!.startsWith('-');
 }
 
 // Variables that make node or perl load code before the command runs, or python open a REPL after it

@@ -535,6 +535,20 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
       `python3 -c "import subprocess; subprocess.run(['gh api \\$M repos/o/r'], shell=False or True)"`,
       `python3 -c "import subprocess; subprocess.run(['true; gh pr merge 1'], # )
  shell=True)"`,
+      'find ush -maxdepth 0 -exec git p{} \\;',
+      'find rge -maxdepth 0 -exec gh pr me{} 1 \\;',
+      'find merge -maxdepth 0 -exec gh pr {} 1 \\;',
+      'find merge -maxdepth 0 -exec gh pr --repo o/r {} 1 \\;',
+      'find add -maxdepth 0 -exec git remote {} x https://e.invalid \\;',
+      'find drop -maxdepth 0 -exec git stash {} \\;',
+      "find merge -maxdepth 0 -exec env -S 'gh pr {} 1' \\;",
+      "find merge -maxdepth 0 -exec env -S 'env -S gh pr' {} 1 \\;",
+      "find merge -maxdepth 0 -exec gh pr '' {} 1 \\;",
+      'find set-url -maxdepth 0 -exec git remote -v {} origin https://e.invalid \\;',
+      'find set-url -maxdepth 0 -exec git remote $EMPTY {} origin https://e.invalid \\;',
+      'find drop -maxdepth 0 -exec git stash $X {} \\;',
+      'find set-url -maxdepth 0 -exec env -S \'git "remote"\' {} origin https://e.invalid \\;',
+      'gh \'\' "--$X" pr merge',
     ]) {
       expect(bashEffectOf(cmd), cmd).toBe('external-write');
     }
@@ -657,6 +671,9 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
       ['find . -exec git --git-dir={} log -1 \\;', 'unknown'],
       ['find . -exec git -C{} status \\;', 'unknown'],
       ['gh api "repos/$R/pulls"', 'read'],
+      ["find . -name '*.tmp' -exec git stash -- {} +", 'unknown'],
+      ['find . -exec git stash -q {} \\;', 'unknown'],
+      ['find . -exec gh pr --repo {} list \\;', 'unknown'],
       ['gh api -X GET search/issues -f "q=$Q" --jq "$F"', 'read'],
       ["curl -H'X-GitHub-Api-Version: 2022-11-28' https://h/x", 'read'],
       ['GH_HOST=x gh api repos/o/r \\\n --jq "$F"', 'unknown'],
