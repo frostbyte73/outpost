@@ -45,7 +45,7 @@ docs/projects/<slug>/
   experience.md          UI/game: experience goals, chosen direction, principles, navigation breadboard, ≤ ~150 lines
   gameplay.md            game: core loop (L1), mechanics (L2), ≤ 80 lines
   DESIGN.md, tokens.json visual language (design.language), ≤ ~150 lines
-  decisions/NNNN-*.md    ADRs, numbering and supersession as today
+  decisions/NNNN-*.md    ADRs; a planning conversation edits one in place with a dated ## History line (D12)
   spikes/<id>.md         a spike's or exploration's answer and evidence, ≤ 1 page
   screens/<id>.md        L3: purpose, content and data, the states of each component, behaviour — what the person sees, in words
   mockups/_kit.html      the component kit: every component in every state, built from tokens.json (D15)
@@ -325,9 +325,9 @@ The failure this exists to prevent is reaching M5 and finding the product looks 
 | `frame` | Experience goals: 3–5 adjectives, 2–3 it must *not* feel like, 2–3 reference products, devices and the main input |
 | `explore` | 2–3 rendered directions of the real screens to choose from; a prototype of the core interaction to try. The user decides, from images and from something they have used |
 | `structure` | The direction is locked: design principles, banned defaults, navigation breadboard, components per screen, motion and latency budgets |
-| `design.language` | Tokens, the component kit, and high-fidelity mockups of the 2–3 key screens. The user approves the look on real screens |
+| `project.design` *(legacy: `design.language`)* | Tokens, the component kit and the entry screen, then each important screen as its own stage (D15). The user approves the look on real screens, one decision at a time |
 | `elaborate M1` | M1 is a vertical slice at final quality: each screen's content, states and behaviour, and quality features with concrete checks |
-| `design.mockups`, every UI milestone | The user approves every screen of the slice, in every state, at every width and theme, before it's built |
+| `elaborate`, every UI milestone *(legacy: `design.mockups`)* | Draws the secondary screens and states the milestone builds, in its own draft, so the user approves them before they're built (D15) |
 | Every `elaborate` | Opens with screenshots of the running app before any planning. The user looks at the real thing every milestone |
 | Every milestone | `code.implement-ui` builds from the approved mockups; `code.review-visual` compares the built screens against them; `code.review-ux` walks the flows; acceptance cites the comparison (D15) |
 
@@ -343,7 +343,9 @@ No checklist catches "I don't like how this feels". Reacting early to concrete o
 
 M1 uses every interface, so M1's `elaborate` writes a first contract for each. A later slice extends contracts. It can't invent an interface the L2 table doesn't have: that is a D3 refusal, so the table has to be updated first.
 
-**When the build disagrees with the plan.** A milestone job that has to change a contract, screen or component it built against edits that entity file in its own PR. That follows the existing rule that the folder changes only through PRs, and it is the one exception to `elaborate` being the entity files' writer. A change that contradicts an accepted ADR still stops for a superseding ADR, as today. Changes that weren't written down fail the contract tests. The next `elaborate` opens with every entity file changed since it last ran, so the plan catches up with the code in front of the user.
+**When the build disagrees with the plan.** A milestone job that has to change a contract, screen or component it built against edits that entity file in its own PR. That follows the existing rule that the folder changes only through PRs, and it is the one exception to `elaborate` being the entity files' writer. A change that contradicts an accepted ADR still stops for a superseding ADR ([controller-loop.md](controller-loop.md)). The step that lands it only marks the old one superseded, appending `- Superseded by NNNN` under its Status line. Changes that weren't written down fail the contract tests. The next `elaborate` opens with every entity file changed since it last ran, so the plan catches up with the code in front of the user.
+
+**ADRs are living documents** (Majula ADR 0014). When a planning conversation (`project.plan`, `project.elaborate`) changes how an accepted ADR works — a refinement, a new case, a changed parameter, the same question still decided the same way — it edits the ADR in place. It rewrites the sections and appends a dated line under `## History` saying what changed and why, and that edit is its own decision in the draft's sequence ([decision-sequences.md](decision-sequences.md)), never silent. In those conversations a new superseding ADR is only for a decision replaced by a different one, and the old ADR's Status line is then its only edit. One decision used to be spread across a chain of near-duplicate ADRs, each partly stale. The rule lives in `actions/SHARED-architecture.md` (*Decisions*). It covers the planning conversations only. A build step whose change contradicts a project ADR still goes through the controller's ADR-conflict replan, which always supersedes a project ADR (above).
 
 ## D13. Agent context
 

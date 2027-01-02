@@ -128,9 +128,18 @@ src/
     wave.ts                # buildWave: the next milestone's steps from the merged folder (a template, no planner)
     wave-runner.ts         # appendProjectWave: fetch the base, build the wave, append it or fall back to step-review
   decisions/             # decisions[] on a draft-carrying submit, DecisionStore over the decision_* tables, and revise.ts (how a resubmit moves each item's state)
+    apply.ts               # createDecisionApplier: the per-second sweep — queued verdicts out, complete sequences through the draft's own approval, Declines, stage nudges
+    calls.ts               # a write draft decided call by call: serverCallDecisions (the fallback without decisions[]), uncoveredRefusal
     check.ts               # checkDecisions: shape, limits, dependsOn, cycles, ref hashes; namedOrThrow
+    drafts.ts              # the adapter per draft kind (live, busy, approve, send-back), ENFORCED_KINDS, and the approve routes' guard
     intake.ts              # createDecisionIntake: take (sequence refusal, limits, checks) before a submit stores its draft, save after, settle; per-draft-kind ref resolvers
+    plan-edits.ts          # rebases an open plan sequence's step: refs onto the user's plan edits
     refs.ts                # ref resolvers: file:, draft:#, map:, mockup:, step:, call:, comment:, thread:
+    revise.ts              # reviseItems: how a resubmit moves each item (updated, reworded, reopened, dropped)
+    snapshot.ts            # what the PWA receives of a job's sequences, and the broadcaster behind decisions_changed
+    stats.ts, stats-source.ts  # GET /api/decisions/stats: per-draft and per-action measurement, and the rows it reads
+    store.ts               # DecisionStore over the decision_* tables
+    triage.ts              # a triage gate: threads, drafted replies, and posting the accepted ones as one approved draft
   jobs/                  # lifecycle.ts
 
   pwa/                   # static client (plain ES modules, no bundler); DESIGN.md lives here

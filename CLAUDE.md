@@ -26,6 +26,7 @@ Three primitives. Everything else is implementation detail.
 | `src/host/`, `src/host-client/`, `src/work/restart-reconcile.ts`, the Codex/Cursor hook scripts' socket, `install/install.sh`'s host check | [`docs/design/session-host.md`](docs/design/session-host.md) |
 | `src/work/author-draft.ts`, `src/routes/author-drafts.ts`, `submit_step_draft`, `outpost.conversational`, the authoring actions' draft pane | [`docs/design/conversational-steps.md`](docs/design/conversational-steps.md) |
 | `src/projects/`, `config/project-concerns.json`, `outpost.project_model`, any `project.*` or `design.*` action, the draft pane's story map, checklist and mockups, `src/routes/mockups.ts` | [`docs/design/project-planning.md`](docs/design/project-planning.md) |
+| `src/decisions/`, `decisions[]` on any draft-carrying submit, `outpost.decision`, the decision card, `scripts/fitness/decision-sequence.sh` | [`docs/design/decision-sequences.md`](docs/design/decision-sequences.md) |
 | anything listed under Gotchas below | [`docs/design/gotchas.md`](docs/design/gotchas.md) |
 | known gaps and what's deliberately not done | [`docs/design/deferred.md`](docs/design/deferred.md) |
 | the full `src/` tree, file by file | [`docs/design/repo-layout.md`](docs/design/repo-layout.md) |
@@ -45,6 +46,7 @@ The invariants from those docs that are easiest to break without noticing:
 - Which files a bash clause touches (redirects, file ops, reads, `--body-file`-style flags) is decided by structural bars in `allows()`, not by regex. Don't try to encode it in a rule.
 - **Session host.** Nothing in `src/host/` imports `src/db`, `src/work`, `src/routes`, `src/storage` or `daemon.ts` directly. It already reaches some of them transitively through `src/runtime/`, so check any new path by hand. The host replays on every attach, so whatever handles a replayed frame must be harmless twice: events by `(session_id, seq)`, gates by `gate_id` (a restored card is adopted by `tool_use_id`), MCP calls by `call_id`. Bump `HOST_VERSION` for any host change that needs a restart, including a new or changed outpost MCP tool: the host serves its own loaded copy of `src/mcp-server.ts`.
 - **Projects.** A planning step changes `map.json` only through ops; the daemon owns the file and issues its ids. What a level must hold is checked in `src/projects/map-check.ts` and the concern catalog, and an Approve is refused while it fails — don't move those checks into skill prose. Only `project.accept-milestone` records a pass or marks a milestone done. A milestone spec approves itself only when `src/projects/triggers.ts` finds nothing; don't move a trigger into skill prose. Waves come from `src/projects/wave.ts`.
+- **Decisions.** There is no accept-all. The user accepts each decision, and only a pre-approved plan, a pre-approved write draft or a self-approval accepts for them, recorded as `session`. The last Accept takes the draft's existing approval path, so don't add a second one. A `decision: sequence` action's draft is refused without `decisions[]`, and `scripts/fitness/decision-sequence.sh` pins which actions declare it. A draft kind joins `ENFORCED_KINDS` only once its surface mounts the decision card.
 
 ## Commands
 
@@ -101,6 +103,7 @@ One line each; the full reasoning is in [`docs/design/gotchas.md`](docs/design/g
 - A gated write needs an approved pin as well as an allowlist hit, and the pin matches the exact approved command text. An action that rewrites the payload gets denied.
 - A review comment's `diff_hunk` ends at the commented line. `pr-file-patches.ts` fetches the real patch, so don't remove it as redundant.
 - Under the session host, the Codex and Cursor hook scripts call `hook.sock`, not the daemon's hook port; a new hook runtime needs a route in `src/host/hook-endpoint.ts`, a branch in `HostSessions.hook`/`hookDeny`, and `hookSocket` wiring in `src/host/runtimes.ts`.
+- A draft kind goes in `ENFORCED_KINDS` (`src/decisions/drafts.ts`) only once its surface mounts `work/decision-card.js`; before that its approve route refuses with nothing able to send a verdict. The known exception: `write_draft` is enforced but pr-block mounts no card, so `code.reply-pr-comments` must keep sending no `decisions[]`.
 - PWA modules extracted from `app.js` get app-side callbacks via `initX({ ... })` deps injection or `app-bridge.js`; follow one of the two.
 
 ## Conventions
