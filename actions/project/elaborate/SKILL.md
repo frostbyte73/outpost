@@ -1,6 +1,6 @@
 ---
 name: project.elaborate
-description: Specify the next milestone of a planned project (docs/projects/<slug>/, map at L2) at L3 — test steps and the screenStates each feature builds from the approved mockups (drawing the secondary screens and edge states they lack), an exact contract per interface it uses, its tuning, carry-overs to re-walk, and its standalone milestones/M<n>.md brief for meta.job — without asking anything, then approve its own draft. The daemon refuses that approval when something needs the user (a failed or twice-unverified feature, a build that changed an approved entity, time running out, a change to the plan or the look, a Steer), and the step becomes a conversation that opens with those reasons, where the user decides the draft one decision at a time and it re-plans the horizon with them. Reviews its own draft with fresh context and fixes the flags. Inputs slug and milestone. Conversational, usually silent. Read-only.
+description: Specify the next milestone of a planned project (docs/projects/<slug>/, map at L2) at L3 — test steps and the screenStates each feature builds from the approved mockups (drawing the secondary screens and edge states they lack), an exact contract per interface it uses, its tuning, carry-overs to re-walk, and its standalone milestones/M<n>.md brief for meta.job — without asking anything, then approve its own draft. The daemon refuses that approval when something needs the user (a failed or twice-unverified feature, a build that changed an approved entity, time running out, a change to the plan or the look, a Steer), and the step becomes a conversation that opens with those reasons, where the user settles any real forks one at a time, approves the draft, and it re-plans the horizon with them. Reviews its own draft with fresh context and fixes the flags. Inputs slug and milestone. Conversational, usually silent. Read-only.
 outpost:
   kind: action
   category: project
@@ -10,7 +10,6 @@ outpost:
   timeout_sec: 1800
   retries: 0
   conversational: true
-  decision: sequence
   project_model:
     levels: [L3]
     gate: L3
@@ -99,30 +98,35 @@ specified without it, as an op marked `upstream`, which pulls the user in.
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…", decisions: [ … ] })
 ```
 
-### Decisions — every submit carries them
+### Decisions — only the forks
 
-Every `submit_step_draft` carries `decisions[]`, and the daemon refuses a draft without it. When
-you approve the draft yourself, they are recorded as accepted by the session; when the user is
-pulled in, they decide them one at a time and Approve only after the last Accept.
+A milestone usually follows from the plan and design the user already approved, so most drafts
+carry no `decisions[]`: send none and the draft gets its ordinary single Approve. A decision is a
+fork the user could reasonably settle differently, because it turns on what the folder can't tell
+you (their priorities, appetite, plans, taste), and that later milestones build on, so reversing
+it means rework. Usually 0-3; never invent one so the list isn't empty, and more than ~5 means
+you're listing choices, not surfacing forks. When you approve the draft yourself, open decisions
+are recorded as accepted by the session (the daemon's triggers still pull the user in); when the
+user is pulled in, they accept each one, and the last Accept is the approval.
 
+- **A fork here:** an interface contract other milestones will build on, where two shapes are
+  plausible; a scope cut or carry-over call the plan could be read either way on; an `upstream`
+  change to an approved entity.
+- **Not one:** each drawn screen state, each ADR written, each assumption; anything the code, the
+  folder or the approved plan settles; ordering, or how the slice splits; wording, ids, file
+  layout; what follows from an accepted decision; the slice or the draft as a whole — it's shown
+  beside the decisions, so none restates or approves it.
 - Each: `id` (1-40 of `a-z0-9-`, stable across resubmits), `title`, `choice`, `alternatives`
   (1-4 `{option, whyNot}`) or `noAlternative`, `reasoning` citing its input, `refs`, `dependsOn`.
-- **What is one:** each drawn screen state or secondary screen; each interface contract choice a
-  reader would ask about; each ADR written, or an accepted ADR edited in place with its dated
-  `## History` line (`SHARED-architecture.md`, *Decisions*); each scope cut or carry-over call;
-  each assumption; each `upstream` change.
-- **Not one:** wording, ids, file layout, or what follows from an accepted decision or the
-  approved plan.
-- **12 or fewer, riskiest first.** Over 20 draws a warning.
+  Riskiest first.
 - **Refs** resolve in the draft, or the submit is refused: `map:<id>` by its issued or existing id
   (never a tempId; an entity this submit creates has none yet, so ref its file),
   `file:docs/projects/<slug>/<path>#<heading-slug>` (`#key-interfaces`, the GitHub-style slug;
   `#L<a>-L<b>` for a non-markdown file), and for a drawn region
   `mockup:docs/projects/<slug>/mockups/<S-id>.html#<selector>` (tag, #id, .class, [attr]).
-- **Nothing qualifies** (everything follows from the approved plan): send one decision for the
-  milestone's slice or scope. A draft with no decisions is refused.
-- **Every submit carries the whole `decisions[]`**, even when its files and ops are a delta: an id
-  left out is dropped, and Approve then passes without it.
+- **Nothing qualifies** (everything follows from the approved plan): send none.
+- **Once you send decisions, every submit carries the whole `decisions[]`**, even when its files
+  and ops are a delta: an id left out is dropped, and Approve then passes without it.
 - **A resubmit** names `changed[]` and `reworded[]`; an accepted decision whose ref changes unnamed
   reopens as "Changed without notice".
 
@@ -161,7 +165,7 @@ heading, with its evidence — the acceptance result and its screenshots inline
 (`![label](/api/screenshots/…)`, per `SHARED-screenshots.md`), the entity files the build changed,
 weeks spent against the appetite, the changed plan or look. Then the draft, and what you recommend
 doing about each reason. Don't ask anything the job, the folder or the evidence already answers.
-The user decides it decision by decision; resubmit the whole `decisions[]` with
+A reason that is a real fork becomes a decision; resubmit the whole `decisions[]` with
 `changed[]`/`reworded[]` after each rejection or answer.
 
 From there, revise with the user, a delta after every answer:
@@ -177,7 +181,7 @@ From there, revise with the user, a delta after every answer:
   should split or stop — is a `submit_replan_request`.
 
 Run the review again after a change that fixed an `error` or scope-creep flag. Never call
-`submit_step_output`; the user's Approve after the last Accept ends the step once `warnings` is empty.
+`submit_step_output`; the user's Approve (the last Accept, when there are decisions) ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

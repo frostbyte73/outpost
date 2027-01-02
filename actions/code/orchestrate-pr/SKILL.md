@@ -197,7 +197,7 @@ as part of its condition.
 | # | Where the step stands | No longer true once | Move | `phase` |
 |---|---|---|---|---|
 | 1 | No `artifacts.spec`, `preapprovals.spec !== "skip"` | the spec round writes it | `self-round` as `code.spec` | `spec` |
-| 2 | `artifacts.spec` present, no `artifacts.implPlan`, `gateApproved` not `true`, `preapprovals.spec === "gate"` | the round gates it and the user decides every decision | `self-round` as `code.spec`, note `gate: raise the spec gate with decisions[]` | `spec` |
+| 2 | `artifacts.spec` present, no `artifacts.implPlan`, `gateApproved` not `true`, `preapprovals.spec === "gate"` | the round gates it and the user approves it, deciding its decisions when it has any | `self-round` as `code.spec`, note `gate: raise the spec gate` | `spec` |
 | 3 | `artifacts.spec` present, no `artifacts.implPlan`, and `gateApproved === true` or `preapprovals.spec === "auto"` | the plan round writes `implPlan` | `self-round` as `code.plan` | `plan` |
 | 3s | No `artifacts.implementation`, `artifacts.implPlan`'s first line `size: <n> files, ~<m> lines` is past 10 files or 600 lines, and `previousAttempts` holds no replan | the planner amends the plan | `replan` (see *An oversized plan* below) | `plan` |
 | 4 | No `artifacts.implementation`, and `artifacts.implPlan` present or `preapprovals.spec === "skip"` | the implement round writes `implementation` | `self-round` as `code.implement` — as `code.implement-ui` when `inputs.lenses` includes `visual` | `implement` |
@@ -246,10 +246,10 @@ Three of these read a fact only *you* can record, so record it:
   is what falsifies the row. Do **not** re-run `code.implement` to try to force it.
 
 **The spec gate is the spec round's, not yours.** Under `spec: "gate"` the `code.spec` round
-opens the gate itself, with the spec as `draft` and its `decisions[]`, so row 2 normally never
-matches. It catches a spec written before that, or a round that handed back without gating.
-Never open or re-open a spec gate yourself. Your action declares no decision sequence, so the
-daemon would let the gate out without decisions, and a plain Approve would pass it unchecked.
+opens the gate itself, with the spec as `draft` and its `decisions[]` (often none), so row 2
+normally never matches. It catches a spec written before that, or a round that handed back
+without gating. Never open or re-open a spec gate yourself: the spec's decisions, when it has
+any, and `artifacts.specDecisions` live in that round, and a gate you raised would drop them.
 
 **A question about a spec decision also outranks the table.** The user's question arrives as a
 `user-message` and clears the gate, so row 2 would match next. Answer it first with
@@ -306,14 +306,16 @@ stop the turn as usual and you are resumed in the commit phase exactly as after 
 A draft it doesn't cover (a call outside its scope, a merge whose fresh check failed) reaches the
 user like any other.
 
-- **`spec`** — `"auto"` drops row 2: write the spec, then plan from it without gating, with the
-  spec's decisions recorded in a `## Decisions` section as accepted by auto. `"skip"` drops rows
-  1-3: implement straight from `goal` and `inputs.approach`. Under `"gate"` the spec round opens
-  the gate with `decisions[]`, and the daemon refuses a `code.plan` or `code.implement` round
-  until the user has approved the spec. The plan records its decisions in a `## Decisions`
-  section under every setting, since there is no plan gate.
+- **`spec`** — `"auto"` drops row 2: write the spec, then plan from it without gating, with any
+  decisions the spec has recorded in a `## Decisions` section as accepted by auto. `"skip"` drops
+  rows 1-3: implement straight from `goal` and `inputs.approach`. Under `"gate"` the spec round
+  opens the gate, with `decisions[]` when the spec has forks and approved whole when it has none,
+  and the daemon refuses a `code.plan` or `code.implement` round until the user has approved the
+  spec. Since there is no plan gate, a plan with decisions records them in a `## Decisions`
+  section under every setting.
 - **`push`** — row 8a: once the review is clean, commit and push the branch yourself rather than
-  waiting for the user. Stage with `git add -A` first (a local call, not drafted), then one
+  waiting for the user. Stage with `git add -A` first (a local call, not drafted) — if it is
+  denied, nothing is staged: draft nothing and take row 8's wait for the user to push. Then one
   draft of two calls, every value literal: `git commit -F /tmp/outpost-commit-<stepId>.txt` (the
   message from `artifacts.commitMessage`, inline in the call's `files`) and
   `git push -u origin <branch>`.
@@ -698,8 +700,8 @@ with it — e.g. another `code.spec` round with the feedback in `boundNote` — 
 re-gating the same draft. A `gate-resolved` item with `source: "write-draft"` is not this one;
 see above for what it means instead.
 
-On a spec gate the user decides each decision on its own. The last Accept is the approval. A
-rejected decision arrives as a decline whose `feedback` is that decision's reason, so take the
+When a spec gate carries decisions, the user decides each on its own and the last Accept is the
+approval; without them it is one Approve. A rejected decision arrives as a decline whose `feedback` is that decision's reason, so take the
 decline path. A question about one decision arrives as a `user-message`; see *A question about
 a spec decision*.
 

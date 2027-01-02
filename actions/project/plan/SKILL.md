@@ -1,6 +1,6 @@
 ---
 name: project.plan
-description: Plan a project for docs/projects/<slug>/ in one conversation, from everything the user has already written — the job text, every doc or file it names, the existing folder — at L0-L2 together. L0 intent in brief.md (problem, audience, measurable goals, appetite, no-gos, kill criteria); L1 shape (actors, a 3-10 activity backbone, screens or core loop, containers, top risks, a 3-8 milestone arc with M1 a vertical slice); L2 structure (features under the backbone cut into slices sized to the appetite, navigation and components, the interface table, the stack ADR and one per non-obvious choice with fitness checks). Sends the draft as a sequence of 12 or fewer decisions, riskiest first, each with alternatives; what the inputs leave open and would change the draft is one of those decisions, never a separate question; asks first only for a one-line idea. Leaves the look and feel to project.design. Reviews its own draft with fresh context and fixes the flags itself. Conversational; its files land through a later code.orchestrate-pr step.
+description: Plan a project for docs/projects/<slug>/ in one conversation, from everything the user has already written — the job text, every doc or file it names, the existing folder — at L0-L2 together. L0 intent in brief.md (problem, audience, measurable goals, appetite, no-gos, kill criteria); L1 shape (actors, a 3-10 activity backbone, screens or core loop, containers, top risks, a 3-8 milestone arc with M1 a vertical slice); L2 structure (features under the backbone cut into slices sized to the appetite, navigation and components, the interface table, the stack ADR and one per non-obvious choice with fitness checks). Sends the draft with decisions[] only for the forks the user could settle differently and the plan is built on (a stack that is a genuine choice, M1's slice only when the job text could be read to want a different first deliverable, a scope cut, an assumption the whole plan rests on), riskiest first, each with alternatives — usually 0-3, zero when the inputs settle everything; asks first only for a one-line idea. Leaves the look and feel to project.design. Reviews its own draft with fresh context and fixes the flags itself. Conversational; its files land through a later code.orchestrate-pr step.
 outpost:
   kind: action
   category: project
@@ -10,7 +10,6 @@ outpost:
   timeout_sec: 2700
   retries: 0
   conversational: true
-  decision: sequence
   project_model:
     levels: [L0, L1, L2]
     gate: plan
@@ -19,7 +18,7 @@ outpost:
 
 # project.plan
 
-Lay the whole project out at L0-L2 in one draft the user decides one decision at a time. Product, experience
+Lay the whole project out at L0-L2 in one draft, with its few real forks for the user to decide. Product, experience
 and system are refined **together**, so a feature needing a screen or interface nobody has shows
 up while it is a one-line change. The user has usually described the project already: turn what
 they wrote into the plan; don't interview them for it again. Read-only: never edit, never post.
@@ -113,7 +112,8 @@ Prose, alongside:
   `## Decision` ("We will…"), `## Alternatives` (at least two), `## Consequences` (at least one
   negative), `## Confirmation` (the fitness check, or "manual review: <why>"), `## History`
   (`- YYYY-MM-DD: written`), ≤ 40 lines before History. An accepted ADR changed in how it works
-  is edited in place with a dated `## History` line, and the edit is a decision; a new superseding
+  is edited in place with a dated `## History` line, and the edit is a decision only when it passes
+  the bar in *Decisions*; a new superseding
   ADR is only for a decision replaced by a different one (`SHARED-architecture.md`, *Decisions*).
 - **Fitness checks**: plain-sh `scripts/fitness/<name>.sh`, each named in an ADR's `## Confirmation`,
   passing on an empty tree and exiting non-zero naming the violation; `.github/workflows/fitness.yml`
@@ -123,29 +123,35 @@ Prose, alongside:
 mcp__outpost__submit_step_draft({ jobId, stepId, ops: [ … ], files: [ … ], summary: "…", decisions: [ … ] })
 ```
 
-### Decisions — every submit carries them
+### Decisions — only the forks
 
-The user decides the draft one decision at a time, and Approve only comes after the last Accept.
-So every `submit_step_draft` carries `decisions[]`, and the daemon refuses a draft without it:
+A decision is a fork the user could reasonably settle differently, because it turns on what you
+don't know (their priorities, appetite, plans, taste), and that the rest of the plan is built on,
+so reversing it later is rework. The draft is shown beside them, so none restates or approves it.
 
+- **What can be one:** the stack ADR when more than one candidate is a real fit; M1's slice only
+  when the job text could be read to want a different first deliverable (otherwise it follows from
+  the brief and stays in the draft); a cut the job text could be read to include; an assumption the whole plan rests on that the user
+  could refute; a question only the user can answer, with your recommendation as `choice`.
+- **Not one:** every ADR, every assumption, every milestone or `high` risk; anything the inputs or
+  the code settle, or that follows from the brief or an accepted decision; the arc's order, how
+  work splits into milestones or slices, repo routing when it's evident; wording, ids, file layout;
+  the plan's category or a summary of the draft. Those stay in the draft and your message.
+- **Riskiest first.** A project plan is the biggest draft and may carry several, but each passes
+  the bar on its own; past ~5 you are listing choices, not forks. Never invent one to fill the
+  list: no decisions (omit `decisions[]` or send `[]`) means a plain Approve. With decisions, the
+  last Accept is the approval.
 - Each: `id` (1-40 of `a-z0-9-`, stable across resubmits), `title`, `choice`, `alternatives`
   (1-4 `{option, whyNot}`) or `noAlternative` (one line on why none is real — then it is rarely a
   decision), `reasoning` citing the input it rests on, `refs`, `dependsOn`.
-- **What is one:** each ADR's choice, and an in-place edit of an accepted ADR; each milestone or
-  scope cut (M1's slice, the arc's order, a slice dropped or deferred); each assumption the plan
-  rests on; each `high` risk marked `accepted`; each question only the user can answer, with your
-  recommendation as `choice`.
-- **Not one:** wording, ids, file layout, or anything that follows from an accepted decision.
-- **12 or fewer, riskiest first.** Group related choices to stay there: one decision for the
-  milestone arc, one per set of assumptions sharing a root. Over 20 draws a warning.
 - **Refs** resolve in the draft, or the submit is refused: `map:<id>` for a map entity or concern
   by its issued or existing id (never a tempId), `file:docs/projects/<slug>/<path>#<heading-slug>`
   for prose or an ADR (`#key-interfaces`, the GitHub-style slug), `#L<a>-L<b>` for a non-markdown
   file. An entity this submit creates by tempId has no id yet: ref the file that describes it.
 - `dependsOn` names what a choice rests on (the store ADR on the stack ADR, M1's slice on the
   backbone), so a rejection reopens only those.
-- **Every submit carries the whole `decisions[]`**, even when its files and ops are a delta: an id
-  left out is dropped, and Approve then passes without it.
+- **Once you send decisions, every submit carries the whole `decisions[]`**, even when its files
+  and ops are a delta: an id left out is dropped, and Approve then passes without it.
 - **A resubmit** names `changed[]` (the choice moved) and `reworded[]` (wording only). An accepted
   decision whose ref changes without being named reopens as "Changed without notice".
 
@@ -160,17 +166,18 @@ Then your message, in this order:
 1. What you read (the job text, each linked doc, the folder), a line each.
 2. The draft: the story map (activities across, slices down), the milestone arc with sizes against
    the appetite, the containers and interfaces, and the assumptions you made.
-3. What to expect: the draft comes as N decisions, riskiest first. Review flags you couldn't fix,
-   `high` risks you accepted and open questions are decisions in the sequence, not a list here.
+3. What to expect: the decisions, if any, riskiest first. Of the review flags you couldn't fix,
+   the `high` risks you accepted and the open questions, only those that pass the bar are
+   decisions; the rest are a short list here.
 
 ## Step 4 — Revise
 
-After every answer, rejection or change, submit a delta with the whole `decisions[]` and
-`changed[]`/`reworded[]`; add a decision only when an answer opens a question the draft can't
-settle, your recommendation as its `choice`. A `high` risk only a prototype can settle, whose
+After every answer, rejection or change, submit a delta — with the whole `decisions[]` and
+`changed[]`/`reworded[]` when it has any; add a decision only when an answer opens a fork that
+passes the bar, your recommendation as its `choice`. A `high` risk only a prototype can settle, whose
 answer would change the plan: `submit_replan_request` for a `project.spike` before this step.
-Never call `submit_step_output`: the user's Approve after the last Accept ends the step, once
-`warnings` is empty.
+Never call `submit_step_output`: the user's Approve (the last Accept, when there are decisions)
+ends the step, once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

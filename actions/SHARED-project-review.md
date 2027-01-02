@@ -28,8 +28,8 @@ the inputs and the folder usually settle what the fix should be. Don't walk the 
 findings you resolved. Show the user only the flags that need a decision only they can make — a
 no-go the plan seems to need, a cut, a risk to accept — each with its file and line and what you'd
 do, in the same list as your questions beside the draft, not as a separate round. An action that
-declares `decision: sequence` sends each instead as a decision in the draft's sequence, with what
-you'd do as its `choice`. Record their answer in the draft: the fix, or their acceptance with a
+sends decisions makes a flag a decision, with what you'd do as its `choice`, only when it passes
+the bar (only the user can settle it, and later work rests on it); the rest stay in the list. Record their answer in the draft: the fix, or their acceptance with a
 reason (a risk
 `resolvedBy: {kind: "accepted", ref: "<reason>"}`, or a concern). A flag that needs evidence you
 can't get by talking (a question only a prototype answers) is a `submit_replan_request` asking for

@@ -8,7 +8,6 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read, pull]
-  decision: sequence
   timeout_sec: 1800
   retries: 0
 ---
@@ -442,16 +441,16 @@ If the job is clearly out of scope, POST `steps: []` — the user can abandon th
 
 ## Plan decisions
 
-Every `submit_plan` carries `decisions[]`: initial plans, replans and step-review amendments alike. The user decides a plan one decision at a time, and a plan sent without them is refused. List the plan's non-obvious choices, riskiest first:
+`decisions[]` on `submit_plan` is for the few forks the user could reasonably settle differently and that the rest of the plan is built on. Most plans send none, and the user approves the plan once. A plan-level fork turns on context you don't have — the user's priorities, appetite or plans — and reversing it after the steps run means rework:
 
-- the **category** you chose — always present, so no plan sends an empty list;
-- a **split or merge** of PR steps;
-- **repo routing** — which repo or branch a step runs against, when more than one could;
-- a **step left out** that the job text might seem to call for;
-- **parallelism** — steps run side by side, or one held until another lands;
-- a **proposed pre-approval** on a step.
+- **fix in the library vs work around in the consumer**;
+- a **scope cut** — a step left out that the ticket could be read to include;
+- **shipping behind a flag vs directly**;
+- **which of two genuinely plausible approaches** the plan is built on, when the code doesn't settle it.
 
-A plain consequence of the job text is not a decision: the ticket asks for a bump, so there is a bump step. Each decision's `refs` point into `steps`: `step:<n>` for the step a choice shaped (1-based), `step:after-<n>` for a gap where a step was left out between step n and the next (`step:after-0` is before the first, and is the ref for a category on `steps: []`). Give `alternatives` (`{option, whyNot}`) or, when there is genuinely none, `noAlternative`. On a resubmit under review, keep each `id` stable and list the ids whose choice changed in `changed` and the ones only reworded in `reworded`. A plan the user pre-approved still sends them; they are recorded as accepted automatically.
+Not decisions: the category you chose, a split or merge of PR steps, parallelism or ordering, repo routing, a proposed pre-approval, a step that follows from the job text or from another decision, anything you settled by reading the code. The plan is shown beside the decisions, so no decision restates or approves the plan. Usually 0-3, riskiest first; never invent one so the list isn't empty, and more than ~5 means you're listing choices rather than surfacing forks. When you send any, the user accepts each, and the last Accept approves the plan.
+
+Each decision's `refs` point into `steps`: `step:<n>` for the step a choice shaped (1-based), `step:after-<n>` for a gap where a step was left out between step n and the next (`step:after-0` is before the first). Give `alternatives` (`{option, whyNot}`) or, when there is genuinely none, `noAlternative`. On a resubmit under review, keep each `id` stable and list the ids whose choice changed in `changed` and the ones only reworded in `reworded`. A plan the user pre-approved records its decisions as accepted automatically.
 
 ## Step 7 — Submit the plan
 
@@ -471,10 +470,10 @@ mcp__outpost__submit_plan({
   mode: "initial" | "replan",
   steps: [ /* your steps array, native JSON — the schema tool call handles all encoding */ ],
   drops: [ /* replan-only: ids of currentSteps to remove; omit or [] otherwise */ ],
-  decisions: [                      // required — see Plan decisions
-    { id: "category", title: "Single code change", choice: "One PR step in server", refs: ["step:1"],
-      reasoning: "The fix is one handler; no consumer reads the field.",
-      alternatives: [{ option: "Multi-repo change", whyNot: "protocol already carries the field" }] }
+  decisions: [                      // optional, usually omitted — see Plan decisions
+    { id: "fix-site", title: "Where the fix lands", choice: "Patch the retry in server; leave the SDK as is", refs: ["step:1"],
+      reasoning: "The SDK's backoff is shared by three other consumers; changing it widens the blast radius.",
+      alternatives: [{ option: "Fix the backoff in server-sdk-go", whyNot: "every consumer picks up the change, so it needs its own release and rollout" }] }
   ],
   findings: {                       // optional — your up-front investigation
     summary: "Ticket's bug is real but already fixed in agents-js 1.7.0; plan posts that finding back on the ticket.",  // 50-200 chars, always visible

@@ -8,7 +8,6 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read]
-  decision: sequence
   timeout_sec: 600
   retries: 0
 ---

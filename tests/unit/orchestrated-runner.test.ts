@@ -421,7 +421,7 @@ describe('applyMove', () => {
 
   it('records nothing for a refused gate, and starts a new sequence for the gate after an approval', () => {
     const store = new DecisionStore(openScratchDb());
-    const { h, get } = host(step(), false, createDecisionIntake({ store, decisionOf: () => undefined }));
+    const { h, get } = host(step(), false, createDecisionIntake({ store }));
     const key = { jobId: 'j1', stepId: 's1', draftKind: 'gate' as const, draftRef: 'gate' };
     const decision = (ref: string) => [{ id: 'shape', title: 'Shape', choice: 'c', reasoning: 'r', refs: [ref], noAlternative: 'none' }];
     const gate = (ref: string) => ({ kind: 'gate' as const, draft: '# Spec', question: 'Approve?', decisions: decision(ref) });
@@ -437,6 +437,30 @@ describe('applyMove', () => {
     applyMove(h, 'j1', 's1', { next: gate('draft:') });
     const second = store.current(key)!;
     expect([second.version, second.resolvedAt, second.id === first.id]).toEqual([1, undefined, false]);
+  });
+
+  it('closes a declined gate\'s sequence when its redraft sends no decisions, so the new gate approves whole', () => {
+    const store = new DecisionStore(openScratchDb());
+    const { h, get } = host(step(), false, createDecisionIntake({ store }));
+    const key = { jobId: 'j1', stepId: 's1', draftKind: 'gate' as const, draftRef: 'gate' };
+    const decisions = [{ id: 'shape', title: 'Shape', choice: 'c', reasoning: 'r', refs: ['draft:'], noAlternative: 'none' }];
+
+    applyMove(h, 'j1', 's1', { next: { kind: 'gate', draft: '# Spec', question: 'Approve?', decisions } });
+    resolveGate(h, 'j1', 's1', false, 'not this shape');
+    expect(store.current(key)?.resolvedAt).toBeUndefined();
+    applyMove(h, 'j1', 's1', { next: { kind: 'gate', draft: '# Spec v2', question: 'Approve?' } });
+    expect(get().state).toBe('gate_pending_approval');
+    expect(store.current(key)?.resolvedAt).toBeDefined();
+  });
+
+  it('refuses a triage gate with no decisions and records nothing', () => {
+    const store = new DecisionStore(openScratchDb());
+    const { h, get } = host(step({ boundAction: 'code.triage-pr-comments' }), false, createDecisionIntake({ store }));
+    for (const decisions of [undefined, []]) {
+      expect(() => applyMove(h, 'j1', 's1', { next: { kind: 'gate', draft: '# Triage', question: 'Post?', decisions } }))
+        .toThrow('one decision per drafted reply');
+    }
+    expect([get().state, get().gate]).toEqual(['running', undefined]);
   });
 });
 

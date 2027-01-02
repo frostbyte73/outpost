@@ -3,6 +3,7 @@ import { openScratchDb } from '../../src/db/store.js';
 import { DecisionStore, type DraftKey, type SavedItem } from '../../src/decisions/store.js';
 import { createDecisionApplier, STAGE_NUDGE, type ApplierDeps } from '../../src/decisions/apply.js';
 import { createDraftAdapters, type DraftAdapter, type DraftAdapters } from '../../src/decisions/drafts.js';
+import { createDecisionIntake } from '../../src/decisions/intake.js';
 
 const item = (authorId: string, position: number): SavedItem => ({
   authorId, position, title: `${authorId} title`, choice: 'X',
@@ -192,6 +193,23 @@ describe('decision applier', () => {
     await applier.sweep(30);
     expect(ask).toHaveBeenCalledWith(expect.anything(), expect.anything(), expect.stringContaining('Question on decision 2 "b title"'));
     expect(store.verdicts(seq.id).filter((v) => v.verdict !== 'accept').every((v) => v.sentAt !== undefined)).toBe(true);
+  });
+
+  it('delivers a verdict queued behind a redraft with no decisions, then closes the old sequence', async () => {
+    const store = new DecisionStore(openScratchDb());
+    const { adapter } = fakeAdapter({ postedAt: 100 });
+    let busy = true;
+    const sendBack = vi.fn(async () => ({ ok: true as const }));
+    const applier = applierFor(store, { ...adapter, busy: () => (busy ? 'busy' : undefined), sendBack });
+    store.save({ ...key, items: [item('a', 1), item('b', 2)] }, 0);
+    decide(store, key, 'b', 'reject', 1);
+
+    createDecisionIntake({ store }).settleStale(key);
+    expect(store.current(key)!.resolvedAt).toBeUndefined();
+    busy = false;
+    await applier.sweep(200);
+    expect(sendBack).toHaveBeenCalledWith(expect.anything(), expect.anything(), 'Decision 2 "b title" rejected: no');
+    expect(store.current(key)!.resolvedAt).toBeDefined();
   });
 
   it('takes back a queued verdict that cannot be sent, so the next one goes', async () => {

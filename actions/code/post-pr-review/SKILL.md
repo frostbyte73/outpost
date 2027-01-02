@@ -8,7 +8,6 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read, pull, push]
-  decision: sequence
   timeout_sec: 600
   retries: 0
 ---
@@ -151,7 +150,9 @@ mcp__outpost__submit_write_draft({
 order, so the user accepts or rejects each comment on its own. `id` is `r1`, `r2`, …;
 `title` is `<path>:<line> — <gist>`; `refs` is `["comment:<n>"]`, with `n` the 1-based
 position in `comments`. Give `alternatives`, or `noAlternative` with one line on why there is
-none. A draft without `decisions[]` is refused.
+none. Sent without `decisions[]`, the draft gets server-made ones, one per comment
+(`comment:<n>`), titled by the daemon — send your own only to give each comment its title and
+reasoning.
 
 `{owner}` and `{repo}` are `gh api`'s own placeholders, filled from the remote of the repo
 your cwd sits in — write them literally, exactly as spelled above. A spelled-out

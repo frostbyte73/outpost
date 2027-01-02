@@ -9,7 +9,7 @@ import { actionHandler } from '../../src/steps/action.js';
 import { OUTPOST_MCP_TOOLS } from '../../src/mcp-server.js';
 import type { ActionStep, JobRecord } from '../../src/work/work-types.js';
 import { openScratchDb } from '../../src/db/store.js';
-import { createDecisionIntake, sequenceRefusal, type DecisionIntake } from '../../src/decisions/intake.js';
+import { createDecisionIntake, type DecisionIntake } from '../../src/decisions/intake.js';
 import { DecisionStore } from '../../src/decisions/store.js';
 
 const actionRegistry = {
@@ -87,9 +87,9 @@ describe('conversational drafts', () => {
     expect(stepOf(queue, jobId).authorDraft).toEqual({ version: 2, output: second, at: 1000 });
   });
 
-  it('refuses a sequence action\'s draft without decisions and keeps the previous version', async () => {
+  it('takes a redraft with no decisions and closes the previous version\'s sequence', async () => {
     const store = new DecisionStore(openScratchDb());
-    const intake = createDecisionIntake({ store, decisionOf: (a) => (a === 'project.shape' ? 'sequence' : undefined) });
+    const intake = createDecisionIntake({ store });
     const { engine, queue } = makeEngine(actionRegistry, intake);
     const jobId = seed(queue, engine, shapeStep());
     const first = draft('one');
@@ -98,9 +98,8 @@ describe('conversational drafts', () => {
       alternatives: [{ option: 'Two pages', whyNot: 'too long' }],
     }];
     await engine.onAuthorDraft(jobId, 's', { output: first, decisions });
-    await expect(engine.onAuthorDraft(jobId, 's', { output: draft('two') })).rejects.toThrow(sequenceRefusal('project.shape'));
-    expect(stepOf(queue, jobId).authorDraft).toEqual({ version: 1, output: first, at: 1000 });
-    expect(store.current({ jobId, stepId: 's', draftKind: 'author_draft', draftRef: 'author-draft' })?.version).toBe(1);
+    expect((await engine.onAuthorDraft(jobId, 's', { output: draft('two') })).version).toBe(2);
+    expect(store.current({ jobId, stepId: 's', draftKind: 'author_draft', draftRef: 'author-draft' })?.resolvedAt).toBeDefined();
   });
 
   it('bad diagram keeps the previous draft', async () => {
@@ -451,7 +450,7 @@ describe('self-approval', () => {
   it('records the open decisions as the session\'s, unless the user rejected one or has a verdict on its way', async () => {
     const run = async (bState?: 'rejected', asked?: boolean) => {
       const store = new DecisionStore(openScratchDb());
-      const h = setup({}, createDecisionIntake({ store, decisionOf: () => 'sequence' }));
+      const h = setup({}, createDecisionIntake({ store }));
       h.queue.mutate(h.jobId, (j): JobRecord => ({ ...j, steerNext: false }));
       const key = { jobId: h.jobId, stepId: 's', draftKind: 'author_draft' as const, draftRef: 'author-draft' };
       const item = (authorId: string, position: number) => ({

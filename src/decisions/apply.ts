@@ -64,6 +64,7 @@ export function createDecisionApplier(deps: ApplierDeps) {
     // A redraft sent without decisions[] leaves the sequence unbound, but a verdict given on it still reaches the author
     const sent = await sendNext(deps.store, adapter, seq, live);
     if (sent && !sent.outcome.ok) warnOnce(sent.verdictId, `queued verdict on ${seq.jobId} not sent, so taken back: ${sent.outcome.reason}`);
+    if (sent && !binds(seq, live) && !deps.store.nextQueued(seq.id)) deps.store.resolve(seq);
   }
 
   async function declineOne(id: string, now: number): Promise<void> {

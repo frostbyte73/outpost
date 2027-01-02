@@ -104,7 +104,7 @@ describe('statsSource', () => {
 
   it("records a denied draft's Decline once, only on the sequence that draft was sent with, under the revising action", () => {
     const store = new DecisionStore(openScratchDb());
-    const intake = createDecisionIntake({ store, decisionOf: () => undefined });
+    const intake = createDecisionIntake({ store });
     const key = (raiser: string) => ({ jobId: 'j', stepId: 's', draftKind: 'write_draft' as const, draftRef: `raiser:${raiser}` });
     const items = [{ authorId: 'a', position: 1, title: 't', choice: 'c', noAlternative: 'n', reasoning: 'r', refs: [], dependsOn: [] }];
     store.save({ ...key('controller'), action: 'code.fix-ci', items }, 0);

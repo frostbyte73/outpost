@@ -8,7 +8,6 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read]
-  decision: sequence
   timeout_sec: 1800
   retries: 0
 ---
@@ -84,13 +83,12 @@ End the plan with a final task (or a short closing section) for whole-plan verif
 
 ## Step 2a — Decisions
 
-A plan's real choices are decisions, in the same shape as a spec's (`code.spec` Step 2a: `id`, `title`, `choice`, `alternatives` or `noAlternative`, `reasoning`, `refs`, `dependsOn`), with refs `draft:#<heading-anchor>` into the plan. A decision in a plan is one of:
+A plan usually has none. The spec already settled the forks the user cares about, and how the work splits into tasks, their order, and which can run in parallel follow from it, so they are not decisions. Only two things in a plan are, in the same shape as a spec's (`code.spec` Step 2a: `id`, `title`, `choice`, `alternatives` or `noAlternative`, `reasoning`, `refs`, `dependsOn`), with refs `draft:#<heading-anchor>` into the plan:
 
-- **a task split** — why these tasks, and where one concern ends;
-- **an ordering with risk** — a task placed first because it retires a risk, or last because it depends on one;
-- **a deferred piece** — something the spec asks for that the plan leaves out or pushes to a later step.
+- **a deferred piece** — something the spec asks for that the plan leaves out or pushes to a later step;
+- **an approach fork** the spec left open that the user could reasonably settle differently and the rest of the plan is built on.
 
-The task list itself, file names and step wording are not decisions. Riskiest first, 12 or fewer.
+Never invent one so the list isn't empty.
 
 ## Step 3 — Self-review before submitting
 
@@ -113,7 +111,7 @@ The outpost MCP tools are deferred behind ToolSearch — load the schema first:
 ToolSearch({ query: "select:mcp__outpost__submit_step_progress", max_results: 1 })
 ```
 
-The ladder has no plan gate, so under every `preapprovals.spec` end the plan with a `## Decisions` section headed `Accepted: auto (no plan gate)`, one numbered line per decision with its choice and the alternatives it beat. When `boundNote` asks this round to gate its plan, drop that section and gate it the way `code.spec` Step 5 gates a spec, with `decisions[]`, since the user's card decides them: this action declares a sequence, so the daemon refuses that gate without them.
+The ladder has no plan gate, so under every `preapprovals.spec`, when the plan has decisions, end it with a `## Decisions` section headed `Accepted: auto (no plan gate)`, one numbered line per decision with its choice and the alternatives it beat; with none, omit the section. When `boundNote` asks this round to gate its plan, drop that section and gate it the way `code.spec` Step 5 gates a spec: send `decisions[]` when the plan has any, and gate it whole with `decisions: []` when it has none.
 
 Then report the plan as this step's `implPlan` artifact:
 

@@ -101,7 +101,7 @@ export interface TriageGateDeps {
   acceptDraft(draftId: string, calls: PinnedCall[]): Promise<{ ok: true } | { ok: false; reason: string }>;
 }
 
-// Posts a complete triage sequence's accepted replies as one approved draft; a gate it hands back keeps the sequence open
+// Posts the accepted replies of the sequence bound to the live gate as one approved draft; a gate it hands back keeps the sequence open
 export async function approveTriageGate(d: TriageGateDeps, items: DecisionItem[], feedback?: string): Promise<void> {
   const step = d.getStep();
   const gate = step?.gate;
@@ -109,7 +109,7 @@ export async function approveTriageGate(d: TriageGateDeps, items: DecisionItem[]
   const drafts = parseDraftedReplies(step.artifacts?.draftedReplies);
   if ('error' in drafts) return d.resolveGate(false, drafts.error);
   const comments = step.pr?.comments ?? [];
-  const live = items.filter((i) => i.state !== 'dropped').map((i) => i.refs[0]!);
+  const live = items.filter((i) => i.state === 'accepted' || i.state === 'reworded').map((i) => i.refs[0]!);
   const resolve = threadResolver(triageThreads(comments, drafts));
   const changed = live.filter((r) => {
     const text = resolve(r.ref);

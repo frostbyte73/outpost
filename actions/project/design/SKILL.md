@@ -1,6 +1,6 @@
 ---
 name: project.design
-description: Design the look of a ui or game project (docs/projects/<slug>/, plan approved at L2) once, in one conversation, as a decision sequence in stages — first a direction (2-3 rendered on the real screens only when the user hasn't given one), tokens.json in W3C DTCG format with computed contrast, a DESIGN.md of checkable rules and banned defaults (an art bible for a game), the component kit and the entry screen drawn as a high-fidelity mockup; then each important screen (one serving a core activity's main flow) drawn and decided as its own stage, with screens/<S-id>.md describing each. Secondary screens and edge states are drawn by project.elaborate for the milestone that builds them. Settles look-direction, design-principles and tokens. Plan it once, after project.plan (and a game's feel explore). Conversational; its files land through a later code.orchestrate-pr step.
+description: Design the look of a ui or game project (docs/projects/<slug>/, plan approved at L2) once, in one conversation, in stages the user decides fork by fork — first a direction (2-3 rendered on the real screens only when the user hasn't given one), tokens.json in W3C DTCG format with computed contrast, a DESIGN.md of checkable rules and banned defaults (an art bible for a game), the component kit and the entry screen drawn as a high-fidelity mockup; then each important screen (one serving a core activity's main flow) drawn and decided as its own stage, with screens/<S-id>.md describing each. Secondary screens and edge states are drawn by project.elaborate for the milestone that builds them. Settles look-direction, design-principles and tokens. Plan it once, after project.plan (and a game's feel explore). Conversational; its files land through a later code.orchestrate-pr step.
 outpost:
   kind: action
   category: project
@@ -10,7 +10,6 @@ outpost:
   timeout_sec: 3600
   retries: 0
   conversational: true
-  decision: sequence
   project_model:
     levels: [L2, L3]
     gate: design
@@ -126,15 +125,22 @@ now, in words; you draw only some (Step 5). Each screen you draw:
   where it applies; the accent only where `DESIGN.md` spends it. A game's play screen shows the HUD
   over a representative still of play.
 
-## Step 5 — Stages, each a decision sequence
+## Step 5 — Stages, each decided fork by fork
 
-Every submit, a self-fix delta included, is a decision sequence: `decisions[]` with the draft's
-real choices, riskiest first, aim for 12 or fewer, each with 1-4 alternatives (`{option, whyNot}`)
-or `noAlternative`; a submit without it is refused. Refs are repo-relative: a layout choice refs
+Every `stage: true` version, a self-fix delta included, carries `decisions[]`, because a stage is
+accepted decision by decision; one without it is refused. The version without `stage` may send
+none, and then it gets an ordinary Approve. A decision is a look-and-feel fork the user could
+reasonably choose differently, because it turns on their taste, and that later screens build on,
+so reversing it means redrawing them: the layout model, the accent's role, density. Usually a few,
+riskiest first, each with 1-4 alternatives (`{option, whyNot}`) or `noAlternative`. Never invent
+one to fill a version. A screen with no fork of its own isn't staged alone: draw it with the next
+screen that has one, or in the version without `stage`. The draft is shown beside them, so none restates or approves the
+draft as a whole. Not decisions: each token, each component state, wording, ids, markup, or what
+follows from an accepted decision or from `DESIGN.md`. Refs are repo-relative: a layout choice refs
 the region it governs, `mockup:docs/projects/<slug>/mockups/<S-id>.html#<selector>`, so the user
 sees it cropped; a token or rule refs `file:docs/projects/<slug>/tokens.json` or a `DESIGN.md`
 section by its heading's slug, `file:docs/projects/<slug>/DESIGN.md#banned-defaults`; a map choice
-refs `map:<id>`. Wording, ids and markup are not decisions.
+refs `map:<id>`.
 
 1. **Stage 1 — the look and the entry screen** (`stage: true`). `tokens.json`, `DESIGN.md`, the
    kit, and the `entry: true` screen drawn in its defining state, with its `screens/<S-id>.md`.
@@ -145,10 +151,11 @@ refs `map:<id>`. Wording, ids and markup are not decisions.
    alternatives, grouped into at most 4. When a Reject changes the set, the delta also sets
    `important: false` on each screen dropped from it, because each draft builds on the last one's
    map. Then draw one important screen per version, in the order the main flow reaches
-   them, each in its defining state with its own layout decisions, and wait for each to be
+   them, each in its defining state with the forks it adds, and wait for each to be
    accepted before drawing the next.
 3. **The last screen ends it.** Submit the last important screen's version without `stage` (with
-   no important screens, the important-screens version itself); its last Accept approves the step.
+   no important screens, the important-screens version itself); its last Accept approves the
+   step, or its Approve when it sends no decisions.
    Every earlier version carries `stage: true`. After a retry, first ask the user whether the
    newest stage was accepted: a version without `stage` drops an open stage's undecided decisions.
 
@@ -185,11 +192,12 @@ drops a decision you leave out; on a `stage: true` delta one left out stays as i
 abandoned choice with its new choice in `changed[]`, or ask the user. On a `stage: true` version,
 send a delta only in answer to a Reject or Ask on it. The user can accept every decision while you
 are still rendering, and a delta on a fully accepted stage leaves it stuck. So a problem your own
-render finds after the submit, or a change the user asks for in chat, goes in the next version as a
-new decision. The same goes for a change under an earlier stage's choice (`tokens.json` after stage
-1). When a change the user asked for waits for the next version, tell them it lands once they Accept
-the stage, or Reject the decision it touches. Never call `submit_step_output`; the last Accept of the version without `stage` ends the step
-once `warnings` is empty.
+render finds after the submit, or a change the user asks for in chat, goes in the next version's
+files, and is a decision there only when it is itself a fork. A change under an earlier stage's
+accepted choice (`tokens.json` after stage 1) is always a new decision in the next version, since it
+reverses what the user accepted. When a change the user asked for waits for the next version, tell them it lands once they Accept
+the stage, or Reject the decision it touches. Never call `submit_step_output`; the last Accept (or the Approve) of the version without `stage`
+ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker
 

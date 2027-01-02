@@ -104,7 +104,7 @@ describe('a covered draft', () => {
   it('leaves no decision sequence open', async () => {
     const store = new DecisionStore(openScratchDb());
     const h = harness(step(), { push: true });
-    h.host.decisions = createDecisionIntake({ store, decisionOf: () => undefined });
+    h.host.decisions = createDecisionIntake({ store });
     const decisions = [{ id: 'push', title: 'Push', choice: 'c', reasoning: 'r', refs: ['call:1'], noAlternative: 'none' }];
     expect(await submitDraft(h.host, 'j1', 's1', draft([push]), { decisions })).toEqual({ ok: true, autoApproved: true });
     const seq = store.current({ jobId: 'j1', stepId: 's1', draftKind: 'write_draft', draftRef: 'raiser:controller' });
@@ -117,7 +117,7 @@ describe('a covered draft', () => {
     const rejectPush = async () => {
       const store = new DecisionStore(openScratchDb());
       const h = harness(step(), { push: true, openPr: true });
-      h.host.decisions = createDecisionIntake({ store, decisionOf: () => undefined });
+      h.host.decisions = createDecisionIntake({ store });
       expect(await submitDraft(h.host, 'j1', 's1', draft([push, merge]))).toEqual({ ok: true });
       const seq = store.current({ jobId: 'j1', stepId: 's1', draftKind: 'write_draft', draftRef: 'raiser:controller' })!;
       const rejected = store.decide({ itemId: seq.items[0]!.id, verdict: 'reject', version: seq.version, note: 'not yet' });

@@ -63,8 +63,9 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
         // n never drops below the newest plan sequence's, and passes it once a review has ended since that save
         const last = decisions.lastPlan(jobId);
         const n = !last ? ended : Math.max(ended, (priorEnds.at(-1)?.at ?? 0) > last.at ? last.n + 1 : last.n);
+        const key = { jobId, draftKind: 'plan' as const, draftRef: `plan:${n}` };
         const taken = decisions.take({
-          action: 'meta.orchestrate', key: { jobId, draftKind: 'plan', draftRef: `plan:${n}` }, args: a,
+          action: 'meta.orchestrate', key, args: a,
           refs: () => planRefs(Array.isArray(a.steps) ? a.steps : []),
         });
         checkWorkLaunch(caller, jobId);
@@ -87,6 +88,7 @@ export function createOutpostDispatch(d: OutpostMcpDeps) {
           ? { kind: posted.body === 'amendment proposed' ? 'reconciliation' as const : 'initial' as const, at: posted.at }
           : planTargetOf(jobQueue.get(jobId));
         if (auto !== undefined && planTarget?.kind === 'initial') dropStaleAmendment(jobQueue, jobId);
+        if (!taken) decisions.settleStale(key);
         const warnings = taken
           ? decisions.save(taken, undefined, { planTarget, ...(auto !== undefined ? { auto } : {}) }).warnings
           : [];

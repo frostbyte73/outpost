@@ -11,7 +11,6 @@ outpost:
   retries: 0
   plannable: false
   conversational: true
-  decision: sequence
   project_model:
     levels: [L3]
     gate: mockups
@@ -42,24 +41,32 @@ Read `DESIGN.md`, `tokens.json`, `mockups/_kit.html`, `experience.md`, the touch
 
 ## Step 2 — Decide one screen at a time
 
-Every submit, a self-fix delta included, is a decision sequence: `decisions[]`, riskiest first, aim
-for 12 or fewer, each with your pick as `choice`, 1-4 alternatives (`{option, whyNot}`) or
-`noAlternative`, and `refs`; a submit without it is refused. Draw one touched screen per version,
-the main one first, and wait for it to be accepted before drawing the next. Every version but the
-last carries `stage: true`; the last screen's version has none, and its last Accept approves the
-step. Each screen's decisions come from, with refs repo-relative:
+Draw one touched screen per version, the main one first, and wait for it to be accepted before
+drawing the next. Every version but the last carries `stage: true` and, a self-fix delta included,
+`decisions[]`, because a stage is accepted decision by decision; one without it is refused. The
+last screen's version has no `stage` and may send no decisions, and then it gets an ordinary
+Approve; otherwise its last Accept approves the step. A decision is a look-and-feel fork the user
+could reasonably choose differently, because it turns on their taste, and that later screens build
+on, so reversing it means redrawing them. Often none on a screen `DESIGN.md` and the approved
+screens already settle; riskiest first, each with your pick as `choice`, 1-4 alternatives
+(`{option, whyNot}`) or `noAlternative`, and `refs`. Never invent one to fill a version. A screen
+with no fork of its own isn't staged alone: draw it with the next screen that has one, or in the
+version without `stage`. The draft is shown beside them, so none restates or
+approves the screen as a whole. A screen's decisions, when it has any, come from, with refs
+repo-relative:
 
-1. **Layout** — what leads, and how the rest is arranged (list or grid, one pane or two, what
+1. **Layout**, only when the approved design leaves two plausible arrangements — what leads, and how the rest is arranged (list or grid, one pane or two, what
    collapses at 375 px). Refs the region it governs:
    `mockup:docs/projects/<slug>/mockups/<S-id>.html#<selector>`.
-2. **Content priority** — what a person must see first, and what can hide behind a tap. Refs the
+2. **Content priority**, only when the approved design leaves two plausible orders — what a person must see first, and what can hide behind a tap. Refs the
    region, as Layout does.
 3. **A state that could go two ways** — an empty state that teaches or one that invites, an error
    that blocks or one that degrades. Refs its section,
    `mockup:docs/projects/<slug>/mockups/<S-id>.html#[data-state="empty"]`.
 4. **A component the kit lacks** — its shape and states, ref `mockup:docs/projects/<slug>/mockups/_kit.html#<selector>`.
 
-Spacing, exact copy and markup are yours to decide, not decisions.
+Spacing, each token, each component state, exact copy, markup, and what follows from an accepted
+decision or from `DESIGN.md` are yours to decide, not decisions.
 
 ## Step 3 — Draw each touched screen
 
@@ -133,12 +140,13 @@ reopens the decision. Only the version without `stage` drops a decision you leav
 in `changed[]`, or ask the user. On a `stage: true` version, send a delta only in answer to a
 Reject or Ask on it. The user can accept every decision while you are still rendering, and a delta
 on a fully accepted version leaves it stuck. So a problem your own render finds after the submit,
-or a change the user asks for in chat, goes in the next version as a new decision. The same goes for
-a change under an earlier screen's choice. When a change the user asked for waits for the next
+or a change the user asks for in chat, goes in the next version's files, and is a decision there
+only when it is itself a fork. A change under an earlier screen's accepted choice is always a new
+decision in the next version, since it reverses what the user accepted. When a change the user asked for waits for the next
 version, tell them it lands once they Accept the screen, or Reject the decision it touches. After a
 retry, ask the user whether the newest screen was
 accepted before sending the version without `stage`, which drops an open version's undecided
-decisions. Never call `submit_step_output`; the last Accept of the version
+decisions. Never call `submit_step_output`; the last Accept (or the Approve) of the version
 without `stage` ends the step once `warnings` is empty.
 
 ## Before you exit — journal a blocker

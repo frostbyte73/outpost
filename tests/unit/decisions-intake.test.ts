@@ -1,27 +1,28 @@
 import { describe, it, expect } from 'vitest';
 import { openScratchDb } from '../../src/db/store.js';
 import { anyOf, canonical } from '../../src/decisions/check.js';
-import { createDecisionIntake, planRefs, sequenceRefusal, type Refs, type Revised } from '../../src/decisions/intake.js';
+import { createDecisionIntake, planRefs, type Refs, type Revised } from '../../src/decisions/intake.js';
 import { mapResolver, mapUntouched } from '../../src/decisions/refs.js';
 import { DecisionStore, type DraftKey } from '../../src/decisions/store.js';
 import { answering } from '../../src/decisions/drafts.js';
 
 describe('decision intake', () => {
-  it('refuses a sequence-declaring action or a stage without decisions, and stores nothing', () => {
+  it('takes no decisions as an ordinary draft, and refuses a stage without them', () => {
     const store = new DecisionStore(openScratchDb());
-    const intake = createDecisionIntake({ store, decisionOf: (a) => (a === 'seq.action' ? 'sequence' : undefined) });
+    const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
-    const take = (action: string, args: Record<string, unknown>) => () => intake.take({ action, key, args, refs: () => planRefs([]) });
+    const take = (args: Record<string, unknown>) => () => intake.take({ action: 'meta.orchestrate', key, args, refs: () => planRefs([]) });
 
-    expect(take('seq.action', {})).toThrow(sequenceRefusal('seq.action'));
-    expect(take('seq.action', { decisions: [] })).toThrow(sequenceRefusal('seq.action'));
-    expect(take('plain.action', { stage: true })).toThrow('stage: true needs decisions[]');
+    expect(take({})()).toBeUndefined();
+    expect(take({ decisions: [] })()).toBeUndefined();
+    expect(take({ decisions: null })()).toBeUndefined();
+    expect(take({ stage: true })).toThrow('stage: true needs decisions[]');
     expect(store.current(key)).toBeUndefined();
   });
 
   it('accepts a pre-approved plan\'s decisions by session and resolves it, so none waits on the user', () => {
     const store = new DecisionStore(openScratchDb());
-    const intake = createDecisionIntake({ store, decisionOf: () => 'sequence' });
+    const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
     const decision = (id: string, ref: string) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: [ref], noAlternative: 'only one' });
     const taken = intake.take({
@@ -40,7 +41,7 @@ describe('decision intake', () => {
   // Left standing, a sent Reject holds its decision and every dependent as "the author is revising" for good
   it('hands back a revise turn that ended without a redraft by undoing only its sent Rejects', () => {
     const store = new DecisionStore(openScratchDb());
-    const intake = createDecisionIntake({ store, decisionOf: () => 'sequence' });
+    const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
     const decision = (id: string, dependsOn: string[] = []) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: ['step:1'], noAlternative: 'only one', dependsOn });
     const taken = intake.take({
@@ -65,7 +66,7 @@ describe('decision intake', () => {
   // Left complete, the applier would approve the very payload the user asked to change
   it('reopens a fully accepted sequence after a Propose changes that got no redraft', () => {
     const store = new DecisionStore(openScratchDb());
-    const intake = createDecisionIntake({ store, decisionOf: () => 'sequence' });
+    const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
     const decision = (id: string) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: ['step:1'], noAlternative: 'only one' });
     const seq = intake.save(intake.take({
@@ -82,7 +83,7 @@ describe('decision intake', () => {
   it('keeps an accepted decision on a step the user edited when the resubmit restates it, renumbered', () => {
     for (const edited of [true, false]) {
       const store = new DecisionStore(openScratchDb());
-      const intake = createDecisionIntake({ store, decisionOf: () => 'sequence' });
+      const intake = createDecisionIntake({ store });
       const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
       const decision = (ref: string) => ({ id: 'd', title: 'd', choice: 'X', reasoning: 'r', refs: [ref], noAlternative: 'only one' });
       const seq = intake.save(intake.take({
@@ -112,7 +113,7 @@ describe('decision intake', () => {
     // Each submit revises the draft the last one landed, as submitAuthorDraft does
     const setup = () => {
       const store = new DecisionStore(openScratchDb());
-      const intake = createDecisionIntake({ store, decisionOf: () => undefined });
+      const intake = createDecisionIntake({ store });
       let session = 'sess-a';
       let draft: Revised | undefined;
       const land = () => { draft = { version: (draft?.version ?? 0) + 1, session }; };

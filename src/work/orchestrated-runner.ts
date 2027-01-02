@@ -6,7 +6,7 @@ import {
 import type { Dispatch, InboxItem, NextMove, OrchestratedStep, WatchedEvent } from './work-types.js';
 import type { EffectivePreapprovals } from './preapprovals.js';
 import type { Size } from '../steps/plan-size.js';
-import { gateRefs, TRIAGE_ACTION, type DecisionIntake } from '../decisions/intake.js';
+import { gateRefs, sentDecisions, TRIAGE_ACTION, type DecisionIntake } from '../decisions/intake.js';
 import { threadResolver } from '../decisions/refs.js';
 import { parseDraftedReplies, triageThreads } from '../decisions/triage.js';
 import type { DraftKey } from '../decisions/store.js';
@@ -50,10 +50,13 @@ export function takeGate(
 ) {
   const s = host.getStep(jobId, stepId)!;
   const action = s.boundAction ?? s.controller;
-  // Approval checks and posts each decision's one thread
-  if (action === TRIAGE_ACTION && Array.isArray(move.decisions)
-    && move.decisions.some((d) => !Array.isArray((d as { refs?: unknown })?.refs) || (d as { refs: unknown[] }).refs.length !== 1)) {
-    throw new Error('Each triage decision names exactly one thread: refs: ["thread:<commentId>"].');
+  // Approval checks and posts each decision's one thread, so a triage gate without them would post nothing
+  if (action === TRIAGE_ACTION) {
+    if (sentDecisions(move.decisions) === undefined) throw new Error('A triage gate sends one decision per drafted reply: refs: ["thread:<commentId>"].');
+    if (Array.isArray(move.decisions)
+      && move.decisions.some((d) => !Array.isArray((d as { refs?: unknown })?.refs) || (d as { refs: unknown[] }).refs.length !== 1)) {
+      throw new Error('Each triage decision names exactly one thread: refs: ["thread:<commentId>"].');
+    }
   }
   return host.decisions?.take({
     action, key: gateKey(jobId, stepId),
@@ -284,6 +287,8 @@ function runMove(
         host.decisions?.settle(draftKey(jobId, stepId, { kind: 'controller' }));
         for (const d of superseded) host.appendStepEvent?.(jobId, stepId, `${d.action} draft superseded by the triage gate, undecided`);
       }
+      // A gate redrafted without decisions is approved whole; the declined gate's sequence would otherwise still guard it
+      if (!taken) host.decisions?.settleStale(gateKey(jobId, stepId));
       return taken && host.decisions!.save(taken).warnings;
     }
 

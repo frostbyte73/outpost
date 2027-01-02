@@ -115,10 +115,11 @@ The tool returns the issued ids, the changed paths and `warnings`: what still bl
 5. A revision (a `previousAttempts[].lastDraft`, or a re-run with a `context` line saying why)
    continues from the newest draft. Never re-ask what an approved output already settles.
 
-An action that declares `decision: sequence` replaces items 2-4's list and answers: each question
-and each flag only the user can settle is a decision in the draft's sequence, your pick as its
-`choice`. The user answers each with Accept, Reject or Ask; an uncontested recommendation is not an
-answer, and Approve is refused until every decision is accepted.
+An action that sends decisions puts in `decisions[]` each question or flag that passes the bar —
+only the user can settle it, and later work rests on it — your pick as its `choice`. The user
+answers each with Accept, Reject or Ask; an uncontested recommendation is not an answer, and the
+last Accept is the approval. Everything else stays in the list beside the draft; no decisions means
+an ordinary Approve.
 
 When something you can't fix by editing turns up — a question only a prototype answers, or a
 project that should split or stop — call `mcp__outpost__submit_replan_request`

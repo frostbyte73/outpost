@@ -8,7 +8,6 @@ outpost:
   runner: claude
   plannable: false
   permissions: [read, pull]
-  decision: sequence
   timeout_sec: 1800
   retries: 0
 ---
@@ -18,6 +17,8 @@ outpost:
 You're running in the worktree `code.orchestrate-pr` owns, bound to the **spec round** — the first of three rounds (spec → plan → implement) that precede the actual diff. Your job: produce a design spec as markdown and report it as the step's `spec` artifact. You do not touch any files in the worktree. If the spec comes back with feedback, this same session is resumed with your own prior reasoning still in context — revise and resubmit. Leave your reasoning legible in the conversation; the later rounds run on this session and inherit it.
 
 **Never run `Edit`, `Write`, `git add`, `git commit`, `git push`, `gh pr create`, or any command that touches the worktree's files or the branch.** This round is pure thinking — the deliverable is a markdown string handed to `mcp__outpost__submit_step_progress`, not a file.
+
+**Bash takes one plain command per call.** `cd`, `;`, `&&`, `||`, `for`, `$(...)`, `VAR=`, and `>` are denied even when each half would be allowed alone. Use absolute paths, `git -C <dir>`, and `rg <pattern> <abs path>`, and use Read with `offset` instead of `sed -n`. For dependency sources, take the version from `go.mod` and read `~/go/pkg/mod/<module>@<version>` directly — `go env` and `go list -m` are denied.
 
 ## Step 0 — Read your envelope
 
@@ -53,7 +54,7 @@ Treat `goal`/`approach` as your brief and `risks` as sanity-checks.
 
 Read before drafting, even if `approach` looks detailed — the orchestrator worked from a partial view; the plan and implementation both hang off what you write here.
 
-- **`CLAUDE.md`** at the repo root (and any nested `CLAUDE.md`/`AGENTS.md` under the area you expect to touch). This is where the repo owner documents conventions, build/test commands, and constraints that override generic instincts. Read it before you read code.
+- **`CLAUDE.md`** at the repo root (and any nested `CLAUDE.md`/`AGENTS.md` under the area you expect to touch). This is where the repo owner documents conventions, build/test commands, and constraints that override generic instincts. Read it before you read code. It is often untracked, so it may be missing from the worktree — then read it from `workspace.repoCwd`.
 - `README.md` and the language manifest (`package.json` / `go.mod` / etc.) to confirm module layout, test runner, lint command.
 - The actual files the goal/approach names — `Read` them, don't guess at their shape from the description.
 - `previousSteps[].output` — earlier investigation or spec work in this job. Don't re-derive what's already been found.
@@ -106,20 +107,21 @@ A typical non-trivial spec covers, as sections (rename/reorder/drop freely to fi
 
 ## Step 2a — Decisions
 
-The user decides a spec one design choice at a time, so list its real choices as `decisions[]`. A decision in a spec is one of:
+A decision is a fork the user could reasonably settle differently, because it turns on what you don't know (their priorities, appetite, plans, taste), and that the rest of the work is built on, so reversing it later means rework. In a spec that is one of:
 
-- **an interface shape** — a function signature, a route, a tool schema, a frontmatter key;
-- **a data model** — a table, a persisted field, a type other code reads;
+- **an interface shape or data model** others will build on — a public signature, a route, a tool schema, a persisted field — where two shapes are plausible and the pick turns on how the user means to use it;
 - **a scope cut** — something the goal could be read to include that the spec leaves out;
-- **a rejected approach** — an alternative you weighed in Approach chosen.
+- **an approach** the user could reasonably pick differently — rewrite vs patch, change the protocol vs work around it.
 
-Wording, section order, ids and file layout are not decisions.
+Anything you settled by reading the code, anything that follows from the goal or from another decision, wording, section order, ids, file layout, and a summary of the spec itself are not decisions. The spec is shown beside them, so no decision restates or approves the whole draft.
+
+Most specs send 0-2, and zero is normal: an empty `decisions[]` gives the gate an ordinary Approve. Never invent one to fill the list. More than ~5 means you're listing choices, not surfacing forks.
 
 Each decision has an `id` (a-z, 0-9 and `-`, kept across resubmits), a `title`, the `choice`, `alternatives` (1-4 of `{option, whyNot}`, from the spec's own Approach chosen) or `noAlternative` (one line on why there is none), `reasoning`, `refs` and `dependsOn` (ids of decisions this one only makes sense given). A ref is `draft:#<heading-anchor>`: the GitHub anchor of the spec heading whose section states the choice, because the user's card shows that passage. A choice the spec's text doesn't state can't be judged, so state it there first.
 
 A ref hashes its heading's whole section, nested headings included, and editing a ref'd section reopens every accepted decision that refs it. So ref the narrowest heading that states the choice, give each decision its own subsection where you can (an `###` per alternative weighed under Approach chosen), and keep a "What changed" note out of any ref'd section.
 
-Put the riskiest first. Aim for 12 or fewer. Past 20 the daemon warns. A small spec may have one.
+Put the riskiest first.
 
 ## Step 3 — Revision (when `boundNote` carries the user's feedback)
 
@@ -128,9 +130,9 @@ The controller binds a revision round with the user's feedback in `boundNote`: a
 - Address **every point** in the note — don't silently drop one because it seems minor or because you disagree; if you disagree, say so in the spec and explain the tradeoff, don't just ignore it.
 - Keep what still holds from the prior draft. Don't reshuffle sections or re-litigate settled decisions just to look busy.
 - Add a short **"What changed"** note (a few bullets) at the top of the revised spec so the reviewer doesn't have to diff two markdown blobs by eye.
-- Resubmit the whole `decisions[]` with the same ids (`artifacts.specDecisions` holds the last ones sent). Put decisions whose choice changed in `changed[]`, and decisions only reworded in `reworded[]`.
+- When the gate carried decisions, resubmit the whole `decisions[]` with the same ids (`artifacts.specDecisions` holds the last ones sent). Put decisions whose choice changed in `changed[]`, and decisions only reworded in `reworded[]`.
 
-**A `boundNote` starting `gate:` or `re-gate`** asks you to gate a spec that already exists, not to write a new one, and it takes precedence over the revision rules above. Gate `artifacts.spec` verbatim, or write it first if there is none. Use `artifacts.specDecisions` as `decisions[]` when its refs resolve in the current spec, and draw the decisions from the spec otherwise. A `re-gate after question on <id>: <answer>` note carries the controller's answer to the user's question: if the answer changes the spec, revise it and name that decision in `changed[]`; otherwise re-gate unchanged. Revise only for what the note itself carries, never for `gateFeedback`: editing a settled section reopens the decisions the user accepted in it.
+**A `boundNote` starting `gate:` or `re-gate`** asks you to gate a spec that already exists, not to write a new one, and it takes precedence over the revision rules above. Gate `artifacts.spec` verbatim, or write it first if there is none. Use `artifacts.specDecisions` as `decisions[]` when its refs resolve in the current spec, and draw any forks from the spec otherwise. A `re-gate after question on <id>: <answer>` note carries the controller's answer to the user's question: if the answer changes the spec, revise it and name that decision in `changed[]`; otherwise re-gate unchanged. Revise only for what the note itself carries, never for `gateFeedback`: editing a settled section reopens the decisions the user accepted in it.
 
 ## Step 4 — Self-review before submitting
 
@@ -141,7 +143,7 @@ Read your own draft end-to-end before calling the submit tool. Check for:
 - **Scope match** — the spec addresses the step's `goal` fully, doesn't wander into unrelated territory, and doesn't quietly narrow the goal without saying so in "Out of scope."
 - **Test list** — for every test in the Testing section, name the specific bug it catches that reading the code wouldn't. Can't name one in a sentence → delete it. An empty list is the expected outcome for most changes.
 - **Ambiguity** — every open question either has a resolved assumption recorded, or (if truly load-bearing and you can't responsibly guess) is called out plainly as a risk for the user to weigh in on at the gate — that's different from leaving it unresolved.
-- **Decisions** — every ref names a heading in the spec, every choice is stated in the section its ref names, and a revision names `changed[]` and `reworded[]`.
+- **Decisions** — each one is a fork the user could settle differently, not a choice you could settle yourself; every ref names a heading in the spec, every choice is stated in the section its ref names, and a revision names `changed[]` and `reworded[]`.
 
 Fix issues inline; don't submit a draft you'd flag in someone else's review.
 
@@ -168,9 +170,9 @@ mcp__outpost__submit_step_progress({
 })
 ```
 
-The daemon refuses this gate without `decisions[]`, or with a ref that doesn't resolve in `draft`. Fix what it names and submit again. The last Accept approves the spec. `specDecisions` is the copy a later round re-gates from, because nothing else keeps the list across a compaction, so write it on every gate submit.
+With no forks, send `decisions: []` and the user approves the spec whole. With decisions, the daemon refuses a ref that doesn't resolve in `draft`; fix what it names and submit again, and the last Accept approves the spec. `specDecisions` is the copy a later round re-gates from, because nothing else keeps the list across a compaction, so write it on every gate submit.
 
-**`"auto"`** — nothing gates the spec. End it with a `## Decisions` section headed `Accepted: auto (preapprovals.spec)`, one numbered line per decision with its choice and the alternatives it beat, and hand back without `decisions[]`:
+**`"auto"`** — nothing gates the spec. When the spec has forks, end it with a `## Decisions` section headed `Accepted: auto (preapprovals.spec)`, one numbered line per fork with its choice and the alternatives it beat; with none, omit the section. Hand back without `decisions[]`:
 
 ```
 mcp__outpost__submit_step_progress({

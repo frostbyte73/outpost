@@ -30,8 +30,6 @@ export interface ActionFrontmatter {
     plannable?: boolean;
     // Holds the step open as a live conversation with the user; it resolves only on their Approve.
     conversational?: boolean;
-    // Sends its drafts as a decision sequence: decisions[] on every draft-carrying submit.
-    decision?: 'sequence';
     // A project planning action: edits docs/projects/<slug>/map.json through ops and writes only
     // the paths `writes` allows (docs/design/project-planning.md D5). Parsed from `project_model`
     // and `writes` in the frontmatter.

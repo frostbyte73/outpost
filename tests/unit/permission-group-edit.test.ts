@@ -159,7 +159,7 @@ describe('the edit group and typecheck / fitness spellings', () => {
     for (const c of [
       'node_modules/.bin/tsc --noEmit',
       'npm exec -- tsc --noEmit',
-      'sh scripts/fitness/decision-sequence.sh',
+      'sh scripts/fitness/host-boundary.sh',
       'bash scripts/fitness/module-size.sh',
     ]) expect(allows(c), c).toBe(true);
   });

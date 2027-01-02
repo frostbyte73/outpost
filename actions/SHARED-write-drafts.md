@@ -68,7 +68,9 @@ A draft of 2-20 calls reaches the user one call at a time, and nothing runs unti
 is accepted, unless the step's pre-approval covers the draft, which approves it at once (but never
 your redraft of a draft the user asked to change, until they approve one themselves). Send no `decisions[]` and the daemon makes
 one decision per call, titled with the call's `label` and reasoned with your `summary`, so label
-each call with what it does; a draft of more than 20 calls sent that way is approved whole. If you
+each call with what it does; a draft of more than 20 calls sent that way is approved whole. A call
+posting a review whose comments each have a path, line and body gets one decision per comment
+instead, titled `<path>:<line>`, however few calls the draft has, up to 40 comments. If you
 do send `decisions[]` (at most 40 decisions), cover every call with `call:<n>`, one call per decision
 (a call posting a review whose comments each have a path, line and body instead takes one
 `comment:<k>` decision per comment). While a draft is decided call by call its calls are read-only

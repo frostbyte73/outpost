@@ -73,6 +73,14 @@ describe('approveTriageGate', () => {
     expect(h.log).toEqual(['resolve false: Threads changed since triage: review:A. Triage them again.']);
   });
 
+  it('posts no reply whose decision the user has not accepted', async () => {
+    for (const state of ['open', 'rejected', 'reopened']) {
+      const h = harness(comments);
+      await approveTriageGate(h.deps, accepted().map((i) => (i.authorId === 'c1' ? { ...i, state } as DecisionItem : i)));
+      expect(h.log).toEqual(['resolve true']);
+    }
+  });
+
   it('approves the gate plainly, with its note, when no accepted handling is a reply', async () => {
     const h = harness(comments);
     await approveTriageGate(h.deps, accepted().filter((i) => i.authorId !== 'c1'), 'ship it');

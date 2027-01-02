@@ -17,7 +17,7 @@ import type { PinnedCall } from '../../src/work/write-draft.js';
 describe('write draft call decisions', () => {
   it('keeps an unchanged call accepted across a redraft and reopens the one that changed', () => {
     const store = new DecisionStore(openScratchDb());
-    const intake = createDecisionIntake({ store, decisionOf: () => undefined });
+    const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', stepId: 's', draftKind: 'write_draft', draftRef: 'raiser:controller' };
     const submit = (calls: PinnedCall[], summary: string) => {
       const taken = intake.take({ action: 'code.fix-ci', key, args: {}, refs: () => writeRefs(calls), hooks: writeDecisionHooks('code.fix-ci', calls, summary) });
@@ -53,6 +53,20 @@ describe('write draft call decisions', () => {
     expect(live).toEqual([['call-1', 'accepted'], ['call-3', 'accepted']]);
   });
 
+  it('decides a review sent without decisions comment by comment, one item per comment', () => {
+    const store = new DecisionStore(openScratchDb());
+    const intake = createDecisionIntake({ store });
+    const key: DraftKey = { jobId: 'j', stepId: 's', draftKind: 'write_draft', draftRef: 'raiser:controller' };
+    const review = JSON.stringify({ event: 'COMMENT', comments: [{ path: 'a.ts', line: 1, body: 'x' }, { path: 'b.ts', line: 9, body: 'y' }] });
+    const calls: PinnedCall[] = [{ id: 'a', bash: 'gh api repos/o/r/pulls/1/reviews --input /tmp/review.json', files: { '/tmp/review.json': review } }];
+    const taken = intake.take({ action: 'code.post-pr-review', key, args: {}, refs: () => writeRefs(calls), hooks: writeDecisionHooks('code.post-pr-review', calls, 'Review') });
+
+    const items = intake.save(taken!).sequence.items;
+    expect(items.map((i) => [i.authorId, i.refs[0]!.ref, i.title, i.choice])).toEqual([
+      ['comment-1', 'comment:1', 'a.ts:1', 'x'], ['comment-2', 'comment:2', 'b.ts:9', 'y'],
+    ]);
+  });
+
   it('refuses a draft whose decisions leave a call or review comment uncovered', () => {
     const review = JSON.stringify({ event: 'COMMENT', comments: [{ path: 'a.ts', line: 1, body: 'x' }, { path: 'a.ts', line: 2, body: 'y' }] });
     const calls: PinnedCall[] = [
@@ -85,7 +99,7 @@ describe('write draft call decisions', () => {
     const dir = mkdtempSync(join(tmpdir(), 'calls-orphan-'));
     const queue = new JobQueue(dir);
     const store = new DecisionStore(openScratchDb());
-    const decisions = createDecisionIntake({ store, decisionOf: () => undefined });
+    const decisions = createDecisionIntake({ store });
     const engine = new WorkEngine({
       queue, decisions,
       sessionManager: { spawnDetached() {}, sendTurn() {}, isWorking: () => false, sendOrResume() {} } as never,

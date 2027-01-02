@@ -247,8 +247,6 @@ export class ActionRegistry {
       }
     }
 
-    if (o.decision !== undefined && o.decision !== 'sequence') throw new Error('outpost.decision must be "sequence"');
-
     if (o.writes !== undefined && o.project_model === undefined) throw new Error('outpost.writes is only meaningful with outpost.project_model');
     const projectModel = o.project_model === undefined ? undefined : parseProjectModelSpec(o.project_model, o.writes);
     if (projectModel && o.runner !== 'claude') throw new Error('outpost.project_model needs runner: claude');
@@ -277,7 +275,6 @@ export class ActionRegistry {
         permissions: permissions as string[] | undefined,
         plannable: o.plannable as boolean | undefined,
         conversational: o.conversational as boolean | undefined,
-        ...(o.decision === 'sequence' ? { decision: 'sequence' as const } : {}),
         ...(projectModel ? { projectModel } : {}),
         roster: roster as string[] | undefined,
         ...(isRuntimeId(o.runtime) ? { runtime: o.runtime } : {}),

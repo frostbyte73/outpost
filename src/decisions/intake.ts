@@ -16,11 +16,11 @@ import type { DecisionItem, DecisionStore, DraftKey, PlanTarget, SavedItem, Sequ
 
 export const TRIAGE_ACTION = 'code.triage-pr-comments';
 
-export const sentDecisions = (raw: unknown): unknown => (raw === undefined || (Array.isArray(raw) && raw.length === 0) ? undefined : raw);
+export const sentDecisions = (raw: unknown): unknown => (raw == null || (Array.isArray(raw) && raw.length === 0) ? undefined : raw);
 
-export const sequenceRefusal = (action: string) => `${action} submits its drafts as decisions: send decisions[] with the draft.`;
-
-export const limitsFor = (action: string): Limits => (action === TRIAGE_ACTION ? TRIAGE_LIMITS : DEFAULT_LIMITS);
+// A write draft is decided call by call and comment by comment, so its count is never a warning either
+export const limitsFor = (key: DraftKey, action: string): Limits =>
+  (action === TRIAGE_ACTION ? TRIAGE_LIMITS : key.draftKind === 'write_draft' ? { ...DEFAULT_LIMITS, warnOver: Infinity } : DEFAULT_LIMITS);
 
 export interface Refs { resolve: Resolve; carried?: Carried }
 
@@ -92,7 +92,7 @@ function revise(store: DecisionStore, cur: SequenceWithItems, t: Taken, retried:
   return { items, dropped: t.stage ? [] : r.dropped };
 }
 
-export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (action: string) => 'sequence' | undefined }) {
+export function createDecisionIntake(deps: { store: DecisionStore }) {
   const carriedFor = (p: { key: DraftKey; carried?: Carried; fresh?: boolean; revised?: Revised }, refs: Refs) =>
     p.carried ?? (p.fresh || !p.revised ? refs.carried : withResent(refs, deps.store.current(p.key), p.revised));
   return {
@@ -106,12 +106,11 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       const stage = p.args.stage === true;
       if (sent === undefined) {
         if (stage) throw new Error('stage: true needs decisions[]: a stage is accepted decision by decision.');
-        if (deps.decisionOf(p.action) === 'sequence') throw new Error(sequenceRefusal(p.action));
         const cur = p.fresh ? undefined : deps.store.current(p.key);
         const made = p.hooks?.fallback(cur && cur.resolvedAt === undefined ? cur.items : []);
         if (made === undefined) return undefined;
         const refs = p.refs();
-        const checked = checkDecisionsOrThrow(made.decisions, refs.resolve, carriedFor(p, refs), limitsFor(p.action));
+        const checked = checkDecisionsOrThrow(made.decisions, refs.resolve, carriedFor(p, refs), limitsFor(p.key, p.action));
         // A server-made list isn't the author's to shorten
         return {
           key: p.key, action: p.action, stage: false, checked: { ...checked, warnings: [] },
@@ -119,7 +118,7 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
         };
       }
       const refs = p.refs();
-      const checked = checkDecisionsOrThrow(sent, refs.resolve, carriedFor(p, refs), limitsFor(p.action));
+      const checked = checkDecisionsOrThrow(sent, refs.resolve, carriedFor(p, refs), limitsFor(p.key, p.action));
       p.hooks?.check(checked);
       return { key: p.key, action: p.action, stage, checked, named: namedOrThrow(p.args, checked.sent) };
     },
@@ -139,6 +138,12 @@ export function createDecisionIntake(deps: { store: DecisionStore; decisionOf: (
       return { sequence, warnings: t.checked.warnings };
     },
     settle: (key: DraftKey) => deps.store.resolve(key),
+    // A redraft without decisions: a verdict still queued on the old sequence reaches the author first, and the applier closes it after
+    settleStale(key: DraftKey): void {
+      const cur = deps.store.current(key);
+      if (cur && cur.resolvedAt === undefined && deps.store.nextQueued(cur.id)) return;
+      deps.store.resolve(key);
+    },
     // Why the open sequence can't be accepted on the user's behalf: the refusals acceptOpenAndResolve makes
     held(key: DraftKey): string | undefined {
       const cur = deps.store.current(key);

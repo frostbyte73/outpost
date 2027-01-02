@@ -7,7 +7,7 @@ const PASSAGE_MAX = 64 * 1024;
 
 export interface Limits { max: number; overMessage: string; warnOver: number }
 
-export const DEFAULT_LIMITS: Limits = { max: MAX_DECISIONS, overMessage: 'Over 40 decisions: split the draft or merge trivial ones.', warnOver: 20 };
+export const DEFAULT_LIMITS: Limits = { max: MAX_DECISIONS, overMessage: 'Over 40 decisions: split the draft or merge trivial ones.', warnOver: 5 };
 
 // A triage gate has one decision per comment, so its count is never a warning
 export const TRIAGE_LIMITS: Limits = { max: 200, overMessage: 'Over 200 comments on one triage gate: triage the oldest 200 first.', warnOver: Infinity };
@@ -141,7 +141,7 @@ export function checkDecisions(raw: unknown, resolve: Resolve, carried: Carried 
   }
   const cycle = findCycle(items);
   if (cycle) return { error: `Decisions ${Math.min(...cycle)} and ${Math.max(...cycle)} depend on each other.` };
-  return { items, sent, warnings: raw.length > limits.warnOver ? [`${raw.length} decisions: aim for 12 or fewer, riskiest first.`] : [] };
+  return { items, sent, warnings: raw.length > limits.warnOver ? [`${raw.length} decisions: send only the forks the rest of the work is built on, riskiest first.`] : [] };
 }
 
 const located = (r: { path?: string; line?: number }) => ({ ...(r.path !== undefined ? { path: r.path } : {}), ...(r.line ? { line: r.line } : {}) });

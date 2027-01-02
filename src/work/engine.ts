@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { JobQueue } from './work-queue.js';
 import type { DraftVerdictDetail } from './draft-verdict.js';
+import { binds } from '../decisions/drafts.js';
 import { TRIAGE_ACTION, type DecisionArgs, type DecisionIntake } from '../decisions/intake.js';
 import type { DecisionItem } from '../decisions/store.js';
 import { approveTriageGate as approveTriageGateImpl } from '../decisions/triage.js';
@@ -2916,9 +2917,11 @@ export class WorkEngine {
     if (!this.jobAcceptsStepWork(jobId)) return true;
     const host = this.orchestratedHost();
     // Both the applier and the Approve route land here, so neither can approve a triage gate without posting its replies
-    if (approved && choice === undefined && host.getStep(jobId, stepId)?.gate?.raisedBy === TRIAGE_ACTION) {
+    const gate = host.getStep(jobId, stepId)?.gate;
+    if (approved && choice === undefined && gate?.raisedBy === TRIAGE_ACTION) {
       const seq = host.decisions?.current(gateKey(jobId, stepId));
-      this.approveTriageGate(jobId, stepId, seq && seq.resolvedAt === undefined ? seq.items : [], feedback).catch((e) =>
+      const bound = seq && seq.resolvedAt === undefined && binds(seq, { postedAt: gate.requestedAt });
+      this.approveTriageGate(jobId, stepId, bound ? seq.items : [], feedback).catch((e) =>
         this.onStepFailed(jobId, stepId, `posting accepted replies failed: ${(e as Error).message ?? e}`, { journal: false }));
       return false;
     }

@@ -669,10 +669,7 @@ async function main() {
   });
   jobQueue.subscribe(() => launchGovernor.refresh());
   const decisionStore = new DecisionStore(store.db);
-  const decisions = createDecisionIntake({
-    store: decisionStore,
-    decisionOf: (name) => actionRegistry.getAction(name)?.frontmatter.outpost.decision,
-  });
+  const decisions = createDecisionIntake({ store: decisionStore });
   const engine = new WorkEngine({
     decisions,
     queue: jobQueue,
