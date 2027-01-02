@@ -111,7 +111,9 @@ export interface FirstTurnSeed {
 }
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-export type SessionModel = 'sonnet' | 'opus' | 'haiku' | 'fable';
+// A CLI alias (`opus`) or an exact id (`claude-mythos-5-2`); the WS entry point checks the
+// shape with isModelId (runtime/claude/models.ts).
+export type SessionModel = string;
 
 export interface TranscriptSegmentStart { id: string; prepareSeed: (queuedSeed?: FirstTurnSeed) => FirstTurnSeed }
 
@@ -151,6 +153,9 @@ export interface RuntimeSession {
   hasPendingTools?(): boolean;
   interrupt(): void;
   kill(): Promise<void>;
+  // Claude only: the live process answers its next request with this model (undefined = the
+  // CLI's default). Absent on runtimes that can't switch mid-session.
+  setModel?(model: string | undefined): Promise<void>;
 }
 
 export interface GateRequest {

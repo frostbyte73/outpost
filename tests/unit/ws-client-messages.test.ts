@@ -80,7 +80,7 @@ describe('handleSessionMessage', () => {
   function deps() {
     return {
       queue: { decide: vi.fn() },
-      manager: { sendTurn: vi.fn(), interrupt: vi.fn(), broadcast: vi.fn(), isLive: vi.fn(() => true), wake: vi.fn(async () => {}) },
+      manager: { sendTurn: vi.fn(), interrupt: vi.fn(), setModel: vi.fn(async () => {}), broadcast: vi.fn(), isLive: vi.fn(() => true), wake: vi.fn(async () => {}) },
       modes: { set: vi.fn() },
     } satisfies SessionMessageDeps;
   }
@@ -150,6 +150,36 @@ describe('handleSessionMessage', () => {
     expect(d.manager.broadcast).not.toHaveBeenCalled();
   });
 
+  it('switches and broadcasts a valid model_set', async () => {
+    const d = deps();
+    handleSessionMessage(Buffer.from(JSON.stringify({ type: 'model_set', model: 'claude-mythos-5-2' })), 's1', d);
+    expect(d.manager.setModel).toHaveBeenCalledWith('s1', 'claude-mythos-5-2');
+    await vi.waitFor(() => expect(d.manager.broadcast).toHaveBeenCalledWith('s1', { type: 'session_model', sessionId: 's1', model: 'claude-mythos-5-2' }));
+  });
+
+  it('passes a null model_set through as back-to-default', async () => {
+    const d = deps();
+    handleSessionMessage(Buffer.from(JSON.stringify({ type: 'model_set', model: null })), 's1', d);
+    expect(d.manager.setModel).toHaveBeenCalledWith('s1', null);
+    await vi.waitFor(() => expect(d.manager.broadcast).toHaveBeenCalledWith('s1', { type: 'session_model', sessionId: 's1', model: null }));
+  });
+
+  it('refuses a model_set that could read as a CLI flag, telling only the sender', () => {
+    const d = { ...deps(), reply: vi.fn() };
+    handleSessionMessage(Buffer.from(JSON.stringify({ type: 'model_set', model: '--dangerously-skip-permissions' })), 's1', d);
+    expect(d.manager.setModel).not.toHaveBeenCalled();
+    expect(d.reply).toHaveBeenCalledWith({ type: 'daemon_error', kind: 'model_set', message: 'Model not switched — not a model id' });
+    expect(d.manager.broadcast).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed switch to the sender and broadcasts nothing', async () => {
+    const d = { ...deps(), reply: vi.fn() };
+    d.manager.setModel.mockRejectedValueOnce(new Error('restart the session host'));
+    handleSessionMessage(Buffer.from(JSON.stringify({ type: 'model_set', model: 'opus' })), 's1', d);
+    await vi.waitFor(() => expect(d.reply).toHaveBeenCalledWith({ type: 'daemon_error', kind: 'model_set', message: 'Model not switched — restart the session host' }));
+    expect(d.manager.broadcast).not.toHaveBeenCalled();
+  });
+
   it('ignores approval_mode_set with a non-string mode', () => {
     const d = deps();
     const raw = Buffer.from(JSON.stringify({ type: 'approval_mode_set', mode: 42 }));
@@ -161,7 +191,7 @@ describe('handleSessionMessage', () => {
 describe('handleSessionMessage — engagement', () => {
   const deps = () => ({
     queue: { decide: vi.fn() },
-    manager: { sendTurn: vi.fn(), interrupt: vi.fn(), broadcast: vi.fn(), isLive: vi.fn(() => true), wake: vi.fn(async () => {}) },
+    manager: { sendTurn: vi.fn(), interrupt: vi.fn(), setModel: vi.fn(async () => {}), broadcast: vi.fn(), isLive: vi.fn(() => true), wake: vi.fn(async () => {}) },
     modes: { set: vi.fn() },
     onUserMessage: vi.fn(),
   });
@@ -191,6 +221,7 @@ describe('handleSessionMessage — waking', () => {
         manager: {
           sendTurn: vi.fn(() => { calls.push('send'); }),
           interrupt: vi.fn(),
+          setModel: vi.fn(async () => {}),
           broadcast: vi.fn(),
           isLive: vi.fn(() => active),
           wake: vi.fn(async () => { calls.push('wake'); }),

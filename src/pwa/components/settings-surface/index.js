@@ -16,7 +16,9 @@ import { nav } from '../../state/nav.js';
 import { isDesktop } from '../../layout/index.js';
 import { refreshSessions } from '../../app-bridge.js';
 import { openAddProjectSheet } from '../cwd-picker.js';
-import { settings, VALID_DEFAULT_MODELS, DEFAULT_EDITOR_COMMAND } from '../../state/settings.js';
+import { settings, DEFAULT_EDITOR_COMMAND } from '../../state/settings.js';
+import { claudeModels } from '../../state/claude-models.js';
+import { modelOptionsHtml } from '../../utils/model-choices.js';
 import { sessions } from '../../state/sessions.js';
 import { usage } from '../../state/usage.js';
 import { grantsStore, mcpHasWarning, pendingHasWarning, claudeAuthHasWarning } from '../../state/grants.js';
@@ -38,7 +40,6 @@ import { renderBackends } from './backends.js';
 import { updateStore, updateAvailable } from '../../state/update.js';
 import { apiFetch } from '../../net/backend.js';
 
-const MODEL_LABELS = { default: 'Daemon default', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
 // Shell launchers, not app names — each is what that editor installs on PATH for exactly
 // this purpose. Presets only; the field takes any command, and flags survive it.
 const EDITOR_PRESETS = [
@@ -183,10 +184,13 @@ function renderDensity(mount) {
 function renderModelDefaults(mount) {
   const body = detailShell(mount, 'Model defaults', 'Applied to new sessions started from here on — a specific session can still be overridden from its header badge.');
   const modelSection = block(body, 'Default model for new sessions', `
-    <div class="settings-segmented" data-role="model">
-      ${VALID_DEFAULT_MODELS.map((m) => `<button type="button" data-value="${m}">${escapeHtml(MODEL_LABELS[m] ?? m)}</button>`).join('')}
+    <div class="settings-row">
+      <label class="settings-row-label" for="settings-default-model">Model</label>
+      <select class="o-select" id="settings-default-model"></select>
+      <button type="button" class="o-btn o-btn--default sm" data-role="model-refresh">Refresh</button>
     </div>
-    <p class="settings-note">Seeds the ⌘K palette's model chip — cycle it there (⌘M) to override a single launch.</p>
+    <p class="settings-note">Seeds the ⌘K palette's model picker — change it there (⌘M cycles) to override a single launch. "Latest" entries move to each new version on their own; a pinned version stays put until you change it.</p>
+    <p class="settings-note" data-role="model-status" hidden></p>
   `);
   const approvalSection = block(body, 'Default approval mode', `
     <div class="settings-segmented" data-role="approval">
@@ -203,11 +207,17 @@ function renderModelDefaults(mount) {
     ${DAEMON_NOTE_HTML}
   `);
 
+  const modelSelect = modelSection.querySelector('#settings-default-model');
+  const refreshBtn = modelSection.querySelector('[data-role="model-refresh"]');
+  const modelStatus = modelSection.querySelector('[data-role="model-status"]');
   function paintModel() {
     const current = settings.get().defaultModel;
-    for (const btn of modelSection.querySelectorAll('button[data-value]')) {
-      btn.classList.toggle('active', btn.dataset.value === current);
-    }
+    const { models, loaded, loading, error } = claudeModels.get();
+    modelSelect.innerHTML = modelOptionsHtml(models, current, { loaded, defaultValue: 'default' });
+    refreshBtn.disabled = loading;
+    refreshBtn.textContent = loading ? 'Refreshing…' : 'Refresh';
+    modelStatus.hidden = !error;
+    modelStatus.textContent = error ? `Couldn't load this account's models, showing the built-in list: ${error}` : '';
   }
   function paintApproval() {
     const current = settings.get().defaultApprovalMode ?? 'ask';
@@ -227,10 +237,8 @@ function renderModelDefaults(mount) {
     concurrencyInput.value = String(p.launchConcurrency);
   }
 
-  modelSection.addEventListener('click', (e) => {
-    const btn = e.target.closest('button[data-value]');
-    if (btn?.dataset.value) settings.setDefaultModel(btn.dataset.value);
-  });
+  modelSelect.addEventListener('change', () => settings.setDefaultModel(modelSelect.value));
+  refreshBtn.addEventListener('click', () => { void claudeModels.refresh(); });
   approvalSection.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-value]');
     if (btn?.dataset.value) settings.setDefaultApprovalMode(btn.dataset.value);
@@ -244,12 +252,14 @@ function renderModelDefaults(mount) {
   concurrencyInput.addEventListener('blur', paintConcurrency);
 
   void daemonPrefs.ensureLoaded();
+  void claudeModels.load();
   paintModel();
   paintApproval();
   paintConcurrency();
   const unsubSettings = settings.subscribe(() => { paintModel(); paintApproval(); });
   const unsubPrefs = daemonPrefs.subscribe(paintConcurrency);
-  return () => { unsubSettings(); unsubPrefs(); };
+  const unsubModels = claudeModels.subscribe(paintModel);
+  return () => { unsubSettings(); unsubPrefs(); unsubModels(); };
 }
 
 // ── External editor ────────────────────────────────────────────────────

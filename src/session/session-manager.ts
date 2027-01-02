@@ -160,6 +160,7 @@ export class SessionManager {
     ws.send(JSON.stringify({
       type: 'session_state', latestSeq: 0, earliestSeq: 0, spawnCwd, working: false, workingSince: null, live: false,
       epoch: this.opts.sessionStore.currentSegment(sessionId) ? this.runtimeVersion(sessionId) : undefined,
+      runtime: this.runtimeOf(sessionId), model: this.modelOf(sessionId),
     }));
   }
 
@@ -276,6 +277,8 @@ export class SessionManager {
       workingSince: this.workingSince(s.id),
       live: true,
       epoch: s.replayEpoch,
+      runtime: this.runtimeOf(s.id),
+      model: this.modelOf(s.id),
     }));
 
     if (s.replayEpoch && epoch !== s.replayEpoch) since = 0;
@@ -344,6 +347,22 @@ export class SessionManager {
     const s = this.active.get(sessionId);
     if (!s) return;
     s.session.interrupt();
+  }
+
+  // The live process switches first, and only then is the model recorded for respawns (an
+  // interrupt ends the process; the next turn resumes on a new one), so a refused switch
+  // leaves nothing half-applied. null goes back to the CLI's default.
+  async setModel(sessionId: string, model: string | null): Promise<void> {
+    if (this.runtimeOf(sessionId) !== 'claude') throw new Error('only Claude sessions can switch models');
+    const live = this.active.get(sessionId)?.session;
+    if (live && !live.setModel) throw new Error('this session cannot switch models while running');
+    await live?.setModel?.(model ?? undefined);
+    if (model) this.sessionModels.set(sessionId, model);
+    else this.sessionModels.delete(sessionId);
+  }
+
+  modelOf(sessionId: string): string | null {
+    return this.sessionModels.get(sessionId) ?? null;
   }
 
   // Lets allowlist lookups work before the session's JSONL is flushed (first tool call of a new session).

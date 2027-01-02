@@ -4,7 +4,9 @@ import type {
   CanonicalEvent, FirstTurnSeed, GateRequest, PermissionMode, RuntimeId, SessionModel, UsageUpdate,
 } from '../runtime/types.js';
 
-export const PROTOCOL = 3;
+export const PROTOCOL = 4;
+// The first protocol whose host understands `set_model`
+export const SET_MODEL_PROTOCOL = 4;
 // The daemon also speaks N-1, so a host started before an upgrade keeps its sessions
 export const PROTOCOLS = [PROTOCOL, PROTOCOL - 1];
 // Bump on any host change that needs a restart
@@ -63,6 +65,7 @@ export type ServerFrame =
   | SpawnFrame
   | TurnFrame
   | { t: 'interrupt' | 'stop'; session_id: string }
+  | { t: 'set_model'; session_id: string; model?: string }
   | { t: 'ack'; session_id: string; seq: number }
   | { t: 'tools_held'; session_id: string; held: boolean }
   | { t: 'rpc_result'; call_id: string; result: unknown }

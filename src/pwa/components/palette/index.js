@@ -26,6 +26,8 @@ import { work } from '../../state/work.js';
 import { actions } from '../../state/actions.js';
 import { keymap } from '../../state/keymap.js';
 import { settings } from '../../state/settings.js';
+import { claudeModels } from '../../state/claude-models.js';
+import { modelOptionsHtml } from '../../utils/model-choices.js';
 import { startSession } from '../../session-launch.js';
 import { loadRuntimeOptions } from '../../net/sessions.js';
 import { apiFetch } from '../../net/backend.js';
@@ -44,17 +46,6 @@ import { clearPreapprovalsScope, readPreapprovalsControl, renderPreapprovalsCont
 const RECENT_LIMIT = 5;
 const PREFS_KEY = 'outpost:palette:v1';
 const REPO_ICON = '<svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor" stroke="none"><rect x="5" y="5" width="14" height="14" rx="3" transform="rotate(45 12 12)"/></svg>';
-// Session spawn accepts a per-launch model family ('fable'|'opus'|'sonnet'|'haiku';
-// null defers to the daemon default) — the chip's pick rides the session hint
-// into the spawn WS query. Ids match state/settings.js's VALID_DEFAULT_MODELS
-// so the "Model defaults" setting seeds the chip's initial position 1:1.
-const MODEL_CHOICES = [
-  { id: null, label: 'Default' },
-  { id: 'fable', label: 'Fable' },
-  { id: 'opus', label: 'Opus' },
-  { id: 'sonnet', label: 'Sonnet' },
-  { id: 'haiku', label: 'Haiku' },
-];
 
 let overlayEl = null;
 let modalEl = null;
@@ -79,7 +70,10 @@ let baseBranch = null;
 let defaultBranch = null;
 let branchList = [];
 let branchesLoading = false;
-let modelIndex = 0;
+// A CLI alias or exact model id; null sends none, so the claude binary picks. Seeded from the
+// "Model defaults" setting; rides the session hint into the spawn WS query.
+let modelId = null;
+let unsubModels = null;
 let autocomplete = null; // { kind: 'skill'|'file', start, query, items, loading } | null
 let acIndex = 0;
 let attachments = null; // the step-2 tray, rewired on every renderStep2
@@ -128,7 +122,7 @@ export function openPalette(opts = {}) {
   defaultBranch = null;
   branchList = [];
   branchesLoading = false;
-  modelIndex = initialModelIndex();
+  modelId = initialModelId();
   autocomplete = null;
   acIndex = 0;
   submitting = false;
@@ -173,6 +167,8 @@ export function closePalette() {
   discardAttachments(PALETTE_DRAFT);
   attachments?.unwire();
   attachments = null;
+  unsubModels?.();
+  unsubModels = null;
   overlayEl.remove();
   overlayEl = null;
   modalEl = null;
@@ -185,10 +181,23 @@ function onViewportResize() {
   if (active && modalEl?.contains(active)) active.scrollIntoView({ block: 'nearest' });
 }
 
-function initialModelIndex() {
+function initialModelId() {
   const pref = settings.get()?.defaultModel;
-  const idx = MODEL_CHOICES.findIndex((m) => m.id === pref);
-  return idx >= 0 ? idx : 0; // 'default'/unknown → the null "Default" chip
+  return pref && pref !== 'default' ? pref : null;
+}
+
+function paletteModelOptions() {
+  const { models, loaded } = claudeModels.get();
+  return modelOptionsHtml(models, modelId, { loaded });
+}
+
+function renderModelSelect() {
+  const sel = modalEl?.querySelector('#p-model');
+  if (!sel) return;
+  const { models, loaded } = claudeModels.get();
+  // A saved default the account no longer offers would fail at spawn; start on Default.
+  if (loaded && modelId && !models.some((m) => m.value === modelId)) modelId = null;
+  sel.innerHTML = paletteModelOptions();
 }
 
 // Preselect-on-reopen (open question resolved yes, per plan D5): the empty-
@@ -480,6 +489,7 @@ function step2Html() {
         <div><span class="o-kbd">&#8679;&#8984;S</span>schedule</div>
       </div>
       <label class="o-field p-runtime"><span>Runtime</span><select class="o-select" id="p-runtime" disabled><option value="claude">Claude</option></select></label>
+      <label class="o-field p-model"><span>Model</span><select class="o-select" id="p-model">${paletteModelOptions()}</select></label>
       <div class="p-launch-row">
         <button type="button" class="p-launch-btn o-btn o-btn--primary" data-launch="session">Send</button>
         <button type="button" class="p-launch-btn o-btn o-btn--default" data-launch="track">Track</button>
@@ -503,7 +513,6 @@ function step2Html() {
       <div><span class="o-kbd">@</span>reference file</div>
       <div class="divider">&middot;</div>
       <div><span class="o-kbd">esc</span>back</div>
-      <button type="button" class="model-chip o-pill code" title="Cycle model (&#8984;M)">${escapeHtml(MODEL_CHOICES[modelIndex].label)}</button>
     </div>`;
 }
 
@@ -569,9 +578,13 @@ function renderStep2() {
   const runtimeSelect = modalEl.querySelector('#p-runtime');
   void loadRuntimeOptions(runtimeSelect, 'claude').catch((e) => showLaunchError(e.message));
   runtimeSelect.addEventListener('change', () => {
-    modalEl.querySelector('.model-chip').hidden = runtimeSelect.value !== 'claude';
+    modalEl.querySelector('.p-model').hidden = runtimeSelect.value !== 'claude';
   });
-  modalEl.querySelector('.model-chip')?.addEventListener('click', cycleModel);
+  modalEl.querySelector('#p-model').addEventListener('change', (e) => { modelId = e.target.value || null; });
+  unsubModels?.();
+  unsubModels = claudeModels.subscribe(renderModelSelect);
+  renderModelSelect();
+  void claudeModels.load();
   wirePreapprovalsControl(modalEl, 'palette');
   modalEl.querySelector('.p-launch-row')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-launch]');
@@ -767,10 +780,10 @@ function acceptAutocomplete(item) {
 }
 
 function cycleModel() {
-  if (modalEl?.querySelector('#p-runtime')?.value !== 'claude') return;
-  modelIndex = (modelIndex + 1) % MODEL_CHOICES.length;
-  const chip = modalEl?.querySelector('.model-chip');
-  if (chip) chip.textContent = MODEL_CHOICES[modelIndex].label;
+  const sel = modalEl?.querySelector('#p-model');
+  if (!sel || modalEl.querySelector('.p-model').hidden) return;
+  sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
+  modelId = sel.value || null;
 }
 
 function showLaunchError(text) {
@@ -814,7 +827,7 @@ async function launchSession() {
       spawnCwd: cwd,
       spawnMode: worktreeMode === 'worktree' ? 'worktree' : undefined,
       baseBranch: spawnBaseBranch,
-      model: modalEl?.querySelector('#p-runtime')?.value === 'claude' ? MODEL_CHOICES[modelIndex].id ?? undefined : undefined,
+      model: modalEl?.querySelector('#p-runtime')?.value === 'claude' ? modelId ?? undefined : undefined,
       runtime: modalEl?.querySelector('#p-runtime')?.value || undefined,
       approvalMode: defaultApprovalMode !== 'ask' ? defaultApprovalMode : undefined,
       title: deriveTitle(prompt, cwd),
@@ -887,7 +900,7 @@ async function launchTrack() {
     const metaLines = [
       `cwd: ${selectedCwd.cwd}`,
       usingWorktree ? `worktree: new, base ${effectiveBaseBranch}` : 'worktree: in-place',
-      `model: ${MODEL_CHOICES[modelIndex].id ?? 'default'}`,
+      `model: ${modelId ?? 'default'}`,
     ];
     const description = prompt ? `${prompt}\n\n---\n${metaLines.join('\n')}` : metaLines.join('\n');
 
@@ -930,7 +943,7 @@ async function launchSchedule() {
       cwd: selectedCwd?.cwd ?? null,
       worktree: usingWorktree,
       baseBranch: usingWorktree ? (baseBranch || defaultBranch || 'main') : null,
-      model: MODEL_CHOICES[modelIndex].id,
+      model: modelId,
     };
     nav.setSurface('schedules');
     closePalette();

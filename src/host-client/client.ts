@@ -66,6 +66,7 @@ class EventCursor {
 export class HostClient {
   readonly boot = randomUUID();
   hostVersion?: string;
+  hostProtocol?: number;
   private readonly paths: HostPaths;
   private readonly retryMs: number;
   private readonly log: (msg: string) => void;
@@ -212,6 +213,7 @@ export class HostClient {
         helloSeen = true;
         this.attached = s;
         this.hostVersion = f.host_version;
+        this.hostProtocol = f.protocol;
         // A later outage is news again
         this.logged.clear();
         this.log(`attached to session host ${f.host_version} (protocol ${f.protocol}, ${f.sessions.length} sessions)`);

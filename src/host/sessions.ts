@@ -196,6 +196,16 @@ export class HostSessions {
     return true;
   }
 
+  // Answered before the switch settles, like interrupt; a failure reaches the session as an error.
+  setModel(id: string, model: string | undefined): boolean {
+    const e = this.live(id);
+    if (!e) return false;
+    e.session!.setModel?.(model).catch((err: Error) => {
+      if (this.holds(id, e)) this.outbox.append(id, { k: 'error', message: `model switch failed: ${err.message}` });
+    });
+    return true;
+  }
+
   async stop(id: string): Promise<boolean> {
     const e = this.live(id);
     if (!e) return false;

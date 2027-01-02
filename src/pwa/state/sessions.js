@@ -516,6 +516,16 @@ function makeSliceApi(id) {
       store.set((s) =>
         withSlice(s, id, (sl) => (sl.approvalMode === mode ? sl : { ...sl, approvalMode: mode })));
     },
+    // From the daemon's session_state and session_model frames: which runtime runs the session and
+    // the model it was told to use (null = the CLI's default). The rail's model picker reads both.
+    setModelInfo({ agentRuntime = undefined, modelChoice = undefined } = {}) {
+      store.set((s) => withSlice(s, id, (sl) => {
+        const next = { ...sl };
+        if (agentRuntime !== undefined) next.agentRuntime = agentRuntime;
+        if (modelChoice !== undefined) next.modelChoice = modelChoice;
+        return next.agentRuntime === sl.agentRuntime && next.modelChoice === sl.modelChoice ? sl : next;
+      }));
+    },
     setPendingDefaultPush(v) {
       const next = !!v;
       store.set((s) =>

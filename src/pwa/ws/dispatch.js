@@ -267,7 +267,8 @@ const sessionHandlers = {
       return;
     }
     sessions.for(sid).appendTranscript({ role: 'error', text: msg.message });
-    deps.stopThinking(sid);
+    // A refused model switch says nothing about the turn, which may still be running
+    if (msg.kind !== 'model_set') deps.stopThinking(sid);
     if (isCurrent) deps.renderSession();
   },
 
@@ -330,6 +331,10 @@ const sessionHandlers = {
         ? { ...m, running: false, stdout: msg.stdout ?? '', stderr: msg.stderr ?? '' }
         : m
     ));
+  },
+
+  session_model(msg, sid) {
+    sessions.for(sid).setModelInfo({ modelChoice: typeof msg.model === 'string' ? msg.model : null });
   },
 
   approval_mode(msg, sid, isCurrent) {

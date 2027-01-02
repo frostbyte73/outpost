@@ -164,6 +164,9 @@ function connect(id) {
       // replay window would otherwise inherit whatever the strip believed before the
       // socket dropped. See reconcileTurnState.
       reconcileTurnState(id, msg);
+      if (typeof msg.runtime === 'string') {
+        sessions.for(id).setModelInfo({ agentRuntime: msg.runtime, modelChoice: typeof msg.model === 'string' ? msg.model : null });
+      }
       return;
     }
     if (msg.type === 'replay_gap') {
@@ -383,6 +386,16 @@ export function sendApprovalModeSet(id, mode) {
     return true;
   }
   info.pendingMode = mode;
+  return true;
+}
+
+// Switch a running Claude session's model (null = the CLI's default). The daemon answers with a
+// `session_model` broadcast on success or a `daemon_error` to this socket alone; no optimistic
+// update, since a refused switch would otherwise leave the picker showing a model nobody runs.
+export function sendModelSet(id, model) {
+  const info = conns.get(id);
+  if (!info?.ws || info.ws.readyState !== WebSocket.OPEN) return false;
+  info.ws.send(JSON.stringify({ type: 'model_set', model }));
   return true;
 }
 
