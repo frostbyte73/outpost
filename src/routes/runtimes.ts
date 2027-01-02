@@ -6,6 +6,7 @@ import {
 } from '../integrations/runtime-login.js';
 import { addAcpAgent, removeAcpAgent, type AcpAgentConfig } from '../runtime/acp/config.js';
 import { AcpRuntime } from '../runtime/acp/runtime.js';
+import type { ClaudeModelList } from '../runtime/claude/models.js';
 import { runtimeLabel, type RuntimeRegistry } from '../runtime/registry.js';
 import { RUNTIME_IDS, isRuntimeId, type AgentRuntime } from '../runtime/types.js';
 import { readJsonObject } from './util.js';
@@ -20,6 +21,7 @@ export interface RuntimesRoutesDeps {
   resolveBin: (runtime: LoginRuntime) => string | null;
   acpAgentsPath: string;
   buildAcpRuntime: (agent: AcpAgentConfig) => AgentRuntime;
+  claudeModels: ClaudeModelList;
 }
 
 export interface RuntimeEntry {
@@ -87,6 +89,17 @@ export function registerRuntimesRoutes(server: Server, deps: RuntimesRoutesDeps)
 
   server.route('GET', '/api/runtimes', async (_req, res) => {
     sendJson(res, { runtimes: await Promise.all(runtimes.all().map((rt) => describe(rt, deps))) });
+  });
+
+  // The PWA seeds its model pickers with a built-in list and swaps this in when it answers,
+  // so a failure here only means the built-in list stays.
+  server.route('GET', '/api/runtimes/claude/models', async (req, res) => {
+    const refresh = new URL(req.url ?? '', 'http://internal').searchParams.get('refresh') === '1';
+    try {
+      sendJson(res, { models: await deps.claudeModels.list({ refresh }) });
+    } catch (e) {
+      fail(res, 502, `could not list Claude models: ${(e as Error).message}`);
+    }
   });
 
   server.route('POST', '/api/runtimes/auth/start', async (req: IncomingMessage, res: ServerResponse) => {

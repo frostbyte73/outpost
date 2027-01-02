@@ -34,6 +34,9 @@ const delayMs = Number(process.env.OUTPOST_TEST_DELAY_MS ?? 5);
 // exactly what the daemon sent claude. Control traffic is not logged.
 const stdinLog = process.env.OUTPOST_TEST_STDIN_LOG;
 
+// OUTPOST_TEST_ARGV_LOG: append this run's argv as one JSON line, so a test can assert on the flags it got.
+if (process.env.OUTPOST_TEST_ARGV_LOG) appendFileSync(process.env.OUTPOST_TEST_ARGV_LOG, JSON.stringify(argv) + '\n');
+
 // OUTPOST_TEST_HOOK_ACCESS_FILE: write the hook server's port and secret, which only a spawned session is handed.
 if (process.env.OUTPOST_TEST_HOOK_ACCESS_FILE) {
   writeFileSync(process.env.OUTPOST_TEST_HOOK_ACCESS_FILE, JSON.stringify({
@@ -59,7 +62,15 @@ function onControlRequest(msg) {
       hookIds[event] = matchers.flatMap((m) => m.hookCallbackIds ?? []);
     }
     // The SDK refuses to start a session with onFailure:'block' hooks unless the CLI says it honors them.
-    response = { hook_on_failure_supported: true };
+    response = {
+      hook_on_failure_supported: true,
+      // What the SDK's supportedModels() hands back; an alias (resolvedModel differs) and a pinned id.
+      models: [
+        { value: 'default', resolvedModel: 'claude-opus-5-5', displayName: 'Default (recommended)', description: '' },
+        { value: 'opus', resolvedModel: 'claude-opus-5-5', displayName: 'Opus 5.5', description: '' },
+        { value: 'claude-mythos-5-2', resolvedModel: 'claude-mythos-5-2', displayName: 'Mythos 5.2', description: '' },
+      ],
+    };
     markInitialized();
   }
   write({ type: 'control_response', response: { subtype: 'success', request_id: msg.request_id, response } });
