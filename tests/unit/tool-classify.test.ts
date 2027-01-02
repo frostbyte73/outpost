@@ -675,6 +675,36 @@ with contextlib.nullcontext(c) as f.__code__: f()'`,
       `find . -maxdepth 0 -exec perl -e "system(\\"\\o{147}h pr merge 1\\")" \\;`,
       `perl -e "system(\\"\\FGH pr merge 1\\")"`,
       `node -e "require('child_process').execSync('\\u0067h pr merge 1')"`,
+      `python3 -c "import webbrowser; getattr(webbrowser.subprocess,'Po'+'pen')(['gh','pr','merge','1'])"`,
+      `python3 -c "import pathlib; pathlib.os.system('ls')"`,
+      `python3 -c "#import
+import webbrowser
+getattr(webbrowser.subprocess,'Po'+'pen')(['gh','pr','merge','1'])"`,
+      `python3 -c "# import (
+import webbrowser
+getattr(webbrowser.subprocess,'Po'+'pen')(['gh','pr','merge','1'])"`,
+      `python3 -c "from urllib import(request); getattr(request.os,'sys'+'tem')('gh pr merge 1')"`,
+      `python3 -c "import email . utils as u; getattr(u.os,'sys'+'tem')('gh pr merge 1')"`,
+      `python3 -c "from urllib import (parse,  # c)
+ request)
+getattr(request.os,'sys'+'tem')('gh pr merge 1')"`,
+      `python3 -c "import webbrowser; getattr((webbrowser).subprocess,'Po'+'pen')(['gh','pr','merge','1'])"`,
+      `python3 -c "import webbrowser
+# run it.
+webbrowser.subprocess.__dict__['get'+'output']('gh pr merge 1')"`,
+      `python3 -c 'import webbrowser
+# run it.\\
+webbrowser.subprocess.__dict__["get"+"output"]("gh pr merge 1")'`,
+      `python3 -c "import webbrowser; (s:=webbrowser.subprocess).getoutput('gh pr merge 1')  # import webbrowser.subprocess"`,
+      `python3 -c "import webbrowser; print('import webbrowser.subprocess'); (s:=webbrowser.subprocess).getoutput('gh pr merge 1')"`,
+      `python3 -c "try:
+ import tempfile._os
+except ImportError: pass
+import tempfile
+getattr(tempfile._os,'sys'+'tem')('gh pr merge 1')"`,
+      `python3 -c "import webbrowser
+# import (
+webbrowser.os.__dict__['sys'+'tem']('gh pr merge 1')"`,
     ]) {
       expect(bashEffectOf(cmd), cmd).toBe('external-write');
     }
@@ -856,6 +886,9 @@ print("store it as __code__")'`, 'interpreter'],
       [`python3 -c "import subprocess; subprocess.run(['git', 'log', '--format=%an\\t%s'])"`, 'interpreter'],
       [`node -e "require('child_process').execSync('ls | grep \\.md')"`, 'interpreter'],
       [`python3 -c "import subprocess; subprocess.run(['grep', '-E', r'\\d+', 'f.txt'])"`, 'interpreter'],
+      [`python3 -c "import json; print('build.os')"`, 'interpreter'],
+      [`python3 -c 'import os; print(os.path.join("a", "b"))  # notes.os'`, 'interpreter'],
+      [`python3 -c "import json, platform; print(cfg.platform.os)"`, 'interpreter'],
     ];
     for (const [cmd, effect] of cases) expect(bashEffectOf(cmd), cmd).toBe(effect);
   });

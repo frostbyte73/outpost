@@ -525,6 +525,39 @@ const REBOUND_ATTR = new RegExp([
 ].join('|'));
 // A process module fetched from another by name (`getattr(webbrowser, "subprocess")`, `vars(m)["os"]`)
 const NAMED_LOOKUP = /(getattr\s*\([^,()]*,|__getattribute__\s*\(|attrgetter\s*\(|(__dict__|\bvars\s*\([^()]*\)|\bglobals\s*\(\s*\))\s*\[)\s*['"](subprocess|os|posix|pty)['"]/;
+// A process module reached as an attribute of another (`webbrowser.subprocess`, `(pathlib).os`), never a later segment
+const MODULE_REACH = /\b(?<!\.[ \t]*)([A-Za-z_]\w*)[\s)]*\.\s*(?:subprocess|os|posix|pty|_os)\b/g;
+const IMPORT_WORD = /\bimport\b[ \t\f]*/g;
+const STATEMENT_REST = /[^\r\n;#]*/y;
+const BOUND_NAME = /^\s*([A-Za-z_]\w*)((?:\s*\.\s*[A-Za-z_]\w*)*)(?:\s+as\s+([A-Za-z_]\w*))?/;
+
+// Each `import` is read on its own, so one in a comment or string can't swallow a real one after it
+function readImports(code: string, names: Set<string>): void {
+  for (const m of code.matchAll(IMPORT_WORD)) {
+    for (const item of importList(code, m.index + m[0].length).split(',')) {
+      const bound = BOUND_NAME.exec(item);
+      if (bound) names.add(bound[3] ?? bound[1]!);
+    }
+  }
+}
+
+// To the end of the statement, or to the `)` closing a parenthesized list, skipping its comments
+function importList(code: string, at: number): string {
+  if (code[at] !== '(') {
+    STATEMENT_REST.lastIndex = at;
+    return STATEMENT_REST.exec(code)![0];
+  }
+  let out = '';
+  for (let i = at + 1; i < code.length && code[i] !== ')'; i++) {
+    if (code[i] === '#') {
+      while (i + 1 < code.length && code[i + 1] !== '\n' && code[i + 1] !== '\r') i++;
+      continue;
+    }
+    out += code[i];
+  }
+  return out;
+}
+
 // child_process functions renamed on the way in (`{execSync: run}`, `{spawn as s}`, `cp['exec' + 'Sync']`)
 // Neither bracket run crosses a `[`, so an unclosed `[+[+[+…` can't make it backtrack
 const NODE_RENAMED = /\b(exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)\s*(:|\bas\b)|[\w)\]]\s*\[\s*['"`][^\][]*\]|\[[^\][+]*\+[^\][]*\]/;
@@ -580,6 +613,11 @@ function scanCode(code: string, lang: CodeLang, check: WriteCheck, literal = fal
   const presence = presenceHit(texts, lang);
   if (presence) return presence;
   if (lang === 'python') {
+    const bound = new Set<string>();
+    for (const t of texts) readImports(t, bound);
+    if (bound.size && texts.some((t) => [...t.matchAll(MODULE_REACH)].some((m) => bound.has(m[1]!)))) {
+      return 'python code reaching a process module through another module';
+    }
     // Tested one statement at a time, so no pattern spans the whole code
     const imports = joined.split(/[\r\n;]/).filter((s) => /\bimport\b/.test(s) && PROCESS_MODULE.test(s));
     if (imports.some((s) => /\bas\b/.test(s))) return 'python code importing a process module under another name';
