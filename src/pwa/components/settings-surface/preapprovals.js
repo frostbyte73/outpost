@@ -125,7 +125,7 @@ function editor(section, { scope, current, save, reset, isBuiltIn, presetPicker 
 
 const PLAN_RULES = [
   ['singlePr', 'One-PR plans', 'A job’s first plan, when it is a single PR or PR-review step. The step still asks before every write not pre-approved above'],
-  ['prSplit', 'Oversized-PR splits', 'A replan that only cuts a too-big PR step into smaller PR steps, leaving every other step as it was'],
+  ['prSplit', 'PR splits', 'A replan that only cuts a PR step that is too big, or whose review stopped converging, into smaller PR steps, leaving every other step as it was'],
 ];
 
 // Plan approvals the daemon may give itself; saved on each change, like the other toggles.

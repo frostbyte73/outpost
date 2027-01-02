@@ -77,7 +77,7 @@ describe('a single PR or review plan', () => {
   });
 });
 
-describe('an amendment splitting an oversized PR', () => {
+describe('an amendment splitting an oversized or review-stalled PR', () => {
   // A running job whose second step's plan round asked to be split.
   function oversized(rules?: Partial<PlanAutoApprove>, reason = 'oversized: 14 files, 900 lines') {
     const h = setup(rules);
@@ -98,7 +98,7 @@ describe('an amendment splitting an oversized PR', () => {
     h.engine.onPlanReady(h.jobId, 'replan', [keep(h.a, act('investigate')), pr('big part 1'), pr('big part 2'), keep(h.after, pr('after'))], [h.big]);
     const j = h.queue.get(h.jobId)!;
     expect(j.pendingReconciliation).toBeUndefined();
-    expect(j.events?.find((e) => e.kind === 'plan_reconciled')).toMatchObject({ who: 'system', body: 'auto-approved: splits an oversized PR' });
+    expect(j.events?.find((e) => e.kind === 'plan_reconciled')).toMatchObject({ who: 'system', body: 'auto-approved: splits a PR too big or stalled in review' });
     expect(j.steps.filter((s) => !s.cancelled).map((s) => s.title)).toEqual(['investigate', 'big part 1', 'big part 2', 'after']);
   });
 
@@ -125,8 +125,20 @@ describe('an amendment splitting an oversized PR', () => {
     expect(h.queue.get(h.jobId)!.pendingReconciliation).toBeDefined();
   });
 
-  it('gates a replan asked for any other reason', () => {
+  it('approves splitting a review-stalled step the same way', () => {
     const h = oversized(undefined, 'review-stalled: 3 findings keep coming back');
+    h.engine.onPlanReady(h.jobId, 'replan', [keep(h.a, act('investigate')), keep(h.big, pr('big (core)', { goal: 'narrower' })), pr('big residual'), keep(h.after, pr('after'))]);
+    expect(h.queue.get(h.jobId)!.state).toBe('executing');
+  });
+
+  it('gates a review-stalled step only narrowed in place', () => {
+    const h = oversized(undefined, 'review-stalled: 3 findings keep coming back');
+    h.engine.onPlanReady(h.jobId, 'replan', [keep(h.a, act('investigate')), keep(h.big, pr('big', { goal: 'smaller' })), keep(h.after, pr('after'))]);
+    expect(h.queue.get(h.jobId)!.pendingReconciliation).toBeDefined();
+  });
+
+  it('gates a replan asked for any other reason', () => {
+    const h = oversized(undefined, 'false premise: the approach cannot work');
     h.engine.onPlanReady(h.jobId, 'replan', [keep(h.a, act('investigate')), pr('p1'), pr('p2'), keep(h.after, pr('after'))], [h.big]);
     expect(h.queue.get(h.jobId)!.pendingReconciliation).toBeDefined();
   });

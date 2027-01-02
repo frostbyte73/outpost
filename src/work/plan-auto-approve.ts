@@ -16,14 +16,16 @@ export function isSingleControllerPlan(steps: ReadonlyArray<Step | ProposedStep>
   return s.type === 'orchestrated' && SINGLE_CONTROLLERS.has(s.controller);
 }
 
-const isOversizedRequest = (s: Step) => s.state === 'replan_requested' && !!s.replanRequest?.reason.startsWith('oversized:');
+// Both say the step is too much for one PR: too big to review, or too tangled for review to converge.
+const SPLIT_REASONS = ['oversized:', 'review-stalled:'];
+const isSplitRequest = (s: Step) => s.state === 'replan_requested' && SPLIT_REASONS.some((r) => !!s.replanRequest?.reason.startsWith(r));
 
-// An amendment that only answers oversized-plan requests by cutting each into more PR steps.
+// An amendment that only answers oversized or review-stalled requests by cutting each into more PR steps.
 // Every other step is restated untouched; anything beyond the split goes to the user.
-export function isOversizedSplit(current: Step[], proposed: ProposedStep[], drops: string[]): boolean {
+export function isPrSplit(current: Step[], proposed: ProposedStep[], drops: string[]): boolean {
   const live = current.filter((s) => !s.cancelled);
   const requesting = live.filter((s) => s.state === 'replan_requested');
-  if (!requesting.length || !requesting.every(isOversizedRequest)) return false;
+  if (!requesting.length || !requesting.every(isSplitRequest)) return false;
   const splitIds = new Set(requesting.map((s) => s.id));
   if (drops.some((id) => !splitIds.has(id))) return false;
 

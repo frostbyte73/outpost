@@ -73,7 +73,7 @@ import {
 import { handBackRevisedDraft } from './draft-revise.js';
 import { readMergeReadiness } from './merge-readiness.js';
 import { readApproveReadiness } from './approve-readiness.js';
-import { isOversizedSplit, isSingleControllerPlan, type PlanAutoApprove } from './plan-auto-approve.js';
+import { isPrSplit, isSingleControllerPlan, type PlanAutoApprove } from './plan-auto-approve.js';
 import { readRerunReadiness } from './rerun-readiness.js';
 import { clampToCeiling, describePreapprovals, effectivePreapprovals, preapprovedLocalGit, type EffectivePreapprovals } from './preapprovals.js';
 import type { AllowlistConfig } from '../permissions/allowlist.js';
@@ -1398,8 +1398,8 @@ export class WorkEngine {
       pendingReconciliation: { proposed, drops: drops ?? [], feedback: feedback ?? '', proposedAt: this.ctx.now() },
     }, { kind: 'plan_posted', who: 'orchestrator', body: 'amendment proposed' }));
     if (j.planReview === 'auto') this.onReconciliationApproved(jobId, undefined, { auto: true });
-    else if (this.opts.planAutoApprove?.().prSplit && isOversizedSplit(j.steps, proposed, drops ?? [])) {
-      this.onReconciliationApproved(jobId, undefined, { auto: true, why: 'auto-approved: splits an oversized PR' });
+    else if (this.opts.planAutoApprove?.().prSplit && isPrSplit(j.steps, proposed, drops ?? [])) {
+      this.onReconciliationApproved(jobId, undefined, { auto: true, why: 'auto-approved: splits a PR too big or stalled in review' });
     }
   }
 
