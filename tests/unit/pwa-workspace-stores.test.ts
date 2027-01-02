@@ -85,7 +85,7 @@ describe('per-backend work and approval stores', () => {
 });
 
 describe('update store ensureFresh', () => {
-  it('refetches after a failed status load, but not once a later call succeeded, so an action error stays shown', async () => {
+  it('refetches on every call, and a status reload leaves an action error shown', async () => {
     vi.resetModules();
     // @ts-expect-error PWA modules are plain JS.
     const { updateStore } = await import('../../src/pwa/state/update.js');
@@ -103,7 +103,7 @@ describe('update store ensureFresh', () => {
     await updateStore.check();
     await updateStore.apply();
     await updateStore.ensureFresh();
-    expect(statusGets()).toBe(2);
+    expect(statusGets()).toBe(3);
     expect(updateStore.get().error).toBe('apply failed');
     vi.unstubAllGlobals();
   });

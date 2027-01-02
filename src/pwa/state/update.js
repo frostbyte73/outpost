@@ -7,18 +7,17 @@ export function updateAvailable(status) {
 }
 
 function createUpdateStore(backend) {
-  const store = createStore({ status: null, busy: false, error: null });
+  const store = createStore({ status: null, busy: false, error: null, fresh: 0 });
   let loading = null;
-  let loadFailed = false;
   let inFlight = 0;
 
-  async function call(path, init) {
-    store.set((s) => ({ ...s, busy: true, error: null }));
+  // A status reload keeps an action's error: a socket reopening shouldn't hide why Update now failed.
+  async function call(path, init, { keepError = false } = {}) {
+    store.set((s) => ({ ...s, busy: true, error: keepError ? s.error : null }));
     try {
       const res = await apiFetch(path, init, backend);
       if (!res.ok) throw new Error(await res.text() || `update api ${res.status}`);
       const status = await res.json();
-      loadFailed = false;
       store.set((s) => ({ ...s, status, busy: false }));
       return true;
     } catch (e) {
@@ -30,7 +29,7 @@ function createUpdateStore(backend) {
   async function load() {
     inFlight++;
     try {
-      if (!(await call('/api/update'))) loadFailed = true;
+      await call('/api/update', undefined, { keepError: true });
     } finally {
       inFlight--;
     }
@@ -48,13 +47,17 @@ function createUpdateStore(backend) {
 
     load,
     ensureLoaded,
-    // Socket open and workspace switch retry a failed load (a sleeping peer); header repaints don't.
+    // Socket open and workspace switch refetch (a restarted peer is on a new commit, a sleeping one may answer now); header repaints don't.
     ensureFresh() {
-      if (loadFailed && !inFlight) loading = null;
+      if (!inFlight) {
+        loading = null;
+        store.set((s) => ({ ...s, fresh: s.fresh + 1 }));
+      }
       return ensureLoaded();
     },
     check() { return call('/api/update/check', { method: 'POST' }); },
     apply() { return call('/api/update/apply', { method: 'POST' }); },
+    sync() { return call('/api/update/sync', { method: 'POST' }); },
     setAuto(enabled) {
       return call('/api/update/auto', {
         method: 'PUT',

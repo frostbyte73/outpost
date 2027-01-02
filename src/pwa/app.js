@@ -112,6 +112,7 @@ import { initPalette } from './components/palette/index.js';
 import { installShotViewer } from './components/shot-viewer/index.js';
 import { installFileViewer } from './components/file-viewer/index.js';
 import { initPushSync } from './components/push/index.js';
+import { installFleetUpdate } from './state/fleet-update.js';
 import {
   initDiffOverlay,
   openDiffOverlay,
@@ -955,6 +956,7 @@ installNotifyHandlers({
 });
 openNotifyWs();
 initPushSync();
+installFleetUpdate();
 let lastActiveBackend = workspace.get().activeId;
 workspace.subscribe(({ activeId }) => {
   if (activeId === lastActiveBackend) return;
