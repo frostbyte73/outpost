@@ -3,6 +3,7 @@ import type { ApprovalQueue, PendingApproval } from './approvals.js';
 import { ApprovalModeStore, PLAN_MODE_ALWAYS, isPlanModeReadableMcpTool } from './approval-mode.js';
 import type { ActionAllowlist } from '../actions/types.js';
 import type { PermissionRequests } from './permission-requests.js';
+import { runnerExternal } from './runner-scan.js';
 import { classifyBashCommand, classifyTool } from './tool-classify.js';
 import { verifyFileDigests } from '../work/write-draft.js';
 import { canonicalToolName, isMcpTool } from '../runtime/tools.js';
@@ -209,7 +210,7 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
     }
     if (allowlist.allows(tool, input, projectCwd, action, worktreePath, sessionId)) return ALLOW;
     const reason = actionMissReason(action);
-    const write = externalWrite(tool, input);
+    const write = externalWrite(tool, input, worktreePath);
     // A write no push rule covers never becomes a request a broker could grant; it is denied as before.
     if (write) requestPermission?.recordExternalWrite(req, { action, cwd: projectCwd }, `${write}. ${reason}`);
     else if (requestPermission) return requestPermission.open(req, { action, cwd: projectCwd });
@@ -244,13 +245,17 @@ export async function gateToolCall(req: GateRequest, deps: GateDeps): Promise<Ga
 export const actionMissReason = (action: string): string =>
   `Not in action \`${action}\` allowlist — review the suggestion in the PWA.`;
 
-// The classifier's reason when the call is deterministically an external write.
-function externalWrite(tool: string, input: unknown): string | undefined {
+// The classifier's reason when the call is deterministically an external write, runner recipes in the worktree included.
+function externalWrite(tool: string, input: unknown, worktreePath: string | undefined): string | undefined {
+  if (canonicalToolName(tool) !== 'shell') {
+    const verdict = classifyTool(tool);
+    return verdict.effect === 'external-write' ? verdict.reason : undefined;
+  }
   const command = (input as { command?: unknown } | null)?.command;
-  const verdict = canonicalToolName(tool) === 'shell'
-    ? (typeof command === 'string' ? classifyBashCommand(command) : undefined)
-    : classifyTool(tool);
-  return verdict?.effect === 'external-write' ? verdict.reason : undefined;
+  if (typeof command !== 'string') return undefined;
+  const verdict = classifyBashCommand(command);
+  if (verdict.effect === 'external-write') return verdict.reason;
+  return worktreePath ? runnerExternal(command, worktreePath) : undefined;
 }
 
 // Not on an interrupt: whether the write landed is unknown, and a release could let it run twice.

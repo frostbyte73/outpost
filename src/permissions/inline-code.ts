@@ -207,6 +207,14 @@ function peelWrappers(argv: string[], mayShift?: (k: number) => boolean): Peeled
     : xargsCommand(argv.slice(xargsAt), argv.slice(i), replace, mayShift && ((k) => mayShift(at + k)));
 }
 
+// The command a clause runs under its assignments and wrappers, or the script env -S runs; undefined on a hit
+export function peelToCommand(argv: string[]): { argv: string[] } | { script: string } | undefined {
+  const p = peelWrappers(argv);
+  if (!p) return { argv };
+  if ('hit' in p) return undefined;
+  return 'script' in p ? { script: p.script } : { argv: p.argv };
+}
+
 // `tail` is everything after xargs' own options, `cmd` the command left once any wrappers in it are peeled
 function xargsCommand(tail: string[], cmd: string[], replace: string | undefined, mayShift?: (k: number) => boolean): Peeled {
   if (!cmd.length) return tail.length ? { hit: 'xargs reading the command under its wrappers from stdin' } : { argv: ['echo'] };
@@ -599,7 +607,7 @@ const CONTINUATION = /\\(\r\n?|\n)/g;
 
 // Inline or script code: commands it runs are checked as clauses; HTTP writes and code it builds count as external
 // `literal`: the shell passed the code's words through unchanged, so an exec list in it names exactly what runs
-function scanCode(code: string, lang: CodeLang, check: WriteCheck, literal = false): string | undefined {
+export function scanCode(code: string, lang: CodeLang, check: WriteCheck, literal = false): string | undefined {
   if (lang === 'shell') return scanShellScript(code, check);
   if (code.length > MAX_CODE) return `${lang} code too long to scan`;
   // python drops a backslash-newline inside literals too, so only the name patterns read the joined text

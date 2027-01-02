@@ -5,7 +5,7 @@
 
 import { splitShellClauses } from './shell-split.js';
 import { GLOB_WORD, clauseArgv, clauseWords, shapeOfUnquoted } from './shell-safety.js';
-import { COMPUTED_WORD, FIND_EXEC, XARGS_OPERAND, hiddenExternal, leadingAssignments, type WordInfo, type WriteCheck } from './inline-code.js';
+import { COMPUTED_WORD, FIND_EXEC, XARGS_OPERAND, hiddenExternal, leadingAssignments, scanCode, type CodeLang, type WordInfo, type WriteCheck } from './inline-code.js';
 import { COMMAND_WRAPPERS, FOREIGN_SHELLS, SHELLS, langOf } from './command-opts.js';
 import { canonicalToolName, isMcpTool, legacyMcpSpelling } from '../runtime/tools.js';
 
@@ -699,6 +699,11 @@ function writeCheckAt(depth: number, read: Reading, outer: string[], outerInfo?:
     code: read.code,
     decodes: read.decodes,
   };
+}
+
+// A worktree script a runner names, judged by the rules inline code gets, one nesting level down
+export function scanScript(text: string, lang: CodeLang): string | undefined {
+  return scanCode(text, lang, writeCheckAt(1, { loose: false, code: true }, []));
 }
 
 // Where `text` came from: the clause as written, its exact words rejoined (quotes gone), or words peeled from a wrapper

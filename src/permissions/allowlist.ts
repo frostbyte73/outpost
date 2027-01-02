@@ -76,7 +76,7 @@ function parsePathRule(value: string): PathRule {
 //      a symlink already on disk resolves to its real destination. Non-existent
 //      leaf segments (Write to a new file) are appended after the ancestor's
 //      realpath, so the check is stable whether or not the file exists yet.
-function isPathUnder(path: string, prefix: string): boolean {
+export function isPathUnder(path: string, prefix: string): boolean {
   const realPath = canonicalPath(path);
   const realPrefix = canonicalPath(prefix);
   if (realPath === realPrefix) return true;

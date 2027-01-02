@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { handleHook } from '../../src/runtime/claude/hooks.js';
 import { Allowlist } from '../../src/permissions/allowlist.js';
@@ -290,6 +293,30 @@ describe('hook — gated calls require a pin', () => {
     expect(opened).toHaveLength(0);
     expect(recorded).toHaveLength(1);
     expect(denials).toHaveLength(1);
+  });
+
+  it('denies a runner call whose worktree recipe writes, never opening a request', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'gate-runner-'));
+    writeFileSync(join(dir, 'Makefile'), 'deploy:\n\tgit push origin main\n');
+    const opened: unknown[] = [];
+    const recorded: unknown[] = [];
+    try {
+      const r = await run({
+        hookInput: { tool_name: 'Bash', tool_input: { command: 'make deploy' }, session_id: 's1' },
+        allowlist: { allows: () => false } as never,
+        worktreePathForSession: () => dir,
+        gatedForAction: () => ({ alwaysAllow: [], alwaysAllowPathPatterns: [], alwaysAllowMcpPatterns: [], alwaysAllowBashPatterns: [] }),
+        requestPermission: {
+          open: async (req: unknown) => { opened.push(req); return { allow: true }; },
+          recordExternalWrite: (req: unknown) => { recorded.push(req); },
+        },
+      });
+      expect(r.hookSpecificOutput.permissionDecision).toBe('deny');
+      expect(opened).toHaveLength(0);
+      expect(recorded).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   // MINOR 7: gated matching also reaches MCP tools via rulesAllow's mcp-pattern branch,
