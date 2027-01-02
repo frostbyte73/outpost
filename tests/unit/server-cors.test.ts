@@ -7,9 +7,9 @@ import { freePort } from '../e2e/harness/port.js';
 const PEER = 'https://peer.example:8443';
 const EVIL = 'https://evil.example';
 
-function send(port: number, method: string, origin: string): Promise<{ status: number; headers: Record<string, unknown> }> {
+function send(port: number, method: string, origin?: string): Promise<{ status: number; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path: '/ping', method, headers: { origin } }, (res) => {
+    const req = request({ host: '127.0.0.1', port, path: '/ping', method, headers: origin ? { origin } : {} }, (res) => {
       res.resume();
       res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers }));
     });
@@ -35,6 +35,7 @@ describe('Server peer-origin allowlist', () => {
     port = await freePort();
     server = new Server({ httpPort: port, heartbeatMs: 0, peerOrigins: [PEER] });
     server.route('GET', '/ping', (_req, res) => { res.statusCode = 200; res.end('pong'); });
+    server.route('POST', '/ping', (_req, res) => { res.statusCode = 200; res.end('pong'); });
     await server.listen();
   });
   afterAll(() => server.close());
@@ -58,6 +59,14 @@ describe('Server peer-origin allowlist', () => {
     const pre = await send(port, 'OPTIONS', EVIL);
     expect(pre.status).toBe(404);
     expect(pre.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('refuses a state-changing request from an unlisted origin', async () => {
+    expect((await send(port, 'POST', EVIL)).status).toBe(403);
+    expect((await send(port, 'POST', PEER)).status).toBe(200);
+    expect((await send(port, 'POST', `http://127.0.0.1:${port}`)).status).toBe(200);
+    expect((await send(port, 'POST')).status).toBe(200);
+    expect((await send(port, 'GET', EVIL)).status).toBe(200);
   });
 
   it('accepts WS upgrades with no origin, same origin or a listed origin, and refuses others', async () => {

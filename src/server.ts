@@ -137,7 +137,7 @@ export class Server {
     return Promise.all(listens).then(() => undefined);
   }
 
-  // Browsers send Origin on every WS upgrade; same-origin compares Host so the tailnet IP and hostname both work.
+  // Browsers send Origin on every WS upgrade and every non-GET fetch; same-origin compares Host so the tailnet IP and hostname both work.
   private originAllowed(req: IncomingMessage): boolean {
     const origin = req.headers.origin;
     if (origin === undefined) return true;
@@ -164,6 +164,12 @@ export class Server {
         res.end();
         return;
       }
+    }
+    // A cross-site page can send a "simple" POST without a preflight; only a read may come from anywhere.
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS' && !this.originAllowed(req)) {
+      res.statusCode = 403;
+      res.end('origin not allowed');
+      return;
     }
     const match = this.routes.find((r) => r.method === method && r.pattern.test(path));
     const handler = match?.handler ?? (this.fallbackMethod === method ? this.fallbackHandler : null);
