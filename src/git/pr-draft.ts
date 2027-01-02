@@ -55,7 +55,11 @@ export function prDraftInput(job: JobRecord | undefined, git: PrDraftGitContext)
   const parts: string[] = [];
   if (job) {
     const ref = job.externalRef?.issueIdentifier ? `${job.externalRef.issueIdentifier}: ` : '';
-    parts.push(`# Ticket\n${ref}${job.title}\n\n${(job.description ?? '').slice(0, MAX_DESCRIPTION)}`.trim());
+    const desc = job.description ?? '';
+    const cut = desc.length > MAX_DESCRIPTION
+      ? `\n\n[description truncated: ${desc.length - MAX_DESCRIPTION} of ${desc.length} characters omitted]`
+      : '';
+    parts.push(`# Ticket\n${ref}${job.title}\n\n${desc.slice(0, MAX_DESCRIPTION)}${cut}`.trim());
     const steps = job.steps.filter((s) => !s.cancelled)
       .map((s, i) => `${i + 1}. ${s.title}${s.goal ? ` — ${s.goal.split('\n')[0]}` : ''}`);
     if (steps.length) parts.push(`# Plan steps\n${steps.join('\n')}`);
