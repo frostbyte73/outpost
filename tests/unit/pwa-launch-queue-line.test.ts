@@ -117,3 +117,15 @@ describe('queue control requests', () => {
     ]);
   });
 });
+
+describe('the update pause in the meter', () => {
+  const q = { paused: false, updatePaused: true, parked: 2, reason: 'Paused for an Outpost update', opensAt: null };
+  it('names the update as the hold while the toggle still offers the user\'s own pause', () => {
+    expect(launchQueueParts(q)).toMatchObject({ state: 'paused', head: 'Paused for an Outpost update', runAll: true });
+    expect(queueTag(q)).toMatchObject({ text: 'paused', title: 'Paused for an Outpost update · 2 waiting' });
+    expect(queueToggle(q)).toMatchObject({ paused: false });
+  });
+  it("the user's own pause still reads as theirs", () => {
+    expect(launchQueueParts({ ...q, paused: true }).head).toBe('Job queue paused');
+  });
+});

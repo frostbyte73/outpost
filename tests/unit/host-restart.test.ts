@@ -93,6 +93,19 @@ describe('HostRestarter', () => {
     expect(planned()).toBeUndefined();
   });
 
+  it('a failed kickstart after a mismatch gives up until the host is current', async () => {
+    const { r, deps, paused } = make({ kickstart: vi.fn(async () => { throw new Error('service not found'); }) });
+    r.onProtocolMismatch();
+    await vi.advanceTimersByTimeAsync(POLL);
+    r.onProtocolMismatch();
+    await vi.advanceTimersByTimeAsync(POLL * 3);
+    expect(deps.kickstart).toHaveBeenCalledTimes(1);
+    expect(paused()).toBe(false);
+    expect(r.lastError).toMatch(/service not found/);
+    expect(r.onHello('5')).toEqual({ kind: 'current' });
+    expect(r.lastError).toBeNull();
+  });
+
   it('protocol mismatch arms the restart but never claims it was idle', async () => {
     const { r, deps, paused, planned } = make();
     r.onProtocolMismatch();

@@ -232,7 +232,7 @@ describe('LaunchGovernor — app-wide queue summary', () => {
 
   it('is empty while nothing waits', () => {
     const { gov } = harness();
-    expect(gov.summary()).toEqual({ paused: false, parked: 0, reason: null, opensAt: null, active: 0, slots: 1, blocker: null, ignoreBudgetUntil: null });
+    expect(gov.summary()).toEqual({ paused: false, updatePaused: false, parked: 0, reason: null, opensAt: null, active: 0, slots: 1, blocker: null, ignoreBudgetUntil: null });
   });
 
   it('names the window the budget gate is closed on, and ignoring it lets work through for an hour', () => {
@@ -404,7 +404,15 @@ describe('LaunchGovernor — the update pause', () => {
     sub('i', 'immediate');
     sub('u', 'user');
     expect(fired).toEqual(['u']);
-    expect(gov.summary()).toMatchObject({ paused: true, parked: 2 });
+    expect(gov.summary()).toMatchObject({ paused: false, updatePaused: true, parked: 2 });
+  });
+
+  it("the user can still set their own pause during an update pause", () => {
+    const { gov, setPaused } = updatable();
+    expect(gov.summary()).toMatchObject({ paused: false, updatePaused: true });
+    gov.setPaused(true);
+    expect(setPaused).toHaveBeenCalledWith(true);
+    expect(gov.summary()).toMatchObject({ paused: true, updatePaused: true });
   });
 
   it('update pause reports its own reason', () => {

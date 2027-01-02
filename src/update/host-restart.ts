@@ -31,6 +31,8 @@ export class HostRestarter {
   private timer: NodeJS.Timeout | null = null;
   // Whether idleness can be seen. A host too old to attach hides its sessions, so its restart never auto-resumes.
   private verified = true;
+  // A failed kickstart stands until the host turns up current: a mismatch retrying every 2s would re-pause forever.
+  private gaveUp = false;
 
   constructor(private readonly deps: HostRestarterDeps) {}
 
@@ -38,6 +40,8 @@ export class HostRestarter {
     if (hostVersion === this.deps.expected) {
       const planned = this.deps.getPlanned();
       if (planned?.version === this.deps.expected) return { kind: 'restarted', since: planned.at };
+      this.gaveUp = false;
+      this.lastError = null;
       if (this.deps.getPaused()) this.finishRestart();
       return { kind: 'current' };
     }
@@ -80,7 +84,7 @@ export class HostRestarter {
   }
 
   private arm(verified: boolean): void {
-    if (!this.deps.supervised || this.timer) return;
+    if (!this.deps.supervised || this.timer || this.gaveUp) return;
     this.verified = verified;
     this.pause();
     this.deps.log('session host is older than this daemon; queue paused until it can restart');
@@ -102,6 +106,7 @@ export class HostRestarter {
     if (this.verified) this.deps.setPlanned({ version: this.deps.expected, at: this.deps.now?.() ?? Date.now() });
     this.deps.log('restarting the session host');
     this.deps.kickstart().catch((e: Error) => {
+      this.gaveUp = true;
       this.lastError = `host restart failed: ${e.message}`;
       this.deps.log(this.lastError);
       this.finishRestart();

@@ -108,9 +108,9 @@ function breakdownHtml(breakdown) {
 export function launchQueueParts(q) {
   if (!q) return null;
   const waiting = q.parked ? `${q.parked} waiting` : null;
-  if (q.paused) {
+  if (q.paused || q.updatePaused) {
     return {
-      state: 'paused', head: 'Job queue paused',
+      state: 'paused', head: q.paused ? 'Job queue paused' : 'Paused for an Outpost update',
       why: waiting ? `${waiting} · nothing starts on its own` : 'Nothing starts on its own',
       runAll: !!q.parked,
     };
@@ -129,7 +129,10 @@ export function launchQueueParts(q) {
 // the meter used to; the full line with Run all stays in the usage popover. Null while it just runs.
 export function queueTag(q) {
   if (!q) return null;
-  if (q.paused) return { text: 'paused', tone: 'paused', title: `Job queue paused${q.parked ? ` · ${q.parked} waiting` : ''}` };
+  if (q.paused || q.updatePaused) {
+    const head = q.paused ? 'Job queue paused' : 'Paused for an Outpost update';
+    return { text: 'paused', tone: 'paused', title: `${head}${q.parked ? ` · ${q.parked} waiting` : ''}` };
+  }
   const p = launchQueueParts(q);
   return p ? { text: 'held', tone: 'held', title: `${p.head} — ${p.why}` } : null;
 }

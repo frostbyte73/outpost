@@ -48,7 +48,9 @@ export interface LaunchGovernorDeps {
 // earliest the budget gate lets work through if nothing more is spent (null while the hold is
 // slots, which free on a turn end rather than on a clock).
 export interface LaunchQueueSummary {
+  // The user's pause only, so the toggle acts on it; an update's hold is `updatePaused`.
   paused: boolean;
+  updatePaused: boolean;
   parked: number;
   // Steps (and planning orchestrators) holding a slot right now, and the cap after usage tapering.
   // `active` can exceed `slots`: a user launch and an `immediate` take a slot without waiting for one.
@@ -227,23 +229,25 @@ export class LaunchGovernor {
   }
 
   summary(): LaunchQueueSummary {
-    const paused = this.paused();
+    const paused = this.userPaused();
+    const updatePaused = this.updatePaused();
     const occupancy = {
       active: this.occupied().size,
       slots: this.slots(),
       blocker: this.budget().blocker,
       ignoreBudgetUntil: this.ignoringBudget() ? this.ignoreBudgetUntil : null,
     };
-    if (this.parked.size === 0) return { paused, parked: 0, reason: null, opensAt: null, ...occupancy };
+    if (this.parked.size === 0) return { paused, updatePaused, parked: 0, reason: null, opensAt: null, ...occupancy };
     const slotsBusy = !this.slotOk();
     const snap = this.deps.getSnapshot();
     return {
       paused,
+      updatePaused,
       ...occupancy,
       parked: this.parked.size,
       reason: this.queuedReason(),
       // A pause has no clock to open on, and neither do busy slots (they free on a turn end).
-      opensAt: paused || slotsBusy || this.headroom().ok ? null : nextOpening(evaluateJobBudget, snap, this.now()),
+      opensAt: paused || updatePaused || slotsBusy || this.headroom().ok ? null : nextOpening(evaluateJobBudget, snap, this.now()),
     };
   }
 
