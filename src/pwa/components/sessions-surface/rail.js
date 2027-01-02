@@ -14,6 +14,9 @@ import { sortedTodoEntries, todoProvenanceText } from '../todos-core.js';
 import { subagentCardHtml } from '../agents-sheet/cards.js';
 import { openAgentsForSession } from '../../app-bridge.js';
 import { apiFetch } from '../../net/backend.js';
+import { claudeModels } from '../../state/claude-models.js';
+import { modelOptionsHtml } from '../../utils/model-choices.js';
+import { sendModelSet } from '../session-view/session-ws.js';
 
 const MODE_LABEL = { ask: 'Ask (safe)', plan: 'Plan', 'accept-edits': 'Accept edits', bypass: 'Bypass' };
 
@@ -139,6 +142,7 @@ export function renderContext(mount) {
       <div class="rail-section">
         <div class="o-group-hdr rail-section-hdr"><h3>Session</h3><span class="o-group-rule rail-rule"></span></div>
         <div class="rail-info-slot"></div>
+        <label class="o-field rail-model" hidden><span>Switch model</span><select class="o-select" data-role="rail-model"></select></label>
       </div>
       <div class="rail-section rail-tasks-section" hidden>
         <div class="o-group-hdr rail-section-hdr">
@@ -160,6 +164,8 @@ export function renderContext(mount) {
     `;
     dom = {
       info:      mount.querySelector('.rail-info-slot'),
+      modelField: mount.querySelector('.rail-model'),
+      modelSelect: mount.querySelector('[data-role="rail-model"]'),
       tasks:     mount.querySelector('.rail-tasks-section'),
       tasksCount: mount.querySelector('.rail-tasks-section .rail-section-count'),
       hideDoneBtn: mount.querySelector('.rail-hide-done'),
@@ -192,11 +198,24 @@ export function renderContext(mount) {
       e.preventDefault();
       openAgent(card);
     };
+    // The picker shows what the daemon confirmed: a refused switch answers with an error tile and
+    // no session_model, so on blur the options are rebuilt from the slice again.
+    const onChange = (e) => {
+      if (!(e.target instanceof HTMLSelectElement) || e.target.dataset.role !== 'rail-model' || !currentId) return;
+      if (!sendModelSet(currentId, e.target.value || null)) lastModelHtml = null;
+    };
+    const onFocusout = (e) => {
+      if (e.target instanceof Element && e.target.dataset.role === 'rail-model') { lastModelHtml = null; schedulePaint(); }
+    };
     mount.addEventListener('click', onClick);
     mount.addEventListener('keydown', onKeydown);
+    mount.addEventListener('change', onChange);
+    mount.addEventListener('focusout', onFocusout);
     return () => {
       mount.removeEventListener('click', onClick);
       mount.removeEventListener('keydown', onKeydown);
+      mount.removeEventListener('change', onChange);
+      mount.removeEventListener('focusout', onFocusout);
     };
   }
 
@@ -207,16 +226,31 @@ export function renderContext(mount) {
     openAgentsForSession(currentId);
   }
 
+  // Claude sessions only: the other runtimes can't switch mid-session. Rebuilt only when the options
+  // change and never while focused, since a store tick rewriting an open <select> closes it.
+  let lastModelHtml = null;
+  function paintModelPicker(id) {
+    const slice = sessions.getSlice(id);
+    dom.modelField.hidden = slice?.agentRuntime !== 'claude';
+    if (dom.modelField.hidden || document.activeElement === dom.modelSelect) return;
+    const { models, loaded } = claudeModels.get();
+    const html = modelOptionsHtml(models, slice.modelChoice ?? null, { loaded });
+    if (html === lastModelHtml) return;
+    dom.modelSelect.innerHTML = html;
+    lastModelHtml = html;
+  }
+
   function paint() {
     const id = nav.get().selectionBySurface.sessions ?? null;
-    if (id !== currentId) { currentId = id; loadHideDoneFor(id); }
+    if (id !== currentId) { currentId = id; loadHideDoneFor(id); lastModelHtml = null; }
     if (!id) {
-      if (dom) { resetKeyedRows(dom.cards); resetKeyedRows(dom.todos); dom = null; }
+      if (dom) { resetKeyedRows(dom.cards); resetKeyedRows(dom.todos); dom = null; lastModelHtml = null; }
       mount.innerHTML = '';
       return;
     }
     if (!dom) buildSkeleton();
     dom.info.innerHTML = infoCardHtml(id, mcpServers);
+    paintModelPicker(id);
 
     const tasks = tasksFor(id, hideDone);
     dom.tasks.hidden = tasks.total === 0;
@@ -251,9 +285,11 @@ export function renderContext(mount) {
   const unsubSessions = sessions.subscribe(schedulePaint);
   const unsubSubagents = subagents.subscribe(schedulePaint);
   const unsubUsage = usage.subscribe(schedulePaint);
+  const unsubModels = claudeModels.subscribe(schedulePaint);
+  void claudeModels.load();
   return () => {
     if (paintRaf) cancelAnimationFrame(paintRaf);
     unwireHandlers();
-    unsubNav(); unsubSessions(); unsubSubagents(); unsubUsage();
+    unsubNav(); unsubSessions(); unsubSubagents(); unsubUsage(); unsubModels();
   };
 }

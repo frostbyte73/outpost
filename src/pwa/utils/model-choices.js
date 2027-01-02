@@ -1,3 +1,5 @@
+import { escapeHtml } from '../util.js';
+
 // The pickers' list until the daemon answers GET /api/runtimes/claude/models, and what stays
 // if it can't. All aliases: the CLI resolves them to the current version at every spawn, so
 // this list never goes stale.
@@ -26,4 +28,15 @@ export function modelChoices(models, saved, { loaded = false } = {}) {
     pinned.push(loaded ? { id: saved, label: `${saved} (unavailable)`, unavailable: true } : { id: saved, label: saved });
   }
   return { latest, pinned };
+}
+
+// The <option>s every model picker renders: Default (valued `defaultValue`), then Latest, then
+// Pinned versions. `selected` null or 'default' selects Default.
+export function modelOptionsHtml(models, selected, { loaded = false, defaultValue = '' } = {}) {
+  const current = selected === 'default' ? null : selected;
+  const { latest, pinned } = modelChoices(models, current, { loaded });
+  const opt = (c) => `<option value="${escapeHtml(c.id)}"${c.id === current ? ' selected' : ''}>${escapeHtml(c.label)}</option>`;
+  return `<option value="${escapeHtml(defaultValue)}"${current ? '' : ' selected'}>Default</option>`
+    + `<optgroup label="Latest">${latest.map(opt).join('')}</optgroup>`
+    + (pinned.length ? `<optgroup label="Pinned versions">${pinned.map(opt).join('')}</optgroup>` : '');
 }

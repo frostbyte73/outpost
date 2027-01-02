@@ -27,7 +27,7 @@ import { actions } from '../../state/actions.js';
 import { keymap } from '../../state/keymap.js';
 import { settings } from '../../state/settings.js';
 import { claudeModels } from '../../state/claude-models.js';
-import { modelChoices } from '../../utils/model-choices.js';
+import { modelOptionsHtml } from '../../utils/model-choices.js';
 import { startSession } from '../../session-launch.js';
 import { loadRuntimeOptions } from '../../net/sessions.js';
 import { apiFetch } from '../../net/backend.js';
@@ -186,13 +186,9 @@ function initialModelId() {
   return pref && pref !== 'default' ? pref : null;
 }
 
-function modelOptionsHtml() {
+function paletteModelOptions() {
   const { models, loaded } = claudeModels.get();
-  const { latest, pinned } = modelChoices(models, modelId, { loaded });
-  const opt = (c) => `<option value="${escapeHtml(c.id)}"${c.id === modelId ? ' selected' : ''}>${escapeHtml(c.label)}</option>`;
-  return `<option value=""${modelId ? '' : ' selected'}>Default</option>`
-    + `<optgroup label="Latest">${latest.map(opt).join('')}</optgroup>`
-    + (pinned.length ? `<optgroup label="Pinned versions">${pinned.map(opt).join('')}</optgroup>` : '');
+  return modelOptionsHtml(models, modelId, { loaded });
 }
 
 function renderModelSelect() {
@@ -201,7 +197,7 @@ function renderModelSelect() {
   const { models, loaded } = claudeModels.get();
   // A saved default the account no longer offers would fail at spawn; start on Default.
   if (loaded && modelId && !models.some((m) => m.value === modelId)) modelId = null;
-  sel.innerHTML = modelOptionsHtml();
+  sel.innerHTML = paletteModelOptions();
 }
 
 // Preselect-on-reopen (open question resolved yes, per plan D5): the empty-
@@ -493,7 +489,7 @@ function step2Html() {
         <div><span class="o-kbd">&#8679;&#8984;S</span>schedule</div>
       </div>
       <label class="o-field p-runtime"><span>Runtime</span><select class="o-select" id="p-runtime" disabled><option value="claude">Claude</option></select></label>
-      <label class="o-field p-model"><span>Model</span><select class="o-select" id="p-model">${modelOptionsHtml()}</select></label>
+      <label class="o-field p-model"><span>Model</span><select class="o-select" id="p-model">${paletteModelOptions()}</select></label>
       <div class="p-launch-row">
         <button type="button" class="p-launch-btn o-btn o-btn--primary" data-launch="session">Send</button>
         <button type="button" class="p-launch-btn o-btn o-btn--default" data-launch="track">Track</button>

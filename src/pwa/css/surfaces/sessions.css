@@ -109,6 +109,7 @@
 .rail-info-card .v { color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rail-info-card .v.mono { font-family: var(--font-mono); }
 .rail-mode { font-weight: 500; }
+.rail-model { margin-top: var(--gap-2); }
 .rail-mode-plan { color: var(--accent-2); }
 .rail-mode-accept-edits { color: var(--accent); }
 .rail-mode-bypass { color: var(--danger); }

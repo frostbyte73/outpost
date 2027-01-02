@@ -18,7 +18,7 @@ import { refreshSessions } from '../../app-bridge.js';
 import { openAddProjectSheet } from '../cwd-picker.js';
 import { settings, DEFAULT_EDITOR_COMMAND } from '../../state/settings.js';
 import { claudeModels } from '../../state/claude-models.js';
-import { modelChoices } from '../../utils/model-choices.js';
+import { modelOptionsHtml } from '../../utils/model-choices.js';
 import { sessions } from '../../state/sessions.js';
 import { usage } from '../../state/usage.js';
 import { grantsStore, mcpHasWarning, pendingHasWarning, claudeAuthHasWarning } from '../../state/grants.js';
@@ -213,11 +213,7 @@ function renderModelDefaults(mount) {
   function paintModel() {
     const current = settings.get().defaultModel;
     const { models, loaded, loading, error } = claudeModels.get();
-    const { latest, pinned } = modelChoices(models, current, { loaded });
-    const opt = (c) => `<option value="${escapeHtml(c.id)}"${c.id === current ? ' selected' : ''}>${escapeHtml(c.label)}</option>`;
-    modelSelect.innerHTML = `<option value="default"${current === 'default' ? ' selected' : ''}>Default</option>`
-      + `<optgroup label="Latest">${latest.map(opt).join('')}</optgroup>`
-      + (pinned.length ? `<optgroup label="Pinned versions">${pinned.map(opt).join('')}</optgroup>` : '');
+    modelSelect.innerHTML = modelOptionsHtml(models, current, { loaded, defaultValue: 'default' });
     refreshBtn.disabled = loading;
     refreshBtn.textContent = loading ? 'Refreshing…' : 'Refresh';
     modelStatus.hidden = !error;
