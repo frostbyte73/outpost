@@ -47,30 +47,159 @@ export interface ClauseWord {
   splat: boolean;
   // Holds unquoted glob or brace syntax, so the shell may turn it into other words
   globs: boolean;
+  // May yield a word starting with `-` that its text doesn't show: a leading glob, brace or `~`
+  dashable: boolean;
+  // May expand to no word at all, shifting the words after it
+  vanishes: boolean;
+  // May expand to more than one word
+  fanout: boolean;
+  // Brace expansion copies an expansion in the word into each alternative, where it may lead
+  braceExpands: boolean;
 }
 
+type Shape = Pick<ClauseWord, 'dashable' | 'vanishes' | 'fanout' | 'braceExpands'>;
+// One character of a word's text: quoted or escaped, or part of an expansion, it is no glob or brace syntax
+interface Mark { c: string; q: boolean; exp?: boolean }
+
 const EXPANSION_AT = /^(?:\$[A-Za-z_{(@*0-9!]|`)/;
-const SPLAT_AT = /^\$(?:[@*]|\{[@*]|\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[[@*]\]|[@*]))/;
+// `${!r}` is indirect, and `r` may name `a[@]`; `${!}` and `${!#}` are one word
+const SPLAT_AT = /^\$(?:[@*]|\{[@*]|\{!(?![}#])|\{[A-Za-z_][A-Za-z0-9_]*(?:\[[@*]\]|[@*]))/;
 // In double quotes `"$*"` and `"${a[*]}"` join into one word
-const QUOTED_SPLAT_AT = /^\$(?:@|\{@|\{!?[A-Za-z_][A-Za-z0-9_]*(?:\[@\]|@))/;
-export const GLOB_WORD = /[*?]|\[[^\]]*\]|\{[^{}]*(?:,|\.\.)[^{}]*\}/;
-// bash drops a backslash-newline before it expands, so `$\<newline>M` is `$M`
-const joinedAfterDollar = (s: string) => s.replace(/^\$(?:\\\n)+/, '$');
+const QUOTED_SPLAT_AT = /^\$(?:@|\{@|\{!(?![}#])|\{[A-Za-z_][A-Za-z0-9_]*(?:\[@\]|@))/;
+// Stops at a nested `$`, which marks its own span, so no character is scanned twice
+const EXPANSION_SPAN = /^\$\{[^}\s$]*\}?|^\$\(|^\$[A-Za-z_][A-Za-z0-9_]*|^\$.|^`/;
+
+// bash drops a backslash-newline before it expands (`${a\<newline>[@]}` is `${a[@]}`); built once per clause so tests stay linear
+function joinLines(body: string): { text: string; fromRaw: Int32Array; toRaw: Int32Array } {
+  const fromRaw = new Int32Array(body.length + 1);
+  const toRaw = new Int32Array(body.length + 1);
+  const parts: string[] = [];
+  let n = 0;
+  for (let j = 0; j < body.length;) {
+    fromRaw[j] = n;
+    if (body[j] === '\\' && body[j + 1] === '\n') { fromRaw[j + 1] = n; j += 2; continue; }
+    parts.push(body[j]!);
+    toRaw[n++] = j++;
+  }
+  fromRaw[body.length] = n;
+  toRaw[n] = body.length;
+  return { text: parts.join(''), fromRaw, toRaw };
+}
+
+const syntax = (m: Mark | undefined, c: string) => m !== undefined && !m.q && !m.exp && m.c === c;
+
+// A bracket set ends at the first unquoted `]` after its first member; anything unlistable (a range, class, negation or expansion) makes it loose
+function parseSet(marks: readonly Mark[], start: number): { end: number; mayDash: boolean; multi: boolean } | undefined {
+  let j = start + 1;
+  let loose = syntax(marks[j], '!') || syntax(marks[j], '^');
+  if (loose) j++;
+  const members = new Set<string>();
+  for (let first = true; j < marks.length; j++, first = false) {
+    const m = marks[j]!;
+    if (!first && syntax(m, ']')) return { end: j, mayDash: loose || members.has('-'), multi: loose || members.size > 1 };
+    if (m.exp || (syntax(m, '[') && /^[:.=]$/.test(marks[j + 1]?.c ?? '') && syntax(marks[j + 1], marks[j + 1]!.c))) loose = true;
+    else if (!first && syntax(m, '-') && j + 1 < marks.length && !syntax(marks[j + 1], ']')) loose = true;
+    else members.add(m.c);
+  }
+  return undefined;
+}
+
+// Each brace expansion's opening index → whether an alternative is empty; a comma-less brace counts when it holds `..`
+function braceExpansions(marks: readonly Mark[]): Map<number, boolean> {
+  const found = new Map<number, boolean>();
+  const open: { at: number; commas: number; empty: boolean; lastSep: number; dots: boolean }[] = [];
+  for (let j = 0; j < marks.length; j++) {
+    const m = marks[j]!;
+    if (m.q || m.exp) continue;
+    const top = open[open.length - 1];
+    if (m.c === '{') open.push({ at: j, commas: 0, empty: false, lastSep: j, dots: false });
+    else if (!top) continue;
+    else if (m.c === ',') {
+      if (j === top.lastSep + 1) top.empty = true;
+      top.commas++;
+      top.lastSep = j;
+    } else if (m.c === '.' && syntax(marks[j + 1], '.')) top.dots = true;
+    else if (m.c === '}') {
+      open.pop();
+      if (top.commas) found.set(top.at, top.empty || j === top.lastSep + 1);
+      else if (top.dots) found.set(top.at, false);
+    }
+  }
+  return found;
+}
+
+// Over-approximates: any leading brace counts as dashable, any glob may vanish under nullglob, and a stray `(` fails closed
+function wordShape(marks: readonly Mark[]): Shape {
+  const s: Shape = { dashable: false, vanishes: false, fanout: false, braceExpands: false };
+  const glob = (at: number) => { s.vanishes = true; s.fanout = true; if (at === 0) s.dashable = true; };
+  const braces = braceExpansions(marks);
+  const expands = marks.some((x) => x.exp);
+  // An unclosed set leaves no `]` to close a later one, so one miss ends the set search
+  let setsLeft = true;
+  for (let i = 0; i < marks.length; i++) {
+    const m = marks[i]!;
+    if (m.q || m.exp) continue;
+    if (m.c === '~' && i === 0) s.dashable = true;
+    else if (m.c === '*' || m.c === '?') glob(i);
+    // extglob's `+(…)`, `@(…)` and `!(…)`; `?(…)` and `*(…)` were globs already
+    else if (m.c === '(') glob(i > 0 && /^[+@!]$/.test(marks[i - 1]!.c) && syntax(marks[i - 1], marks[i - 1]!.c) ? i - 1 : i);
+    else if (m.c === '[' && setsLeft) {
+      const set = parseSet(marks, i);
+      if (!set) { setsLeft = false; continue; }
+      s.vanishes = true;
+      if (set.multi) s.fanout = true;
+      // bash brace-expands before it globs, so a brace may rewrite the set (`[{a]x,-]X}` yields `[-]X`)
+      if (i === 0 && (set.mayDash || marks.some((x) => syntax(x, '{')))) s.dashable = true;
+      i = set.end;
+    } else if (m.c === '{') {
+      const empty = braces.get(i);
+      if (empty === undefined) continue;
+      s.fanout = true;
+      if (i === 0) s.dashable = true;
+      if (empty) s.vanishes = true;
+      if (expands) s.braceExpands = true;
+    }
+  }
+  return paramBraceLeaks(marks) ? { dashable: true, vanishes: true, fanout: true, braceExpands: true } : s;
+}
+
+// A `}` left as syntax after an unquoted `${` may close that expansion, not a brace (`{${a:-${b}},-X}`): shape unknown
+function paramBraceLeaks(marks: readonly Mark[]): boolean {
+  let param = false;
+  for (let j = 0; j < marks.length; j++) {
+    const m = marks[j]!;
+    if (m.exp && !m.q && m.c === '$' && marks[j + 1]?.exp && marks[j + 1]!.c === '{') param = true;
+    else if (param && syntax(m, '}')) return true;
+  }
+  return false;
+}
+
+// A nested word has lost its quotes, so a `]` that was quoted may now end a set early
+export function shapeOfUnquoted(word: string): Shape {
+  const s = wordShape([...word].map((c) => ({ c, q: false, exp: c === '$' || c === '`' })));
+  return /[[\]]/.test(word) ? { ...s, vanishes: true, fanout: true, dashable: s.dashable || word.startsWith('[') } : s;
+}
+// Same matches as `\[[^\]]*\]` and `\{[^{}]*(?:,|\.\.)[^{}]*\}`, anchored so a run of unclosed `[` or `{,,,` isn't rescanned
+export const GLOB_WORD = /[*?]|\[[^\][]*\]|\{[^{},.]*(?:\.(?!\.)[^{},.]*)*(?:,|\.\.)[^{}]*\}/;
 
 export function clauseWords(clause: string, exact = false): ClauseWord[] {
   const body = stripLeadingAssignments(clause);
+  const joined = joinLines(body);
+  const joinedFrom = (raw: number) => joined.text.slice(joined.fromRaw[raw]);
   const words: ClauseWord[] = [];
   let cur = '';
   // The word's unquoted characters, with each quoted or escaped one masked, for spotting glob syntax
   let skel = '';
+  let marks: Mark[] = [];
   let started = false;
   const none = () => ({ lead: false, unquoted: false, expands: false, splat: false, globs: false });
   let flags = none();
   let i = 0;
-  const reset = () => { cur = ''; skel = ''; started = false; flags = none(); };
+  let expUntil = 0;
+  const reset = () => { cur = ''; skel = ''; marks = []; started = false; flags = none(); };
   const flush = () => {
     if (!started) return;
-    words.push({ text: cur, ...flags, globs: GLOB_WORD.test(skel) });
+    words.push({ text: cur, ...flags, globs: GLOB_WORD.test(skel), ...wordShape(marks) });
     reset();
   };
   // Drops a redirect, operator and target, from the words no program sees
@@ -93,10 +222,12 @@ export function clauseWords(clause: string, exact = false): ClauseWord[] {
       skipRedirect(/^(?:<<<|<<-|<<|<>|<&|<)/.exec(body.slice(i))![0].length);
       continue;
     }
-    if (c === '\\' && i + 1 < body.length) { cur += body[i + 1]; skel += '\0'; started = true; i += 2; continue; }
+    if (c === '\\' && i + 1 < body.length) { cur += body[i + 1]; skel += '\0'; marks.push({ c: body[i + 1]!, q: true }); started = true; i += 2; continue; }
     if (c === "'") {
       const e = body.indexOf("'", i + 1);
-      cur += e < 0 ? body.slice(i + 1) : body.slice(i + 1, e);
+      const quoted = e < 0 ? body.slice(i + 1) : body.slice(i + 1, e);
+      cur += quoted;
+      for (const q of quoted) marks.push({ c: q, q: true });
       skel += '\0';
       started = true; i = e < 0 ? body.length : e + 1; continue;
     }
@@ -104,29 +235,37 @@ export function clauseWords(clause: string, exact = false): ClauseWord[] {
       const end = skipDoubleQuoted(body, i);
       const inner = body.slice(i + 1, Math.max(i + 1, end - 1));
       skel += '\0';
+      // bash drops a backslash-newline, so an expansion after one still leads the word
+      const leadAt = /^(?:\\\n)*/.exec(inner)![0].length;
       for (let k = 0; k < inner.length; k++) {
         if (inner[k] === '\\') { k++; continue; }
-        const rest = joinedAfterDollar(inner.slice(k));
+        if (inner[k] !== '$' && inner[k] !== '`') continue;
+        const rest = joinedFrom(i + 1 + k);
         if (!EXPANSION_AT.test(rest)) continue;
         flags.expands = true;
-        // bash drops a backslash-newline, so an expansion after one still leads the word
-        if (cur === '' && /^(?:\\\n)*$/.test(inner.slice(0, k))) flags.lead = true;
+        marks.push({ c: '$', q: true, exp: true });
+        if (cur === '' && k === leadAt) flags.lead = true;
         if (QUOTED_SPLAT_AT.test(rest)) flags.splat = true;
       }
       // The shell drops a backslash in double quotes only before $ ` " \ or a newline; `exact` reads it that way
-      cur += exact ? inner.replace(/\\([$`"\\\n])/g, (_, c: string) => (c === '\n' ? '' : c)) : inner.replace(/\\(.)/g, '$1');
+      const text = exact ? inner.replace(/\\([$`"\\\n])/g, (_, c: string) => (c === '\n' ? '' : c)) : inner.replace(/\\(.)/g, '$1');
+      cur += text;
+      for (const q of text) marks.push({ c: q, q: true });
       started = true; i = end; continue;
     }
-    const ahead = joinedAfterDollar(body.slice(i));
+    const ahead = c === '$' || c === '`' ? joinedFrom(i) : '';
     if ((c === '$' || c === '`') && EXPANSION_AT.test(ahead)) {
       flags.unquoted = true;
       flags.expands = true;
       if (cur === '') flags.lead = true;
       if (SPLAT_AT.test(ahead)) flags.splat = true;
+      expUntil = joined.toRaw[joined.fromRaw[i]! + (EXPANSION_SPAN.exec(ahead)?.[0].length ?? 1)]!;
     } else if (c === '$' && /['"]/.test(ahead[1] ?? '')) {
       // The text keeps a `$` bash drops, so `--$'method'=DELETE` would not read as the option it is
       flags.lead = true;
+      expUntil = i + 1;
     }
+    marks.push({ c, q: false, exp: i < expUntil });
     cur += c; skel += c; started = true; i++;
   }
   flush();

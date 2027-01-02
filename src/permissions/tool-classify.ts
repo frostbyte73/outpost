@@ -4,7 +4,7 @@
 // reviewable by a human reading this file, not inferred at runtime.
 
 import { splitShellClauses } from './shell-split.js';
-import { GLOB_WORD, clauseArgv, clauseWords } from './shell-safety.js';
+import { GLOB_WORD, clauseArgv, clauseWords, shapeOfUnquoted } from './shell-safety.js';
 import { COMPUTED_WORD, FIND_EXEC, XARGS_OPERAND, hiddenExternal, leadingAssignments, type WordInfo, type WriteCheck } from './inline-code.js';
 import { COMMAND_WRAPPERS, FOREIGN_SHELLS, SHELLS, langOf } from './command-opts.js';
 import { canonicalToolName, isMcpTool, legacyMcpSpelling } from '../runtime/tools.js';
@@ -354,42 +354,80 @@ function guessedInfo(word: string): WordInfo {
     expands: /[$`]/.test(word),
     splat: /\$\{?!?[@*]|\[[@*]\]/.test(word) || word === XARGS_OPERAND,
     globs: GLOB_WORD.test(word),
+    ...shapeOfUnquoted(word),
   };
 }
 
-const NO_EXPANSION: WordInfo = { lead: false, unquoted: false, expands: false, splat: false, globs: false };
+const NO_EXPANSION: WordInfo = {
+  lead: false, unquoted: false, expands: false, splat: false, globs: false,
+  dashable: false, vanishes: false, fanout: false, braceExpands: false,
+};
 
 const GH_API_EXPANDS: ToolVerdict = { effect: 'external-write', reason: 'gh api argument may expand into an option' };
+const GH_API_REQUEST_OPT = /^(?:--(?:method|field|raw-field|input|header)(?:=|$)|-[ih]*[XfFH])/;
+const PLAIN_EXPANSION = /^\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})$/;
+const MAX_VANISHING = 3;
+
+function ghApiRequest(argv: string[], info?: readonly WordInfo[]): ToolVerdict {
+  return ghApiReadings(argv, argv.map((w, k) => info?.[k] ?? guessedInfo(w)));
+}
+
+// A word that may expand to nothing shifts every later word left (`-H {,} -H -XDELETE`)
+function ghApiReadings(argv: string[], infos: readonly WordInfo[]): ToolVerdict {
+  const vanishing = infos.map((_, k) => k).filter((k) => k >= 2 && infos[k]!.vanishes);
+  if (vanishing.length > MAX_VANISHING) return GH_API_EXPANDS;
+  return vanishing.reduce((worst, k) => {
+    const shifted = ghApiReadings(argv.filter((_, j) => j !== k), infos.filter((_, j) => j !== k));
+    return EFFECT_SEVERITY[shifted.effect] > EFFECT_SEVERITY[worst.effect] ? shifted : worst;
+  }, ghApiScan(argv, (k) => infos[k]!));
+}
+
+const loneCandidate = (text: string, w: WordInfo) => w.expands && !w.unquoted && PLAIN_EXPANSION.test(text);
+const shaky = (w: WordInfo) => w.splat || w.unquoted || w.fanout || w.lead;
+// A brace in an option word copies its `-` into every alternative (`-X{GET,DELETE}`)
+const optionFansOut = (text: string, w: WordInfo) => text.startsWith('-') && w.fanout;
 
 // pflag keeps the last method; gh POSTs fields or --input unless that method is GET, and always for graphql
-function ghApiRequest(argv: string[], info?: readonly WordInfo[]): ToolVerdict {
-  const at = (k: number): WordInfo => info?.[k] ?? guessedInfo(argv[k] ?? '');
+function ghApiScan(argv: string[], at: (k: number) => WordInfo): ToolVerdict {
   // A quoted value stays one word; an unquoted one may split into an option after it
-  const valueExpands = (k: number) => k < argv.length && (at(k).splat || at(k).unquoted);
+  const valueExpands = (k: number) =>
+    k < argv.length && (at(k).splat || at(k).unquoted || at(k).dashable || at(k).braceExpands || optionFansOut(argv[k]!, at(k))
+      // a glob after a leading expansion (`"$X"*`) may match a `-` name
+      || (at(k).lead && (at(k).fanout || at(k).vanishes)));
   let method: string | undefined;
   let sendsBody = false;
   let graphql = false;
   let endpointSeen = false;
+  let lone: number | undefined;
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i]!;
     if (a === '--') {
-      graphql ||= argv.slice(i + 1).includes('graphql');
+      graphql ||= argv.slice(i + 1).some((w, k) => {
+        const f = at(i + 1 + k);
+        return w === 'graphql' || f.lead || f.unquoted || f.splat || f.vanishes || f.fanout || f.braceExpands;
+      });
       break;
     }
-    if (at(i).splat || at(i).lead) return GH_API_EXPANDS;
+    // find fills a `{}` anywhere in a word (`{}DELETE` may become `-XDELETE`)
+    if (at(i).splat || at(i).dashable || at(i).braceExpands || optionFansOut(a, at(i)) || a.includes('{}')) return GH_API_EXPANDS;
+    if (at(i).lead) {
+      if (lone !== undefined || !loneCandidate(a, at(i))) return GH_API_EXPANDS;
+      lone = i;
+    }
     if (!a.startsWith('-') || a === '-') {
       // The endpoint keeps `repos/$R/pulls` a read, though a value of R holding spaces could still split it
       if (at(i).unquoted && endpointSeen) return GH_API_EXPANDS;
       endpointSeen = true;
-      graphql ||= a === 'graphql';
+      // A glob with no `/` may match a file named graphql
+      graphql ||= a === 'graphql' || ((at(i).vanishes || at(i).fanout) && !a.includes('/'));
       continue;
     }
     if (at(i).unquoted) return GH_API_EXPANDS;
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       const name = eq < 0 ? a : a.slice(0, eq);
-      // `--"$E"`, or find's and xargs -I's `--{}`, completes the name at run time, so it may be --method=DELETE
-      if (/[$`]/.test(name) || name.includes(XARGS_OPERAND) || name.includes('{}')) return GH_API_EXPANDS;
+      // `--"$E"`, find's and xargs -I's `--{}`, or a glob (`--[m]ethod`) completes the name at run time, so it may be --method=DELETE
+      if (/[$`[*?{]/.test(name) || name.includes(XARGS_OPERAND)) return GH_API_EXPANDS;
       const value = eq < 0 ? argv[i + 1] : a.slice(eq + 1);
       if (name === '--method') method = value;
       else if (GH_API_BODY_OPTS.has(name)) sendsBody = true;
@@ -402,8 +440,8 @@ function ghApiRequest(argv: string[], info?: readonly WordInfo[]): ToolVerdict {
     }
     for (let j = 1; j < a.length; j++) {
       const c = a[j]!;
-      // The letters an expansion supplies to a cluster (`-i"$X"`) are unknown until it runs
-      if (c === '$' || c === '`' || a.startsWith(XARGS_OPERAND, j) || a.startsWith('{}', j)) return GH_API_EXPANDS;
+      // The letters an expansion or glob supplies to a cluster (`-i"$X"`, `-[X]DELETE`) are unknown until it runs
+      if ('$`[*?{'.includes(c) || a.startsWith(XARGS_OPERAND, j)) return GH_API_EXPANDS;
       if (GH_API_BOOLEAN_LETTERS.includes(c)) {
         // pflag gives a boolean shorthand an attached `=value` (`-i=false`)
         if (a[j + 1] === '=') break;
@@ -423,10 +461,13 @@ function ghApiRequest(argv: string[], info?: readonly WordInfo[]): ToolVerdict {
       break;
     }
   }
+  // Beside it only `-` options, so whatever the expansion becomes, no word is left to be the endpoint (a bare valued option takes another option)
+  if (lone !== undefined && argv.slice(2).some((w, k) => k + 2 !== lone
+    && (!w.startsWith('-') || w === '-' || w === '--' || GH_API_REQUEST_OPT.test(w) || shaky(at(k + 2))))) return GH_API_EXPANDS;
   const isGet = method?.toUpperCase() === 'GET';
   if (method !== undefined && !isGet) return { effect: 'external-write', reason: `gh api names the ${method} method` };
   if (sendsBody && (!isGet || graphql)) return { effect: 'external-write', reason: 'gh api sends fields or --input as a POST' };
-  return { effect: 'read', reason: 'gh api defaults to GET' };
+  return { effect: 'read', reason: lone === undefined ? 'gh api defaults to GET' : 'gh api with a lone quoted endpoint defaults to GET' };
 }
 
 const CURL_WRITE_FLAGS_RE =

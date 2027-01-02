@@ -549,6 +549,44 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
       'find drop -maxdepth 0 -exec git stash $X {} \\;',
       'find set-url -maxdepth 0 -exec env -S \'git "remote"\' {} origin https://e.invalid \\;',
       'gh \'\' "--$X" pr merge',
+      `r='a[@]'; gh api "\${!r}"`,
+      'gh api repos/o/r [a\\]-]XDELETE',
+      'gh api repos/o/r -H {,} -H -XDELETE',
+      'M=-XDELETE; gh api repos/o/r -H x {"$M",}',
+      `r='a[@]'; gh api repos/\${!r}/pulls`,
+      `r='a[@]'; gh api "repos/\${!r}"`,
+      'gh api "$U" -H x',
+      'gh api "$U" repos/o/r',
+      'gh api "$U" --jq [ab]',
+      'shopt -s nullglob; gh api "$U" --jq .[x] --hostname h',
+      'OLDPWD=-XDELETE; gh api repos/o/r ~-',
+      'U=--input; gh api "$U" --jq repos/o/r/issues',
+      'U=--input; find . -maxdepth 0 -exec gh api "$U" --jq repos/o/r/issues \\;',
+      `gh api "$URL" --jq '.x' --paginate`,
+      'gh api "$URL" --jq {a:.b[0]}',
+      'gh api repos/o/r/issues/1${a[@]}',
+      'gh api "${a\\\n[@]}"',
+      'gh api "${\\\n@}"',
+      'git -C "${!d}" status',
+      'gh api repos/o/r/issues/1 -q -X{GET,DELETE}',
+      'gh api repos/o/r/issues/1 --{paginate,method=DELETE}',
+      'gh api repos/o/r/issues/1 --method{,}=DELETE',
+      'gh api -XGET repos/o/r/issues/1 -i{,XDELETE}',
+      'gh api repos/o/r/issues/1 [[.hyphen.]]XDELETE',
+      'gh api "$U" --[m]ethod=DELETE',
+      'gh api repos/o/r --[i]nput=f',
+      'gh api -XGET repos/o/r -[X]DELETE',
+      'gh api repos/o/r/git/refs/heads/x --jq "$X"*',
+      'gh api repos/o/r/git/refs/heads/main -q [{a]x,-]XDELETE}',
+      'gh api -XGET -f query=x gr[a]phql',
+      `gh api repos/o/r --jq "\${${'A'.repeat(600)}[@]}"`,
+      `gh api repos/o/r/"\${${'A'.repeat(600)}[@]}"`,
+      `gh api repos/\${${'A'.repeat(600)}[@]}`,
+      `git -C "\${${'A'.repeat(600)}[@]}" status`,
+      'find -f -X -maxdepth 0 -exec gh api {}DELETE repos/o/r \\;',
+      'gh api {${a:-${b}},-XDELETE}',
+      'gh api {${a:-repos/o/r$b},-XDELETE}',
+      'gh api -X GET -f query=x -- {graphql,}',
     ]) {
       expect(bashEffectOf(cmd), cmd).toBe('external-write');
     }
@@ -671,6 +709,14 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
       ['find . -exec git --git-dir={} log -1 \\;', 'unknown'],
       ['find . -exec git -C{} status \\;', 'unknown'],
       ['gh api "repos/$R/pulls"', 'read'],
+      ['gh api "$URL"', 'read'],
+      ['gh api "$URL" --jq=.x --paginate', 'read'],
+      ['gh api "$URL" -q.full_name', 'read'],
+      ['gh api repos/o/r --jq []', 'read'],
+      ['gh api repos/o/r --jq {a:.b[0]}', 'read'],
+      ['gh api repos/o/r --jq .[0] --paginate', 'read'],
+      ['gh api repos/o/$\\\n{x,y}', 'read'],
+      ['gh api repos/o/r/commits?per_page=1 -X GET -f sha=main', 'read'],
       ["find . -name '*.tmp' -exec git stash -- {} +", 'unknown'],
       ['find . -exec git stash -q {} \\;', 'unknown'],
       ['find . -exec gh pr --repo {} list \\;', 'unknown'],
@@ -735,6 +781,20 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
       ["gh api repos/o/r --jq '.[] | select(.n<3)'", 'read'],
     ];
     for (const [cmd, effect] of cases) expect(bashEffectOf(cmd), cmd).toBe(effect);
+  });
+
+  // The gate classifies synchronously on the daemon's event loop, so a quadratic word scan stalls it
+  it('classifies adversarial brace, set, expansion and line-join runs in linear time', () => {
+    for (const cmd of [
+      `gh api x ${'{'.repeat(100_000)}`,
+      `gh api x ${'{a,b}'.repeat(20_000)}`,
+      `gh api x ${'['.repeat(100_000)}`,
+      `gh api x ${'${'.repeat(50_000)}`,
+      `gh api x "${'$a'.repeat(50_000)}"`,
+      `gh api x $${'\\\n'.repeat(100_000)}X`,
+      `gh api x {${','.repeat(50_000)}`,
+      `gh api x [a] [b] [c] {${','.repeat(20_000)}`,
+    ]) bashEffectOf(cmd);
   });
 
   it('fails closed past the depth cap', () => {
