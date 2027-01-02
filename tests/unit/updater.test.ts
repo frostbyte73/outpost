@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Updater, isSupervised, type UpdaterDeps } from '../../src/update/updater.js';
+import { Updater, isSupervised, readHostVersion, type UpdaterDeps } from '../../src/update/updater.js';
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim();
@@ -140,6 +140,70 @@ describe('Updater', () => {
     const s = await make().updater.check();
     expect(s.error).toMatch(/check failed/);
     expect(s.phase).toBe('idle');
+  });
+});
+
+describe('Updater sync and host bumps', () => {
+  const protocol = (v: string) => `export const PROTOCOL = 3;\nexport const HOST_VERSION = '${v}';\n`;
+  function withHostVersion(v: string): void {
+    mkdirSync(join(upstream, 'src', 'host'), { recursive: true });
+    commit(upstream, 'src/host/protocol.ts', protocol(v), `host ${v}`);
+    git(upstream, 'push', '-q', 'origin', 'main');
+  }
+
+  it('sync applies when behind even with auto off', async () => {
+    commit(upstream, 'a.txt', '2', 'second');
+    git(upstream, 'push', '-q', 'origin', 'main');
+    const { updater, deps } = make();
+    const s = await updater.sync();
+    expect(s.phase).toBe('restart-pending');
+    expect(s.behind).toBe(0);
+    expect(deps.restart).toHaveBeenCalledTimes(1);
+  });
+
+  it('sync does nothing when the checkout is ahead', async () => {
+    commit(install, 'a.txt', 'local', 'local only');
+    const { updater, deps } = make();
+    const s = await updater.sync();
+    expect(s.phase).toBe('idle');
+    expect(s.blocked).toMatch(/aren't on origin/);
+    expect(deps.restart).not.toHaveBeenCalled();
+  });
+
+  it('start reports the running commit before any fetch', async () => {
+    commit(upstream, 'a.txt', '2', 'second');
+    git(upstream, 'push', '-q', 'origin', 'main');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] });
+    const { updater } = make();
+    updater.start();
+    await updater.ready;
+    const s = updater.status();
+    expect(s.current).toBe(git(install, 'rev-parse', '--short', 'HEAD'));
+    expect(s.behind).toBe(0);
+    expect(s.checkedAt).toBeNull();
+    updater.stop();
+  });
+
+  it('flags a host bump after pulling a new HOST_VERSION', async () => {
+    withHostVersion('4');
+    git(install, 'pull', '-q');
+    withHostVersion('5');
+    git(install, 'fetch', '-q');
+    for (const [attached, calls] of [['4', 1], ['5', 0], [undefined, 0]] as const) {
+      git(install, 'reset', '-q', '--hard', 'HEAD@{upstream}~1');
+      const onHostBump = vi.fn();
+      const { updater } = make({ attachedHostVersion: () => attached, onHostBump });
+      await updater.sync();
+      expect(onHostBump).toHaveBeenCalledTimes(calls);
+    }
+    expect(readHostVersion(install)).toBe('5');
+  });
+
+  it('reports a pending host restart', () => {
+    const s = make({ hostPending: () => ({ waitingOn: 2 }) }).updater.status();
+    expect(s.hostUpdatePending).toBe(true);
+    expect(s.waitingOn).toBe(2);
+    expect(make().updater.status().hostUpdatePending).toBe(false);
   });
 });
 

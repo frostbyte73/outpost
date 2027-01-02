@@ -16,6 +16,7 @@ export function registerUpdateRoutes(server: Server, deps: UpdateRoutesDeps): vo
 
   server.route('GET', '/api/update', async (_req, res) => send(res, updater.status()));
   server.route('POST', '/api/update/check', async (_req, res) => send(res, await updater.check()));
+  server.route('POST', '/api/update/sync', async (_req, res) => send(res, await updater.sync()));
   server.route('POST', '/api/update/apply', async (_req, res) => send(res, await updater.apply()));
 
   server.route('PUT', '/api/update/auto', async (req, res) => {

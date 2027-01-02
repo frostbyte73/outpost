@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { dirname } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileP = promisify(execFile);
@@ -26,9 +27,11 @@ export interface UpdateStatus {
   // False under `npm start`: nothing would bring the daemon back, so it pulls but never exits.
   supervised: boolean;
   autoUpdate: boolean;
+  // The pulled code needs a newer session host: the queue is paused until it restarts.
+  hostUpdatePending: boolean;
 }
 
-type CoreStatus = Omit<UpdateStatus, 'waitingOn' | 'supervised' | 'autoUpdate'>;
+type CoreStatus = Omit<UpdateStatus, 'waitingOn' | 'supervised' | 'autoUpdate' | 'hostUpdatePending'>;
 
 export interface UpdaterDeps {
   repoDir: string;
@@ -39,6 +42,20 @@ export interface UpdaterDeps {
   restart: () => void;
   onChange: (s: UpdateStatus) => void;
   installDeps?: (repoDir: string) => Promise<void>;
+  // The attached session host's version, undefined when none is attached.
+  attachedHostVersion?: () => string | undefined;
+  onHostBump?: () => void;
+  hostPending?: () => { waitingOn: number } | null;
+}
+
+// Read from disk rather than imported: after a pull the running module still holds the old value.
+export function readHostVersion(repoDir: string): string | null {
+  try {
+    const src = readFileSync(join(repoDir, 'src', 'host', 'protocol.ts'), 'utf8');
+    return /export const HOST_VERSION = '([^']+)'/.exec(src)?.[1] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 // Whether an exit is a restart (KeepAlive / Restart=always); an inherited $OUTPOST_API_URL means a nested dev daemon
@@ -55,10 +72,13 @@ export class Updater {
   };
   private timers: NodeJS.Timeout[] = [];
   private idleTimer: NodeJS.Timeout | null = null;
+  ready: Promise<void> = Promise.resolve();
 
   constructor(private readonly deps: UpdaterDeps) {}
 
   start(): void {
+    // So a peer PWA can compare commits right after a restart, without waiting on the first fetch.
+    this.ready = this.git('rev-parse', '--short', 'HEAD').then((current) => this.set({ current }), () => {});
     this.timers.push(setTimeout(() => void this.check(), FIRST_CHECK_DELAY_MS).unref());
     this.timers.push(setInterval(() => void this.check(), CHECK_INTERVAL_MS).unref());
   }
@@ -70,12 +90,25 @@ export class Updater {
   }
 
   status(): UpdateStatus {
+    const host = this.deps.hostPending?.() ?? null;
     return {
       ...this.s,
-      waitingOn: this.s.phase === 'restart-pending' ? this.deps.busyCount() : 0,
+      waitingOn: host ? host.waitingOn : this.s.phase === 'restart-pending' ? this.deps.busyCount() : 0,
       supervised: this.deps.supervised,
       autoUpdate: this.deps.getAuto(),
+      hostUpdatePending: !!host,
     };
+  }
+
+  notify(): void {
+    this.emit();
+  }
+
+  // A peer outpost is on a different commit: the user asked for it, so the auto setting doesn't apply.
+  async sync(): Promise<UpdateStatus> {
+    await this.check();
+    if (this.canApply()) return this.apply();
+    return this.status();
   }
 
   async check(): Promise<UpdateStatus> {
@@ -117,6 +150,9 @@ export class Updater {
       if (changed) await (this.deps.installDeps ?? npmCi)(this.deps.repoDir);
       const current = await this.git('rev-parse', '--short', 'HEAD');
       this.set({ phase: 'restart-pending', current, behind: 0, error: null });
+      const attached = this.deps.attachedHostVersion?.();
+      const pulled = readHostVersion(this.deps.repoDir);
+      if (attached !== undefined && pulled !== null && pulled !== attached) this.deps.onHostBump?.();
     } catch (e) {
       this.set({ phase: prev, error: `update failed: ${(e as Error).message}` });
       return this.status();
