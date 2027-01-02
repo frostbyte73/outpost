@@ -597,6 +597,8 @@ interface Reading {
   // A backslash the shell keeps in double quotes was dropped on the way here, so an unsplittable script may be that misreading
   loose: boolean;
   code: boolean;
+  // The exact reading of a clause holding `\` and `"`, where a literal's backslashes reach the language, which reads its own escapes
+  decodes?: true;
 }
 
 function classifyClause(text: string, depth: number, loose: boolean): ToolVerdict {
@@ -608,9 +610,9 @@ function classifyClause(text: string, depth: number, loose: boolean): ToolVerdic
   const base = EFFECT_SEVERITY[dequoted.effect] > EFFECT_SEVERITY[raw.effect] ? dequoted : raw;
   const assigned = SHELL_LEADING_ASSIGNMENT.test(text);
   if (!text.includes('\\') || !text.includes('"')) return escalate(base, clauseArgv(text), depth, assigned, { loose, code: true }, info);
-  // Inline code is scanned on the loose reading only: the exact one keeps escapes like `\n` the code scan reads as computed
+  // Inline code is scanned on both readings: the loose one drops the backslash of a `\x67` the interpreter decodes
   const looseVerdict = escalate(base, clauseArgv(text), depth, assigned, { loose: true, code: true }, info);
-  const exact = escalate(base, words, depth, assigned, { loose, code: false }, info);
+  const exact = escalate(base, words, depth, assigned, { loose, code: true, decodes: true }, info);
   let worst = EFFECT_SEVERITY[exact.effect] > EFFECT_SEVERITY[looseVerdict.effect] ? exact : looseVerdict;
   // bash drops a backslash-newline inside double quotes, which the loose reading keeps
   if (text.includes('\\\n')) {
@@ -688,13 +690,14 @@ function writeCheckAt(depth: number, read: Reading, outer: string[], outerInfo?:
   };
   return {
     command: (script) => reason(classifyBashCommand(script, depth + 1, read.loose)),
-    argv: (argv, at) => check(depth + 1, { loose: read.loose, code: true }, argv,
+    argv: (argv, at) => check(depth + 1, { loose: read.loose, code: true, decodes: read.decodes }, argv,
       at === 'literal' ? literalInfo(argv) : at === undefined ? undefined : execInfo(argv, at)),
     // A wrapper or assignment peel leaves a tail of the same words, whose quoting is still known; anything else is guessed
     peeled: (argv, replacedTail) =>
       check(depth, read, argv, replacedTail ? replacedInfo(argv) : sliceInfo(argv, outer.length - argv.length) ?? appendedInfo(argv)),
     word: (k) => outerInfo?.[k] ?? guessedInfo(outer[k] ?? ''),
     code: read.code,
+    decodes: read.decodes,
   };
 }
 

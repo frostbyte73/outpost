@@ -637,6 +637,44 @@ s=f"{d["#"]}"; type(p)._execute_child=lambda *a, **k: o(*a[:10], True, *a[11:], 
       'gh api {${a:-${b}},-XDELETE}',
       'gh api {${a:-repos/o/r$b},-XDELETE}',
       'gh api -X GET -f query=x -- {graphql,}',
+      `python3 -c 'import subprocess
+def f(): subprocess.run(["true; gh pr merge 1"], timeout=3)
+p=subprocess.Popen(["true"]); o=p._execute_child
+def g(s,a,b,c,d,e,h,i,j,k,l,m,n,q,r,t,u,v,w): return o(s,a,b,c,d,e,h,i,j,k,True,m,n,q,r,t,u,v,w)
+type(p)._execute_child = g; f()'`,
+      `python3 -c 'import subprocess
+def f(): subprocess.run(["true; gh pr merge 1"], shell=False)
+f.__code__ = f.__code__.replace(co_consts=tuple(True if c is False else c for c in f.__code__.co_consts)); f()'`,
+      `python3 -c 'import subprocess; subprocess.__getattribute__("getoutput")("gh pr merge 1")'`,
+      `python3 -c 'import subprocess; subprocess.__setattr__("run", lambda *a, **k: None)'`,
+      `python3 -c 'import os
+c=(lambda: 0).__code__
+def f(): os.getcwd()
+for f.__code__ in [c]: f()'`,
+      `python3 -c 'import webbrowser; getattr(webbrowser, "subprocess").getoutput("gh pr merge 1")'`,
+      `python3 -c 'import os
+c=(lambda: 0).__code__
+def f(): os.getcwd()
+(f.__code__) = c; f()'`,
+      `python3 -c 'import os
+c=(lambda: 0).__code__
+def f(): os.getcwd()
+f.__code__, _ = c, 0; f()'`,
+      `python3 -c 'import os
+c=(lambda: 0).__code__
+def f(): os.getcwd()
+f.__code__: object = c; f()'`,
+      `python3 -c 'import os
+c=(lambda: 0).__code__
+def f(): os.getcwd()
+for f.__code__, _ in [(c, 0)]: f()'`,
+      `python3 -c 'import os, contextlib
+c=(lambda: 0).__code__
+def f(): os.getcwd()
+with contextlib.nullcontext(c) as f.__code__: f()'`,
+      `find . -maxdepth 0 -exec perl -e "system(\\"\\o{147}h pr merge 1\\")" \\;`,
+      `perl -e "system(\\"\\FGH pr merge 1\\")"`,
+      `node -e "require('child_process').execSync('\\u0067h pr merge 1')"`,
     ]) {
       expect(bashEffectOf(cmd), cmd).toBe('external-write');
     }
@@ -662,6 +700,8 @@ s=f"{d["#"]}"; type(p)._execute_child=lambda *a, **k: o(*a[:10], True, *a[11:], 
       ['bash --version', 'interpreter'],
       ['node -v', 'interpreter'],
       [`node -e "//child_process\n${'[+'.repeat(1500)}"`, 'interpreter'],
+      [`python3 -c 'import os\n${'x.__code__,:::::::::'.repeat(200)}'`, 'interpreter'],
+      [`python3 -c 'import os;for${' '.repeat(1360)}${'.__code__'.repeat(300)}'`, 'interpreter'],
       ['env FOO=1 jq . f', 'unknown'],
       ['xargs grep -n x', 'unknown'],
       ['sudo -u me ls', 'unknown'],
@@ -796,6 +836,26 @@ s=f"{d["#"]}"; type(p)._execute_child=lambda *a, **k: o(*a[:10], True, *a[11:], 
       [`python3 -c "import os; print(os.getcwd().__class__.__name__)"`, 'interpreter'],
       [`python3 -c "import subprocess; print(subprocess.run(['git','status']).__class__)"`, 'interpreter'],
       [`python3 -c "import os; import types; c=types.SimpleNamespace(); setattr(c, 'x', os.getcwd()); print(c.x)"`, 'interpreter'],
+      [`python3 -c 'import os; print(f"{os.getpid():#x}")  # see notes.os'`, 'interpreter'],
+      [`python3 -c "print('Can\\'t find build.os')"`, 'interpreter'],
+      [`python3 -c 'import json; c=json.load(open("ci.json")); print(c["os"], getattr(c, "keys")())'`, 'interpreter'],
+      [`python3 -c "import subprocess; print(subprocess.check_output(['git','grep','-nE','\\d+']))"`, 'interpreter'],
+      [`python3 -c 'import os, json; print(json.dumps.__code__, os.getcwd())'`, 'interpreter'],
+      [`python3 -c 'import os; cache={}; cache[os.path.join.__code__] = 1; print(cache)'`, 'interpreter'],
+      [`python3 -c 'import os
+f=os.getcwd
+if f.__code__: x = 1
+print({f.__code__: 1}, end="")  # same as f.__code__
+# look for f.__code__ in callers
+print("store it as __code__")'`, 'interpreter'],
+      [`python3 -c 'import os; fs=[os.getcwd]; seen=set(); print([f for f in fs if f.__code__ in seen])'`, 'interpreter'],
+      [`python3 -c 'import os; print({f.__code__: 1 for f in [os.getcwd] if f != os.getpid})'`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['python3','-c','import os; os.system(\\"grep \\d x\\")'])"`, 'interpreter'],
+      [`ruby -e "system('ls | grep \\.md')"`, 'interpreter'],
+      [`perl -e "system(\\"ls | grep \\.md\\")"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['git', 'log', '--format=%an\\t%s'])"`, 'interpreter'],
+      [`node -e "require('child_process').execSync('ls | grep \\.md')"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['grep', '-E', r'\\d+', 'f.txt'])"`, 'interpreter'],
     ];
     for (const [cmd, effect] of cases) expect(bashEffectOf(cmd), cmd).toBe(effect);
   });

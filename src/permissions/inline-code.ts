@@ -19,6 +19,8 @@ export interface WriteCheck {
   word(k: number): WordInfo;
   // False when inline interpreter code is left to another reading of the same clause
   code: boolean;
+  // The exact reading of a clause holding `\` and `"`, where the language reads a literal's escapes itself
+  decodes?: boolean;
 }
 
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -510,9 +512,19 @@ const UNFOLLOWED: Record<Lang, RegExp[]> = {
 };
 const PROCESS_MODULE = /\b(os|subprocess|pty|posix)\b/;
 // With a process module imported, a lookup by name can reach any of its functions under any alias
-const DYNAMIC_LOOKUP = /\b(getattr|vars|globals|locals|attrgetter|methodcaller)\s*\(|__dict__|__builtins__/;
+const DYNAMIC_LOOKUP = /\b(getattr|vars|globals|locals|attrgetter|methodcaller)\s*\(|__dict__|__builtins__|\.\s*__(getattribute|getattr|setattr|delattr)__\b/;
 // With a process module imported, a rebound function gives a later call options its own text doesn't show
 const REBOUND = /__(kw)?defaults__|__class__\s*(\.\s*\w+\s*)?=(?!=)|\.__init__\s*=(?!=)|\btype\s*\(\s*subprocess\./;
+// A swapped _execute_child or function body changes what a call runs with no option showing it
+const START = /(?:^|[;\r\n])/.source;
+const REBOUND_ATTR = new RegExp([
+  /\b_execute_child\b|['"]__code__['"]/.source,
+  `${START}[ \\t([]*[\\w.]*\\.__code__\\b[ \\t)\\]]*(?:,[^=\\r\\n;:]*|:[^=\\r\\n;]*)?(?<![!<>=])=(?!=)`,
+  `${START}[ \\t]*for[ \\t]+(?!\\bin\\b)[\\w,()[\\]*](?:(?!\\bin\\b)[\\w \\t,()[\\]*])*\\.__code__\\b(?:(?!\\bin\\b)[\\w \\t.,()[\\]*])*\\bin\\b`,
+  `${START}[ \\t]*(?:async[ \\t]+)?with\\b[^\\r\\n;#:]*\\bas[ \\t]+[\\w(\\[*](?:(?!\\bas\\b)[\\w \\t,()[\\]*])*\\.__code__\\b`,
+].join('|'));
+// A process module fetched from another by name (`getattr(webbrowser, "subprocess")`, `vars(m)["os"]`)
+const NAMED_LOOKUP = /(getattr\s*\([^,()]*,|__getattribute__\s*\(|attrgetter\s*\(|(__dict__|\bvars\s*\([^()]*\)|\bglobals\s*\(\s*\))\s*\[)\s*['"](subprocess|os|posix|pty)['"]/;
 // child_process functions renamed on the way in (`{execSync: run}`, `{spawn as s}`, `cp['exec' + 'Sync']`)
 // Neither bracket run crosses a `[`, so an unclosed `[+[+[+…` can't make it backtrack
 const NODE_RENAMED = /\b(exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)\s*(:|\bas\b)|[\w)\]]\s*\[\s*['"`][^\][]*\]|\[[^\][+]*\+[^\][]*\]/;
@@ -571,7 +583,8 @@ function scanCode(code: string, lang: CodeLang, check: WriteCheck, literal = fal
     // Tested one statement at a time, so no pattern spans the whole code
     const imports = joined.split(/[\r\n;]/).filter((s) => /\bimport\b/.test(s) && PROCESS_MODULE.test(s));
     if (imports.some((s) => /\bas\b/.test(s))) return 'python code importing a process module under another name';
-    if (imports.length && DYNAMIC_LOOKUP.test(joined)) return 'python code looking up a process API by name';
+    if ((imports.length && DYNAMIC_LOOKUP.test(joined)) || texts.some((t) => NAMED_LOOKUP.test(t))) return 'python code looking up a process API by name';
+    if (imports.length && texts.some((t) => REBOUND_ATTR.test(t))) return 'python code rebinding a process function';
     // Only subprocess has a function whose options a rebinding can change; `os` alone is mostly paths
     if (imports.some((s) => /\bsubprocess\b/.test(s)) && (texts.some((t) => REBOUND.test(t)) || /\bsetattr\s*\(/.test(joined))) {
       return 'python code rebinding a process function';
@@ -624,7 +637,7 @@ function sinkExternal(
 ): string | undefined {
   const { form } = sink;
   const lit = literal ? 'literal' as const : undefined;
-  const first = readArg(code, at, lang);
+  const first = readArg(code, at, lang, check.decodes);
   if (!first) return `${lang} ${call.trim()} with a computed command`;
   const isEval = /\beval\b/.test(call) || (lang === 'python' && /^exec\b/.test(call));
   if (isEval) return first.kind === 'string' ? scanCode(first.value[0]!, lang, check, literal) : `${lang} eval of a computed value`;
@@ -649,7 +662,7 @@ function sinkExternal(
   };
   if (form === 'shell') return first.kind === 'string' ? check.command(first.value[0]!) : list(first.value);
   if (first.kind === 'list') return list(first.value);
-  const second = code[skipWs(code, first.end)] === ',' ? readArg(code, skipWs(code, first.end) + 1, lang) : undefined;
+  const second = code[skipWs(code, first.end)] === ',' ? readArg(code, skipWs(code, first.end) + 1, lang, check.decodes) : undefined;
   if (code[skipWs(code, first.end)] === ',' && (!second || second.kind !== 'list')) return `${lang} ${call.trim()} with computed arguments`;
   return list([first.value[0]!, ...(second ? second.value.slice(lang === 'python' ? 1 : 0) : [])]);
 }
@@ -758,7 +771,7 @@ function listFormExternal(code: string, first: Arg, lang: CodeLang, call: string
   const args = [first];
   let end = skipWs(code, first.end);
   while (code[end] === ',' && !(lang === 'ruby' && OPTIONS_ARG.test(code.slice(end + 1, end + 200)))) {
-    const next = readArg(code, end + 1, lang);
+    const next = readArg(code, end + 1, lang, check.decodes);
     if (!next) return `${lang} ${call.trim()} with computed arguments`;
     args.push(next);
     end = skipWs(code, next.end);
@@ -771,14 +784,14 @@ function listFormExternal(code: string, first: Arg, lang: CodeLang, call: string
 interface Arg { kind: 'string' | 'list'; value: string[]; end: number }
 
 // A call's argument when spelled out whole (a literal or a list of them); a variable, `+` or format is undefined
-function readArg(code: string, at: number, lang: CodeLang): Arg | undefined {
+function readArg(code: string, at: number, lang: CodeLang, decodes = false): Arg | undefined {
   let i = skipWs(code, at);
   let arg: Arg | undefined;
   if (code[i] === '[') {
     const value: string[] = [];
     i = skipWs(code, i + 1);
     while (code[i] !== ']') {
-      const lit = readLiteral(code, i, lang);
+      const lit = readLiteral(code, i, lang, decodes);
       if (!lit) return undefined;
       value.push(lit.value);
       i = skipWs(code, lit.end);
@@ -787,7 +800,7 @@ function readArg(code: string, at: number, lang: CodeLang): Arg | undefined {
     }
     arg = { kind: 'list', value, end: i + 1 };
   } else {
-    const lit = readLiteral(code, i, lang);
+    const lit = readLiteral(code, i, lang, decodes);
     if (!lit) return undefined;
     arg = { kind: 'string', value: [lit.value], end: lit.end };
   }
@@ -800,8 +813,17 @@ function skipWs(code: string, i: number): number {
   return i;
 }
 
+// The escapes python, JS, ruby and perl double-quoted strings all read the same way
+const ESCAPED: Record<string, string> = { n: '\n', t: '\t', r: '\r' };
+// Every escape python decodes; after any other character (`\d`) it keeps the backslash
+const PYTHON_ESCAPES = '\\\'"abfnrtvxNuU01234567\n\r';
+// Every escape JS decodes to something else; after any other character (`\.`) it drops the backslash
+const NODE_ESCAPES = '\\\'"`bfvxu0123456789\n\r  ';
+// Ruby and perl read escapes before many letters and digits (perl `\o{…}`, `\F`), so only punctuation drops its backslash
+const RUBY_PERL_KEPT = /[\w\\'"`\n\r]/;
+
 // A plain string literal; f-strings, interpolated templates, Ruby/Perl interpolation and escapes like \x67 are not plain
-function readLiteral(code: string, i: number, lang: CodeLang): { value: string; end: number } | undefined {
+function readLiteral(code: string, i: number, lang: CodeLang, decodes = false): { value: string; end: number } | undefined {
   let j = i;
   while (/[rbuRBU]/.test(code[j] ?? '')) j++;
   if (/[fF]/.test(code[j] ?? '')) return undefined;
@@ -815,6 +837,18 @@ function readLiteral(code: string, i: number, lang: CodeLang): { value: string; 
   let value = '';
   while (k < code.length && !code.startsWith(close, k)) {
     if (code[k] === '\\' && k + 1 < code.length) {
+      const next = code[k + 1]!;
+      // A raw or single-quoted string keeps most backslashes; any other escape decodes only where the language's reading is certain
+      const decoded = !decodes ? undefined
+        : verbatim ? (lang === 'python' ? `\\${next}` : lang === 'node' ? undefined : "\\'".includes(next) ? next : `\\${next}`)
+        : ESCAPED[next] ?? (lang === 'python' && !PYTHON_ESCAPES.includes(next) ? `\\${next}`
+          : lang === 'node' && !NODE_ESCAPES.includes(next) ? next
+          : (lang === 'ruby' || lang === 'perl') && !RUBY_PERL_KEPT.test(next) ? next : undefined);
+      if (decoded !== undefined) {
+        value += decoded;
+        k += 2;
+        continue;
+      }
       // Python keeps the backslash before a backtick, so the shell sees `\`` and the substitution is still live
       const escapes = lang === 'python' ? `\\'"` : `\\'"\``;
       if (verbatim || !escapes.includes(code[k + 1]!)) return undefined;
