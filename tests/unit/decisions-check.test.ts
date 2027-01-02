@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { checkDecisions, type Checked, type Resolve } from '../../src/decisions/check.js';
 
 const decision = (id: string, extra: Record<string, unknown> = {}) => ({
-  id, title: `Title ${id}`, choice: 'A', reasoning: 'Because.', alternatives: [{ option: 'B', whyNot: 'Slower.' }], refs: ['file:a.md'], ...extra,
+  id, title: `Title ${id}`, background: 'Context.', choice: 'A', reasoning: 'Because.', alternatives: [{ option: 'B', whyNot: 'Slower.' }], refs: ['file:a.md'], ...extra,
 });
 
 const resolver = (texts: Record<string, string>): Resolve => (ref) => (ref.startsWith('miss:') ? { miss: 'Selects nothing.' } : texts[ref]);
@@ -20,6 +20,8 @@ describe('checkDecisions refusals', () => {
     ['an unresolved ref', [decision('a', { refs: ['file:c.md'] })], 'Decision 1 (`a`): `file:c.md` doesn\'t resolve in this draft.'],
     ['a resolver miss', [decision('a', { refs: ['miss:x'] })], 'Decision 1 (`a`): Selects nothing.'],
     ['an unknown dependsOn', [decision('a', { dependsOn: ['zz'] })], 'Decision 1 depends on `zz`, which isn\'t in this draft.'],
+    ['a missing background', [decision('a', { background: undefined })], 'Decision 1 (`a`): background must be a string of at most 600 characters.'],
+    ['a pointer the card doesn\'t show', [decision('a', { choice: 'Run steps 1, 3 in parallel' })], 'Decision 1 (`a`): "steps 1, 3" in choice points at something the card doesn\'t show — say what it is.'],
     ['a cycle', [decision('a', { dependsOn: ['c'] }), decision('b', { dependsOn: ['a'] }), decision('c', { dependsOn: ['b'] })], 'Decisions 1 and 2 depend on each other.'],
   ])('refuses %s', (_, raw, error) => {
     expect(checkDecisions(raw, resolve)).toEqual({ error });

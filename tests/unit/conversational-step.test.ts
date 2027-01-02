@@ -94,7 +94,7 @@ describe('conversational drafts', () => {
     const jobId = seed(queue, engine, shapeStep());
     const first = draft('one');
     const decisions = [{
-      id: 'scope', title: 'Scope', choice: 'One page', reasoning: 'r', refs: ['file:docs/projects/space-game/brief.md'],
+      id: 'scope', title: 'Scope', choice: 'One page', reasoning: 'r', background: 'b', refs: ['file:docs/projects/space-game/brief.md'],
       alternatives: [{ option: 'Two pages', whyNot: 'too long' }],
     }];
     await engine.onAuthorDraft(jobId, 's', { output: first, decisions });

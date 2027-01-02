@@ -425,10 +425,11 @@ function bodyHtml(v, item, passage, figure) {
     : `<p class="dc-why">No real alternative: ${escapeHtml(item.noAlternative ?? '')}</p>`;
   return `<h3 class="dc-title">${escapeHtml(item.title)}</h3>
     <div class="dc-body">
-      <section class="dc-sec"><span class="o-microhead">Choice</span><p class="dc-choice">${escapeHtml(item.choice)}</p>
+      ${item.background ? `<section class="dc-sec"><span class="o-microhead">Background</span><p class="dc-text">${escapeHtml(item.background)}</p></section>` : ''}
+      <section class="dc-sec"><span class="o-microhead">Decision</span><p class="dc-choice">${escapeHtml(item.choice)}</p>
+        <p class="dc-text"><span class="dc-why-label">Why:</span> ${escapeHtml(item.reasoning)}</p>
         ${item.wasChoice ? `<p class="dc-was">Was: ${escapeHtml(item.wasChoice)}</p>` : ''}</section>
-      <section class="dc-sec"><span class="o-microhead">Alternatives</span>${alts}</section>
-      <section class="dc-sec"><span class="o-microhead">Reasoning</span><p class="dc-text">${escapeHtml(item.reasoning)}</p></section>
+      <section class="dc-sec"><span class="o-microhead">Instead</span>${alts}</section>
       ${refs}
       ${!figure && item.refs?.some((r) => r.truncated) ? '<button type="button" class="o-btn o-btn--ghost sm" data-dc="whole">Show the whole passage</button>' : ''}
     </div>`;

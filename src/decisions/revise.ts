@@ -6,7 +6,7 @@ import type { ItemState } from './store.js';
 export interface OldItem { authorId: string; state: ItemState; reason: string | null; choice: string; wasChoice: string | null; content: string }
 export interface Revised { authorId: string; state: ItemState; reason: string | null; wasChoice: string | null; bump: boolean }
 
-type Content = Pick<CheckedDecision, 'title' | 'choice' | 'alternatives' | 'noAlternative' | 'reasoning' | 'refs' | 'dependsOn'>;
+type Content = Pick<CheckedDecision, 'title' | 'choice' | 'alternatives' | 'noAlternative' | 'reasoning' | 'background' | 'refs' | 'dependsOn'>;
 
 // call:<n>, comment:<n> and step:<n> name a position, which shifts when an earlier one goes; what they resolve to is what counts
 const positional = /^(call|comment|step):/;
@@ -14,7 +14,7 @@ const positional = /^(call|comment|step):/;
 // What a verdict was given for: every field the author wrote, and each ref with what it resolved to
 export function contentKey(d: Content): string {
   const refs = d.refs.map((r) => (positional.test(r.ref) ? r.hash : [r.ref, r.hash]));
-  return JSON.stringify([d.title, d.choice, d.alternatives ?? null, d.noAlternative ?? null, d.reasoning, refs, d.dependsOn]);
+  return JSON.stringify([d.title, d.choice, d.alternatives ?? null, d.noAlternative ?? null, d.reasoning, d.background ?? null, refs, d.dependsOn]);
 }
 
 // What a verdict carried across a Retry was given for: only what each ref resolved to, since a fresh author rewords freely

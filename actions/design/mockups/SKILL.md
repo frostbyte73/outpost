@@ -49,7 +49,7 @@ Approve; otherwise its last Accept approves the step. A decision is a look-and-f
 could reasonably choose differently, because it turns on their taste, and that later screens build
 on, so reversing it means redrawing them. Often none on a screen `DESIGN.md` and the approved
 screens already settle; riskiest first, each with your pick as `choice`, 1-4 alternatives
-(`{option, whyNot}`) or `noAlternative`, and `refs`. Never invent one to fill a version. A screen
+(`{option, whyNot}`) or `noAlternative`, a `background`, and `refs`. `title` is the question being decided, not the answer; `background` (at most 600 characters) tells someone who has not seen the job what part of the system this is and what is at stake. No field may point at steps, rules, phases or your inputs ("the approach", "the inputs"): the card doesn't show them, and the daemon refuses the submit, naming the phrase. Never invent one to fill a version. A screen
 with no fork of its own isn't staged alone: draw it with the next screen that has one, or in the
 version without `stage`. The draft is shown beside them, so none restates or
 approves the screen as a whole. A screen's decisions, when it has any, come from, with refs

@@ -43,6 +43,7 @@ export interface DecisionItem {
   alternatives?: Alternative[];
   noAlternative?: string;
   reasoning: string;
+  background?: string;
   refs: CheckedDecision['refs'];
   dependsOn: string[];
   renderAs: ItemRenderAs;
@@ -678,7 +679,7 @@ function upsertItem(tx: OutpostDb, sequenceId: string, version: number, item: Sa
   const authored = [
     item.position, version, item.title, item.choice,
     item.alternatives ? JSON.stringify(item.alternatives) : null, item.noAlternative ?? null,
-    item.reasoning, JSON.stringify(item.refs), JSON.stringify(item.dependsOn), item.renderAs ?? 'text',
+    item.reasoning, JSON.stringify(item.refs), JSON.stringify(item.dependsOn), item.renderAs ?? 'text', item.background ?? null,
   ];
   const old = tx.get<{ id: string; version: number; choice: string; state: ItemState; state_reason: string | null; was_choice: string | null }>(
     'SELECT id, version, choice, state, state_reason, was_choice FROM decision_item WHERE sequence_id = ? AND author_id = ?',
@@ -687,8 +688,8 @@ function upsertItem(tx: OutpostDb, sequenceId: string, version: number, item: Sa
   if (!old) {
     tx.run(
       `INSERT INTO decision_item (id, sequence_id, author_id, position, draft_version, title, choice, alternatives, no_alternative,
-         reasoning, refs, depends_on, render_as, state, state_reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reasoning, refs, depends_on, render_as, background, state, state_reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [randomUUID(), sequenceId, item.authorId, ...authored, item.state ?? 'open', item.stateReason ?? null, now],
     );
     return;
@@ -697,7 +698,7 @@ function upsertItem(tx: OutpostDb, sequenceId: string, version: number, item: Sa
   const [state, reason] = item.state ? [item.state, item.stateReason ?? null] : [old.state, old.state_reason];
   tx.run(
     `UPDATE decision_item SET position = ?, draft_version = ?, title = ?, choice = ?, alternatives = ?, no_alternative = ?,
-       reasoning = ?, refs = ?, depends_on = ?, render_as = ?, version = ?, was_choice = ?, state = ?, state_reason = ?
+       reasoning = ?, refs = ?, depends_on = ?, render_as = ?, background = ?, version = ?, was_choice = ?, state = ?, state_reason = ?
      WHERE id = ?`,
     [...authored, old.version + (item.bump === false ? 0 : 1), wasChoice, state, reason, old.id],
   );
@@ -719,7 +720,7 @@ function toItem(r: Row): DecisionItem {
     id: String(r.id), sequenceId: String(r.sequence_id), authorId: String(r.author_id), position: Number(r.position),
     version: Number(r.version), draftVersion: Number(r.draft_version), title: String(r.title), choice: String(r.choice),
     alternatives: r.alternatives === null ? undefined : JSON.parse(String(r.alternatives)), noAlternative: opt(r.no_alternative),
-    reasoning: String(r.reasoning), refs: JSON.parse(String(r.refs)), dependsOn: JSON.parse(String(r.depends_on)),
+    reasoning: String(r.reasoning), background: opt(r.background), refs: JSON.parse(String(r.refs)), dependsOn: JSON.parse(String(r.depends_on)),
     renderAs: r.render_as as ItemRenderAs, state: r.state as ItemState, stateReason: opt(r.state_reason), wasChoice: opt(r.was_choice),
     shownAt: opt(r.shown_at), decidedAt: opt(r.decided_at), decidedBy: opt(r.decided_by), createdAt: Number(r.created_at),
   };

@@ -116,8 +116,8 @@ user is pulled in, they accept each one, and the last Accept is the approval.
   folder or the approved plan settles; ordering, or how the slice splits; wording, ids, file
   layout; what follows from an accepted decision; the slice or the draft as a whole — it's shown
   beside the decisions, so none restates or approves it.
-- Each: `id` (1-40 of `a-z0-9-`, stable across resubmits), `title`, `choice`, `alternatives`
-  (1-4 `{option, whyNot}`) or `noAlternative`, `reasoning` citing its input, `refs`, `dependsOn`.
+- Each: `id` (1-40 of `a-z0-9-`, stable across resubmits), `title`, `background`, `choice`, `alternatives`
+  (1-4 `{option, whyNot}`) or `noAlternative`, `reasoning` citing its input, `refs`, `dependsOn`. `title` is the question being decided, not the answer; `background` (at most 600 characters) tells someone who has not seen the job what part of the system this is and what is at stake. No field may point at steps, rules, phases or your inputs ("the approach", "the inputs"): the card doesn't show them, and the daemon refuses the submit, naming the phrase.
   Riskiest first.
 - **Refs** resolve in the draft, or the submit is refused: `map:<id>` by its issued or existing id
   (never a tempId; an entity this submit creates has none yet, so ref its file),

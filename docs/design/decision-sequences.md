@@ -17,13 +17,14 @@ Not decisions: what the author can settle by reading the code or the inputs; wha
 
 ## D2. One schema on every draft-carrying submit
 
-**`submit_step_draft`, `submit_write_draft`, `submit_plan` and a controller `gate` in `submit_step_progress` all take the same `decisions[]`.** Each item is `{id, title, choice, alternatives: [{option, whyNot}] | noAlternative, reasoning, refs[], dependsOn[]}`. A resubmit adds `changed[]` (ids whose choice changed) and `reworded[]` (ids only reworded). `stage: true` marks one stage of a staged draft (D6).
+**`submit_step_draft`, `submit_write_draft`, `submit_plan` and a controller `gate` in `submit_step_progress` all take the same `decisions[]`.** Each item is `{id, title, background, choice, alternatives: [{option, whyNot}] | noAlternative, reasoning, refs[], dependsOn[]}`. The card shows title, background, choice with its reasoning, then alternatives, in that order, because the user's correction was that a card assuming the job's context read as "what the fuck is it talking about": each must be decidable cold. So `title` is the question, and `background` says what part of the system this is and what's at stake. A resubmit adds `changed[]` (ids whose choice changed) and `reworded[]` (ids only reworded). `stage: true` marks one stage of a staged draft (D6).
 
 `checkDecisions` (`src/decisions/check.ts`) refuses the whole submit, word for word, on:
 - a ref that doesn't resolve in the draft;
 - an item with neither alternatives nor `noAlternative`;
 - a `dependsOn` naming an id not in the draft, or a cycle;
 - a duplicate id;
+- a missing `background`, or text in any field that points at what the card doesn't show (`step 3`, `rule 1`, `the approach`, `the inputs`, raw ref syntax), named in the refusal. Prose rules alone didn't hold. Both are skipped when the first ref is `call:`, `comment:` or `thread:`, whose passage is the background, and for a decision carried from a stored stage, which may predate the field;
 - more than `MAX_DECISIONS` (40).
 
 Authors aim for 0-3, riskiest first. Past 5 the submit succeeds with a warning, since that many means choices are being listed rather than forks surfaced. Triage is one decision per comment, so `TRIAGE_LIMITS` allows 200 and never warns.

@@ -24,7 +24,7 @@ describe('decision intake', () => {
     const store = new DecisionStore(openScratchDb());
     const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
-    const decision = (id: string, ref: string) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: [ref], noAlternative: 'only one' });
+    const decision = (id: string, ref: string) => ({ id, title: id, choice: 'X', reasoning: 'r', background: 'b', refs: [ref], noAlternative: 'only one' });
     const taken = intake.take({
       action: 'meta.orchestrate', key, args: { decisions: [decision('split', 'step:1'), decision('left-out', 'step:after-1')] },
       refs: () => planRefs([{ title: 'a' }]),
@@ -43,7 +43,7 @@ describe('decision intake', () => {
     const store = new DecisionStore(openScratchDb());
     const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
-    const decision = (id: string, dependsOn: string[] = []) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: ['step:1'], noAlternative: 'only one', dependsOn });
+    const decision = (id: string, dependsOn: string[] = []) => ({ id, title: id, choice: 'X', reasoning: 'r', background: 'b', refs: ['step:1'], noAlternative: 'only one', dependsOn });
     const taken = intake.take({
       action: 'meta.orchestrate', key, args: { decisions: [decision('a'), decision('b', ['a']), decision('c')] }, refs: () => planRefs([{ title: 's' }]),
     })!;
@@ -68,7 +68,7 @@ describe('decision intake', () => {
     const store = new DecisionStore(openScratchDb());
     const intake = createDecisionIntake({ store });
     const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
-    const decision = (id: string) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: ['step:1'], noAlternative: 'only one' });
+    const decision = (id: string) => ({ id, title: id, choice: 'X', reasoning: 'r', background: 'b', refs: ['step:1'], noAlternative: 'only one' });
     const seq = intake.save(intake.take({
       action: 'meta.orchestrate', key, args: { decisions: [decision('a'), decision('b')] }, refs: () => planRefs([{ title: 's' }]),
     })!).sequence;
@@ -85,7 +85,7 @@ describe('decision intake', () => {
       const store = new DecisionStore(openScratchDb());
       const intake = createDecisionIntake({ store });
       const key: DraftKey = { jobId: 'j', draftKind: 'plan', draftRef: 'plan:0' };
-      const decision = (ref: string) => ({ id: 'd', title: 'd', choice: 'X', reasoning: 'r', refs: [ref], noAlternative: 'only one' });
+      const decision = (ref: string) => ({ id: 'd', title: 'd', choice: 'X', reasoning: 'r', background: 'b', refs: [ref], noAlternative: 'only one' });
       const seq = intake.save(intake.take({
         action: 'meta.orchestrate', key, args: { decisions: [decision('step:2')] }, refs: () => planRefs([{ title: 'a' }, { title: 'b' }]),
       })!).sequence;
@@ -103,7 +103,7 @@ describe('decision intake', () => {
   // A map: ref hashes the op that made its entity, then the entity itself once no op touches it; only a stored hash bridges the two
   describe('a resent map: decision', () => {
     const key: DraftKey = { jobId: 'j', stepId: 's', draftKind: 'author_draft', draftRef: 'author-draft' };
-    const decision = (id: string, ref: string) => ({ id, title: id, choice: 'X', reasoning: 'r', refs: [ref], noAlternative: 'only one' });
+    const decision = (id: string, ref: string) => ({ id, title: id, choice: 'X', reasoning: 'r', background: 'b', refs: [ref], noAlternative: 'only one' });
     const d = decision('d', 'map:E');
     const k = decision('k', 'map:F');
     const mapRefs = (ops: unknown[], e: Record<string, unknown>): Refs => ({

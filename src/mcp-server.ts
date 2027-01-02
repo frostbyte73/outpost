@@ -115,13 +115,17 @@ const decisionProps = (what: string) => ({
   decisions: {
     type: 'array',
     description: `${what} Each gives alternatives (1-4, each {option, whyNot}) or noAlternative (one line on why there is none). `
+      + 'Write for someone who has not seen the job: background says what part of the system this is and what is at stake, '
+      + 'and no field points at steps, rules, phases or your inputs ("the approach"), which the card does not show. '
+      + 'background is required unless the first ref is call:, comment: or thread:. '
       + 'Every ref must resolve in this draft; dependsOn names other ids here.',
     items: {
       type: 'object',
       required: ['id', 'title', 'choice', 'reasoning', 'refs'],
       properties: {
         id: { type: 'string', description: '1-40 of a-z, 0-9 and -; stable across resubmits.' },
-        title: { type: 'string' },
+        title: { type: 'string', description: 'The question being decided, not the answer.' },
+        background: { type: 'string', description: 'At most 600 characters.' },
         choice: { type: 'string' },
         reasoning: { type: 'string' },
         alternatives: {

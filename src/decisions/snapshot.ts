@@ -12,7 +12,7 @@ const COALESCE_MS = 50;
 
 export interface DecisionItemView {
   id: string; authorId: string; position: number; version: number; draftVersion: number;
-  title: string; choice: string; alternatives?: Alternative[]; noAlternative?: string; reasoning: string;
+  title: string; choice: string; alternatives?: Alternative[]; noAlternative?: string; reasoning: string; background?: string;
   dependsOn: string[]; renderAs: ItemRenderAs; state: ItemState; stateReason?: string; wasChoice?: string;
   refs: { ref: string; path?: string; line?: number; lines?: number; text?: string; truncated?: true }[];
   mark?: { kind: 'updated' | 'reworded' | 'changed' | 'reopened' | 'kept'; dependsOnPosition?: number };
@@ -90,6 +90,7 @@ export function itemView(i: DecisionItem, ctx: ItemContext, passages: Passages):
     title: i.title, choice: i.choice, reasoning: i.reasoning, dependsOn: i.dependsOn, renderAs: i.renderAs, state: i.state,
     ...(i.alternatives ? { alternatives: i.alternatives } : {}),
     ...(i.noAlternative !== undefined ? { noAlternative: i.noAlternative } : {}),
+    ...(i.background !== undefined ? { background: i.background } : {}),
     ...(i.stateReason !== undefined ? { stateReason: i.stateReason } : {}),
     ...(i.wasChoice !== undefined ? { wasChoice: i.wasChoice } : {}),
     refs: i.refs.map(({ hash: _hash, text, ...r }) => {

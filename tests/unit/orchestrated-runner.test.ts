@@ -423,7 +423,7 @@ describe('applyMove', () => {
     const store = new DecisionStore(openScratchDb());
     const { h, get } = host(step(), false, createDecisionIntake({ store }));
     const key = { jobId: 'j1', stepId: 's1', draftKind: 'gate' as const, draftRef: 'gate' };
-    const decision = (ref: string) => [{ id: 'shape', title: 'Shape', choice: 'c', reasoning: 'r', refs: [ref], noAlternative: 'none' }];
+    const decision = (ref: string) => [{ id: 'shape', title: 'Shape', choice: 'c', reasoning: 'r', background: 'b', refs: [ref], noAlternative: 'none' }];
     const gate = (ref: string) => ({ kind: 'gate' as const, draft: '# Spec', question: 'Approve?', decisions: decision(ref) });
 
     expect(() => applyMove(h, 'j1', 's1', { memo: 'm', next: gate('draft:#nope') })).toThrow();
@@ -443,7 +443,7 @@ describe('applyMove', () => {
     const store = new DecisionStore(openScratchDb());
     const { h, get } = host(step(), false, createDecisionIntake({ store }));
     const key = { jobId: 'j1', stepId: 's1', draftKind: 'gate' as const, draftRef: 'gate' };
-    const decisions = [{ id: 'shape', title: 'Shape', choice: 'c', reasoning: 'r', refs: ['draft:'], noAlternative: 'none' }];
+    const decisions = [{ id: 'shape', title: 'Shape', choice: 'c', reasoning: 'r', background: 'b', refs: ['draft:'], noAlternative: 'none' }];
 
     applyMove(h, 'j1', 's1', { next: { kind: 'gate', draft: '# Spec', question: 'Approve?', decisions } });
     resolveGate(h, 'j1', 's1', false, 'not this shape');

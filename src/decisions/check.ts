@@ -24,6 +24,7 @@ export interface CheckedDecision {
   alternatives?: Alternative[];
   noAlternative?: string;
   reasoning: string;
+  background?: string;
   // The first ref also keeps the text it resolved to (the passage the card shows) and that text's whole line count
   // edited: the user's plan edit changed what the ref names, so its hash is the pre-edit one
   refs: { ref: string; hash: string; text?: string; lines?: number; path?: string; line?: number; edited?: true }[];
@@ -33,6 +34,28 @@ export interface CheckedDecision {
 
 // How a card draws an item, by its first ref's scheme
 const RENDER_AS: Record<string, RenderAs> = { call: 'call', comment: 'review_comment', thread: 'pr_comment', mockup: 'mockup' };
+
+// A per-item approval's passage is its background: a call, a review comment, a PR thread
+const SELF_EXPLAINING: ReadonlySet<RenderAs> = new Set(['call', 'review_comment', 'pr_comment']);
+
+// Phrases that point at what the author saw and the card doesn't show
+const CONTEXT_LEAKS = [
+  /\bsteps? \d+(?:\s*(?:,|and|&)\s*\d+)*/i,
+  /\b(?:rule|phase|round) \d+\b/i,
+  /\b(?:step|file|draft|map|call|comment|thread|mockup):\S+/,
+  /\bthe (?:approach|inputs?|envelope|proposal|job text)\b/i,
+  /\bboundNote\b|\bartifacts\.\w|\$OUTPOST_\w/,
+];
+
+function contextLeak(fields: [string, string | undefined][]): { phrase: string; field: string } | undefined {
+  for (const [field, text] of fields) {
+    for (const re of CONTEXT_LEAKS) {
+      const m = text?.match(re);
+      if (m) return { phrase: m[0], field };
+    }
+  }
+  return undefined;
+}
 
 // A ref whose target exists but selects nothing, refused with its own sentence
 export interface RefMiss { miss: string }
@@ -121,6 +144,19 @@ export function checkDecisions(raw: unknown, resolve: Resolve, carried: Carried 
     const dependsOn = r.dependsOn ?? [];
     if (!Array.isArray(dependsOn) || !dependsOn.every((x) => typeof x === 'string')) return { error: `${at}: dependsOn must list decision ids.` };
     const renderAs = RENDER_AS[hashed[0]!.ref.split(':')[0]!];
+    // A decision carried from a stored stage may predate background
+    const needsContext = !stored && !(renderAs && SELF_EXPLAINING.has(renderAs));
+    const background = r.background ?? undefined;
+    if (needsContext || background !== undefined) {
+      if (!isText(background, 600) || background.trim() === '') return { error: `${at}: background must be a string of at most 600 characters.` };
+    }
+    if (needsContext) {
+      const leak = contextLeak([
+        ['title', r.title as string], ['background', background as string], ['choice', r.choice as string], ['reasoning', r.reasoning as string],
+        ...((alternatives as Alternative[] | undefined) ?? []).flatMap((a): [string, string][] => [['alternatives', a.option], ['alternatives', a.whyNot]]),
+      ]);
+      if (leak) return { error: `${at}: "${leak.phrase}" in ${leak.field} points at something the card doesn't show — say what it is.` };
+    }
     const item: CheckedDecision = {
       authorId: id,
       position: n,
@@ -128,6 +164,7 @@ export function checkDecisions(raw: unknown, resolve: Resolve, carried: Carried 
       choice: r.choice as string,
       ...(alternatives === undefined ? { noAlternative: noAlternative as string } : { alternatives: (alternatives as Alternative[]).map(({ option, whyNot }) => ({ option, whyNot })) }),
       reasoning: r.reasoning as string,
+      ...(background !== undefined ? { background: background as string } : {}),
       refs: hashed,
       dependsOn: dependsOn as string[],
       ...(renderAs ? { renderAs } : {}),

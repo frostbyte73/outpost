@@ -178,7 +178,7 @@ describe('migration backup', () => {
     expect(bak.prepare('SELECT max(version) AS v FROM schema_migrations').get()).toEqual({ v: 1 });
     expect(bak.prepare("SELECT 1 FROM sqlite_master WHERE name = 'preferences'").get()).toBeUndefined();
     bak.close();
-    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 20 });
+    expect(second.db.get('SELECT max(version) AS v FROM schema_migrations')).toEqual({ v: 21 });
   });
 });
 

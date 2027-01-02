@@ -141,9 +141,9 @@ so reversing it later is rework. The draft is shown beside them, so none restate
   the bar on its own; past ~5 you are listing choices, not forks. Never invent one to fill the
   list: no decisions (omit `decisions[]` or send `[]`) means a plain Approve. With decisions, the
   last Accept is the approval.
-- Each: `id` (1-40 of `a-z0-9-`, stable across resubmits), `title`, `choice`, `alternatives`
+- Each: `id` (1-40 of `a-z0-9-`, stable across resubmits), `title`, `background`, `choice`, `alternatives`
   (1-4 `{option, whyNot}`) or `noAlternative` (one line on why none is real — then it is rarely a
-  decision), `reasoning` citing the input it rests on, `refs`, `dependsOn`.
+  decision), `reasoning` citing the input it rests on, `refs`, `dependsOn`. `title` is the question being decided, not the answer; `background` (at most 600 characters) tells someone who has not seen the job what part of the system this is and what is at stake. No field may point at steps, rules, phases or your inputs ("the approach", "the inputs"): the card doesn't show them, and the daemon refuses the submit, naming the phrase.
 - **Refs** resolve in the draft, or the submit is refused: `map:<id>` for a map entity or concern
   by its issued or existing id (never a tempId), `file:docs/projects/<slug>/<path>#<heading-slug>`
   for prose or an ADR (`#key-interfaces`, the GitHub-style slug), `#L<a>-L<b>` for a non-markdown

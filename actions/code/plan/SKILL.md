@@ -83,7 +83,7 @@ End the plan with a final task (or a short closing section) for whole-plan verif
 
 ## Step 2a — Decisions
 
-A plan usually has none. The spec already settled the forks the user cares about, and how the work splits into tasks, their order, and which can run in parallel follow from it, so they are not decisions. Only two things in a plan are, in the same shape as a spec's (`code.spec` Step 2a: `id`, `title`, `choice`, `alternatives` or `noAlternative`, `reasoning`, `refs`, `dependsOn`), with refs `draft:#<heading-anchor>` into the plan:
+A plan usually has none. The spec already settled the forks the user cares about, and how the work splits into tasks, their order, and which can run in parallel follow from it, so they are not decisions. Only two things in a plan are, in the same shape as a spec's (`code.spec` Step 2a: `id`, `title`, `background`, `choice`, `alternatives` or `noAlternative`, `reasoning`, `refs`, `dependsOn`), with refs `draft:#<heading-anchor>` into the plan. `title` is the question being decided, not the answer; `background` (at most 600 characters) tells someone who has not seen the job what part of the system this is and what is at stake. No field may point at steps, rules, phases or your inputs ("the approach", "the inputs"): the card doesn't show them, and the daemon refuses the submit, naming the phrase. The two:
 
 - **a deferred piece** — something the spec asks for that the plan leaves out or pushes to a later step;
 - **an approach fork** the spec left open that the user could reasonably settle differently and the rest of the plan is built on.
