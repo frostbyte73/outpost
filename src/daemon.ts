@@ -573,6 +573,7 @@ async function main() {
     // feed shows a woken controller as parked for that entire window.
     onTurnStart: (sessionId) => {
       stopTracker.recordTurnStart(sessionId);
+      engine.noteTurnStart(sessionId);
       rebroadcastJobLiveness(sessionId);
     },
     onSessionRegistered: () => {
@@ -691,6 +692,16 @@ async function main() {
     prReviewers: () => preferencesStore.getPrReviewers(),
     onDraftVerdict: (jobId, stepId, detail) => actionRunLedger.noteVerdict(jobId, stepId, detail),
     onSessionsRetired: (ids) => { for (const id of ids) queue.retireSession(id, 'Step session retired'); },
+    contextTokensFor: (id) => {
+      const cw = latestStatuslineBySession.get(id)?.contextWindow as { current_usage?: Record<string, number | undefined> } | undefined;
+      const u = cw?.current_usage;
+      return u && (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+    },
+    endTurn: (id) => {
+      stopTracker.consume(id);
+      endTurn(id);
+    },
+    hostCompacts: () => !hostClient || Number(hostClient.hostVersion) >= 4,
   });
   const runsStore = new RunsStore(store.db);
   const usageLedger = new UsageLedger(store.db);

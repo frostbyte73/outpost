@@ -63,13 +63,16 @@ export function toolResultText(content: unknown): string {
 export class StreamJsonMapper {
   private readonly inFlight = new Map<string, ToolCallItem>();
   private seq = 0;
+  private completed = false;
 
   map(raw: unknown): CanonicalEvent[] {
     if (typeof raw !== 'object' || raw === null) return [];
     const f = raw as Frame;
     const events = this.mapFrame(f);
     const subagent = subagentOf(f);
-    return subagent ? events.map((e) => ({ ...e, subagent })) : events;
+    if (subagent) return events.map((e) => ({ ...e, subagent }));
+    if (f.type !== 'result' && events.some((e) => e.type === 'turn.completed')) this.completed = true;
+    return events;
   }
 
   private mapFrame(f: Frame): CanonicalEvent[] {
@@ -189,13 +192,16 @@ export class StreamJsonMapper {
     return events;
   }
 
+  // A local command like /compact makes no model turn, so its result is the only sign it ended
   private result(f: Frame): CanonicalEvent[] {
-    if (!f.modelUsage || typeof f.modelUsage !== 'object') return [];
+    const events: CanonicalEvent[] = this.completed ? [] : [{ type: 'turn.completed', state: f.subtype === 'success' ? 'completed' : 'failed' }];
+    this.completed = false;
+    if (!f.modelUsage || typeof f.modelUsage !== 'object') return events;
     const contextWindows: Record<string, number> = {};
     for (const [model, u] of Object.entries(f.modelUsage)) {
       if (typeof u?.contextWindow === 'number' && u.contextWindow > 0) contextWindows[model] = u.contextWindow;
     }
-    return Object.keys(contextWindows).length ? [usage({ contextWindows })] : [];
+    return Object.keys(contextWindows).length ? [...events, usage({ contextWindows })] : events;
   }
 }
 

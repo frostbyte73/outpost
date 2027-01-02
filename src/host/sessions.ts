@@ -81,7 +81,7 @@ export class HostSessions {
     return [...this.table].filter(([, e]) => this.isLive(e) && e.busy).map(([id]) => id);
   }
 
-  // A failed or interrupted turn emits no canonical turn.completed
+  // Not every runtime emits a canonical turn.completed for a failed or interrupted turn
   turnSettled(id: string): void {
     const e = this.table.get(id);
     if (e) e.busy = false;

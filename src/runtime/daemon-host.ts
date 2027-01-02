@@ -224,6 +224,8 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
       const sl = usage.statusline;
       if (!sl) return;
       d.latestStatuslineBySession.set(sessionId, sl);
+      // A statusline is built only from a main-thread result, the one end /compact reports
+      if (engine.compactionOwnsTurn(sessionId)) engine.settleCompaction(sessionId, 'result');
       manager.broadcast(sessionId, { type: 'usage.updated', usage });
       d.runsCapture.onStatusline(sessionId, sl);
       if (typeof sl.cost?.total_cost_usd === 'number') d.actionRunLedger.noteSessionCost(sessionId, sl.cost.total_cost_usd);

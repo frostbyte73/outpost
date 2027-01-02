@@ -54,6 +54,7 @@ import {
   type NewItem, type OrchestratedHost, type ProgressPayload,
 } from './orchestrated-runner.js';
 import { deliverImmediate } from '../steps/orchestrated-inbox.js';
+import { ControllerCompactor } from './controller-compaction.js';
 import { estimateMiss, handWrittenSize, planSize, type Size } from '../steps/plan-size.js';
 import { startsReviewPass } from '../steps/review-convergence.js';
 import { reconcile, validateDispositions } from './reconcile.js';
@@ -223,6 +224,11 @@ export interface WorkEngineOpts {
   // A session the engine is done with; closeSessions reports its whole batch before closing any of it.
   onSessionsRetired?: (sessionIds: string[]) => void;
   decisions?: DecisionIntake;
+  // The last main-thread call's context size; absent, no controller is ever compacted.
+  contextTokensFor?: (sessionId: string) => number | undefined;
+  endTurn?: (sessionId: string) => void;
+  // False while an older session host is attached, whose sessions never stop reading busy after /compact.
+  hostCompacts?: () => boolean;
 }
 
 export class WaitSessionError extends Error {
@@ -255,6 +261,7 @@ export class WorkEngine {
   // minutes later, so the check now waits for the session to actually fall silent.
   private readonly unresolvedTimers = new Map<string, NodeJS.Timeout>();
   private readonly linearInFlight = new Set<string>();
+  private readonly compactor: ControllerCompactor;
 
   actionForSession(sessionId: string): string | undefined {
     return this.actionBySession.get(sessionId);
@@ -317,6 +324,7 @@ export class WorkEngine {
   }
 
   onRuntimeSwitched(sessionId: string, interrupted: boolean): void {
+    this.compactor.abandon(sessionId);
     const role = this.roleBySession.get(sessionId);
     if (role?.role !== 'step' || this.pendingBindings.has(sessionId) || this.opts.sessionManager.isWorking(sessionId)) return;
     const step = this.opts.queue.get(role.jobId)?.steps.find((s) => s.id === role.stepId);
@@ -325,7 +333,7 @@ export class WorkEngine {
       if (interrupted) this.onApiStop(sessionId, 'Runtime stopped. Resume to continue this step.');
       return;
     }
-    this.onControllerTurnEnded(sessionId);
+    this.redeliverAtTurnEnd(sessionId);
   }
 
   // The message a submit_* tool answers with while the user is driving. Deliberately tells the
@@ -630,6 +638,23 @@ export class WorkEngine {
       preapprovalDefaults: opts.preapprovalDefaults,
       prReviewers: opts.prReviewers,
     };
+    this.compactor = new ControllerCompactor({
+      isParkedController: (sid) => this.isParkedController(sid),
+      mayCompact: () => {
+        if (opts.hostCompacts?.() === false) return false;
+        const g = opts.governor?.summary();
+        return !g || (!g.paused && (!g.blocker || g.ignoreBudgetUntil !== null));
+      },
+      isLive: (sid) => opts.sessionManager.isLive(sid),
+      isWorking: (sid) => opts.sessionManager.isWorking(sid),
+      runtimeOf: (sid) => opts.sessionManager.runtimeOf?.(sid) ?? 'claude',
+      sendTurn: (sid, turn) => opts.sessionManager.sendTurn(sid, turn),
+      close: (sid) => opts.sessionManager.close(sid, 'idle'),
+      contextTokens: (sid) => opts.contextTokensFor?.(sid),
+      endTurn: (sid) => opts.endTurn?.(sid),
+      // A round awaiting the compaction already owns the next turn; delivering too would race it
+      onSettled: (sid) => { if (!this.hasPendingRound(sid)) this.redeliverAtTurnEnd(sid); },
+    });
     // A child job's every change may settle its parent's meta.job step.
     opts.queue.subscribe((ev) => {
       if (ev.kind === 'upsert' && ev.job.parentRef) this.tickParentSoon(ev.job.parentRef.jobId);
@@ -723,6 +748,7 @@ export class WorkEngine {
   // Returns true when the exit handed a live conversational step back to the user: the caller
   // owes them the same "needs you" push a Stop would have sent.
   onSessionExit(sessionId: string, code: number | null, exit: SessionExit): boolean {
+    this.compactor.abandon(sessionId);
     if (exit.expected === 'runtime-switch' || !exit.expected) this.owedStaleStops.delete(sessionId);
     if (exit.expected) return false;
     // Left `running`, the card says Claude is replying and Approve stays disabled forever; the
@@ -1070,12 +1096,44 @@ export class WorkEngine {
 
   // Re-runs delivery at a controller's turn end: deliverInbox neither delivers nor arms a hold mid-turn
   onControllerTurnEnded(sessionId: string): void {
+    if (this.redeliverAtTurnEnd(sessionId)) this.compactor.noteTurnEnded(sessionId);
+  }
+
+  compactionOwnsTurn(sessionId: string): boolean {
+    return this.compactor.ownsTurn(sessionId);
+  }
+
+  settleCompaction(sessionId: string, why: string): void {
+    this.compactor.settle(sessionId, why);
+  }
+
+  noteTurnStart(sessionId: string): void {
+    this.compactor.noteTurnStart(sessionId);
+  }
+
+  private redeliverAtTurnEnd(sessionId: string): boolean {
     const role = this.roleBySession.get(sessionId);
-    if (role?.role !== 'step' || !this.jobAcceptsStepWork(role.jobId)) return;
+    if (role?.role !== 'step' || !this.jobAcceptsStepWork(role.jobId)) return false;
     const s = this.orchestratedHost().getStep(role.jobId, role.stepId);
-    if (!s || s.sessionId !== sessionId || s.state === 'running') return;
+    if (!s || s.sessionId !== sessionId || s.state === 'running') return false;
     deliverInbox(this.orchestratedHost(), role.jobId, role.stepId);
     this.syncOrchestratedWake(role.jobId, role.stepId);
+    return true;
+  }
+
+  private hasPendingRound(sessionId: string): boolean {
+    const role = this.roleBySession.get(sessionId);
+    return role?.role === 'step' && !!this.orchestratedHost().getStep(role.jobId, role.stepId)?.pendingRound;
+  }
+
+  private isParkedController(sessionId: string): boolean {
+    const role = this.roleBySession.get(sessionId);
+    if (role?.role !== 'step' || !this.jobAcceptsStepWork(role.jobId)) return false;
+    const s = this.orchestratedHost().getStep(role.jobId, role.stepId);
+    if (!s || s.sessionId !== sessionId || isTerminalStep(s) || s.pendingRound) return false;
+    if (s.state !== 'waiting' && s.state !== 'gate_pending_approval') return false;
+    if (s.dispatches.some((d) => d.status === 'queued' || d.status === 'running' || d.status === 'awaiting_approval')) return false;
+    return !this.opts.interactive?.isInteractive(sessionId);
   }
 
   // Startup recovery: re-submit the initial orchestrator for any job stuck in `planning` with
@@ -3104,6 +3162,8 @@ export class WorkEngine {
     const round = selected ? s.pendingRound : { id: randomUUID(), action: boundAction, note, delivered: s.lastDelivered };
     if (!round || (selected && round.id !== selected)) return;
     if (!selected) this.mutateStep(jobId, stepId, (st) => st.type === 'orchestrated' ? { ...st, pendingRound: round } : st);
+    // /compact fires no Stop, so queuing behind it would owe this round a stale Stop that never comes
+    if (this.compactor.ownsTurn(sessionId)) await this.compactor.idle(sessionId);
 
     // A trailing Stop from the round we're superseding must not fail this live step.
     // Recorded synchronously — a queued launch may only fire once that Stop frees the slot.
