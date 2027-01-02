@@ -680,8 +680,8 @@ function writeCheckAt(depth: number, read: Reading, outer: string[], outerInfo?:
     return (sliceInfo(argv, at) ?? argv.map(guessedInfo))
       .map((i, k): WordInfo => (argv[k] === '{}' ? { ...i, lead: true, splat: i.splat || batched } : i));
   };
-  // An exec list skips the shell, but the shell still expanded the word the inline code came in
-  const literalInfo = (argv: string[]) => (outerInfo?.every((i) => !i.expands) ? argv.map(() => NO_EXPANSION) : undefined);
+  // An exec list skips the shell; inline-code asks for this only when no word read as code or an option was rewritten
+  const literalInfo = (argv: string[]) => argv.map(() => NO_EXPANSION);
   const check = (d: number, r: Reading, argv: string[], info?: readonly WordInfo[]) => {
     if (!argv.length) return undefined;
     return reason(escalate(baseVerdict(argv.join(' '), argv, 'nested', info), argv, d, false, r, info));

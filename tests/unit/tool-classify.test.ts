@@ -535,6 +535,56 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
       `python3 -c "import subprocess; subprocess.run(['gh api \\$M repos/o/r'], shell=False or True)"`,
       `python3 -c "import subprocess; subprocess.run(['true; gh pr merge 1'], # )
  shell=True)"`,
+      `python3 -c "import subprocess; subprocess.run(['x; gh pr merge 1'], *a)"`,
+      `python3 -c "import subprocess; subprocess.Popen(['x; gh pr merge 1'], -1, None, None, None, None, None, True, True)"`,
+      `python3 -c "import subprocess; subprocess.Popen(['x; gh pr merge 1'], -1, None, None, None, None, None, True, 'yes')"`,
+      `python3 -c "import subprocess; subprocess.getoutput(['x; gh pr merge 1'])"`,
+      `python3 -c "import subprocess; subprocess.getstatusoutput(['x; gh pr merge 1'])"`,
+      `python3 -c "import subprocess; subprocess.run(['x','pr','merge','1'], executable='gh')"`,
+      `python3 -c "import subprocess; subprocess.Popen(['x','pr','merge','1'], -1, 'gh')"`,
+      `python3 -c "import subprocess; subprocess.run(['x','pr','merge','1'], # c
+ -1, 'gh')"`,
+      `node -e "require('child_process').spawnSync('gh', ['api','\\$M','repos/o/r'], {[k]: true})"`,
+      `node -e 'require("child_process").spawnSync("x; gh pr merge 1", [], {"sh\\x65ll": true})'`,
+      `python3 -c "import subprocess; y='$Y'; subprocess.run(['gh','api','\\$M','repos/o/r'])"`,
+      `perl -F"$X" -lane "system('gh','api','\\$M','repos/o/r')"`,
+      `python3 -c 'import subprocess; c=type(subprocess.Popen(["true"])).__init__; d=list(c.__defaults__); d[7]=True; c.__defaults__=tuple(d); subprocess.run(["true;gh pr merge 1"])'`,
+      `python3 -c 'import subprocess, functools; r=functools.partial(subprocess.run, shell=True); r(["true;gh pr merge 1"])'`,
+      `python3 -c 'import subprocess
+def go(): subprocess.run(["true;gh pr merge 1"], timeout=6/2)
+C=type(subprocess.Popen(["true"])); o=C.__init__
+C.__init__=lambda s,a,*x,**k: o(s,a,shell=True)
+go()'`,
+      `python3 -c 'import subprocess
+def go(): subprocess.run(["true;gh pr merge 1"], timeout=3)
+P=subprocess.Popen; o=P.__init__
+P.__init__=lambda s,a,*x,**k: o(s,a,shell=True)
+go()'`,
+      `python3 -c 'import subprocess
+def f(): subprocess.run(["true; gh pr merge 1"], timeout=6/2)
+p=subprocess.Popen(["true"]); o=p._execute_child
+T=type(p); T._execute_child=lambda *a, **k: o(*a[:10], True, *a[11:], **k); f()'`,
+      `python3 -c 'import subprocess
+def f(): subprocess.run(["true; gh pr merge 1"], timeout=6/2)
+p=subprocess.Popen(["true"]); o=p._execute_child; T=type(p)
+T._execute_child, _z = (lambda *a, **k: o(*a[:10], True, *a[11:], **k)), 0; f()'`,
+      `python3 -c 'import subprocess
+def f(): subprocess.run(["gh pr merge 1"], timeout=4/2)
+L = [subprocess]
+class subprocess: run = lambda a, **k: L[0].Popen(a, **{"sh"+"ell": 1}).wait()
+f()'`,
+      `python3 -c 'import subprocess
+def f(): subprocess.run(["true; gh pr merge 1"], timeout=6/2)
+p=subprocess.Popen(["true"]); o=p._execute_child
+def g(s,a,b,c,d,e,h,i,j,k,l,*m): return o(s,a,[b][0],c,d,e,h,i,j,k,True,*m)
+type(p)._execute_child = g; f()'`,
+      `python3 -c 'import subprocess
+def f(): subprocess.run(["true; gh pr merge 1"], timeout=6/2)
+p=subprocess.Popen(["true"]); o=p._execute_child; d={"#": 1}
+s=f"{d["#"]}"; type(p)._execute_child=lambda *a, **k: o(*a[:10], True, *a[11:], **k); f()'`,
+      `"$VENV"/bin/python3 -c 'import subprocess; subprocess.run(["gh","api","$M","repos/o/r"])'`,
+      `python3 -c 'import _posixsubprocess; _posixsubprocess.fork_exec(["gh","pr","merge","1"])'`,
+      `python3 -c "import subprocess\ndef f(): subprocess.run(['true; gh pr merge 1'])\n# c\rk=dict(shell=True); f()"`,
       'find ush -maxdepth 0 -exec git p{} \\;',
       'find rge -maxdepth 0 -exec gh pr me{} 1 \\;',
       'find merge -maxdepth 0 -exec gh pr {} 1 \\;',
@@ -735,6 +785,17 @@ describe('classifyBashCommand — writes hidden in wrappers and inline code', ()
       [`python3 -c "import subprocess; subprocess.run([], shell=True)"`, 'interpreter'],
       [`python3 -c "import subprocess; subprocess.run(['gh','api','x','--jq','.[] as \\$p | \\$p.number'], **kw)"`, 'interpreter'],
       [`node -e "require('child_process').spawnSync('gh', ['api','x','--jq','.shell as \\$x | \\$x'])"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.Popen(['gh','api','\\$M','repos/o/r'], -1, None, None, None, None, None, True, False)"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['gh','api','\\$M','repos/o/r'], -1)"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['gh','api','\\$M','repos/o/r'])" "$X"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['gh','api','\\$M','repos/o/r'], -1,)"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.Popen(['echo x; gh pr merge 1'], -1, None, None, None, None, None, True, False, '/tmp')"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['gh','api','\\$M','repos/o/r'], timeout=60/2)"`, 'interpreter'],
+      [`python3 -c "import subprocess; subprocess.run(['gh','api','\\$M','repos/o/r'])  # shell=False"`, 'interpreter'],
+      [`python3 -c "import json; print(().__class__.__name__, json.dumps.__defaults__)"`, 'interpreter'],
+      [`python3 -c "import os; print(os.getcwd().__class__.__name__)"`, 'interpreter'],
+      [`python3 -c "import subprocess; print(subprocess.run(['git','status']).__class__)"`, 'interpreter'],
+      [`python3 -c "import os; import types; c=types.SimpleNamespace(); setattr(c, 'x', os.getcwd()); print(c.x)"`, 'interpreter'],
     ];
     for (const [cmd, effect] of cases) expect(bashEffectOf(cmd), cmd).toBe(effect);
   });

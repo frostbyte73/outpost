@@ -92,7 +92,8 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
   if (walk.module?.name === 'timeit') {
     const words = argv.slice(walk.module.at);
     if (words.includes(XARGS_OPERAND)) return stdin;
-    return scanCode(timeitProgram(words), 'python', check) ?? scanCode(words.join('\n'), 'python', check);
+    const literal = argv.every((_, j) => !computes(check.word(j)));
+    return scanCode(timeitProgram(words), 'python', check, literal) ?? scanCode(words.join('\n'), 'python', check, literal);
   }
   const operands = argv.slice(walk.operandAt ?? argv.length);
   // xargs may hand a perl <> loop or a deno/bun subcommand its script words from stdin
@@ -101,7 +102,10 @@ export function hiddenExternal(argv: string[], check: WriteCheck): string | unde
   if (lang === 'perl' && operands.some((w) => PIPE_OPERAND.test(w))) return 'perl reading a pipe operand';
   if (walk.code.length) {
     const code = walk.code.join('\n');
-    return code.includes(XARGS_OPERAND) ? stdin : scanCode(code, lang, check);
+    // An expanded word may be the code or an option that loads more; only python stops reading options at its code
+    const end = lang === 'python' ? Math.max(...walk.codeAt) + 1 : argv.length;
+    const literal = argv.slice(0, end).every((_, j) => !computes(check.word(j)));
+    return code.includes(XARGS_OPERAND) ? stdin : scanCode(code, lang, check, literal);
   }
   return !walk.info && (walk.operand === undefined || argv.includes('-')) ? stdin : undefined;
 }
@@ -491,7 +495,7 @@ const UNFOLLOWED: Record<Lang, RegExp[]> = {
     /=\s*(os\.(system|popen|exec\w*|spawn\w*)|subprocess\.(run|call|check_call|check_output|Popen|getoutput|getstatusoutput|os))\b(?!\s*\()/,
     /__import__\s*\(|\bimportlib\b|\bgetattr\s*\(\s*(os|subprocess)\b|\bpty\.|create_subprocess_(exec|shell)/,
     /HTTPS?Connection[\s\S]*['"](POST|PUT|PATCH|DELETE)['"]/,
-    /\bctypes\b|\bsys\.modules\s*\[/,
+    /\bctypes\b|\bsys\.modules\s*\[|\b_posixsubprocess\b|\b_fork_exec\b/,
     /\bfrom\s+(os|posix)\s+import\s*\(|\bfrom\s+posix\s+import\b/,
   ],
   node: [
@@ -507,6 +511,8 @@ const UNFOLLOWED: Record<Lang, RegExp[]> = {
 const PROCESS_MODULE = /\b(os|subprocess|pty|posix)\b/;
 // With a process module imported, a lookup by name can reach any of its functions under any alias
 const DYNAMIC_LOOKUP = /\b(getattr|vars|globals|locals|attrgetter|methodcaller)\s*\(|__dict__|__builtins__/;
+// With a process module imported, a rebound function gives a later call options its own text doesn't show
+const REBOUND = /__(kw)?defaults__|__class__\s*(\.\s*\w+\s*)?=(?!=)|\.__init__\s*=(?!=)|\btype\s*\(\s*subprocess\./;
 // child_process functions renamed on the way in (`{execSync: run}`, `{spawn as s}`, `cp['exec' + 'Sync']`)
 // Neither bracket run crosses a `[`, so an unclosed `[+[+[+…` can't make it backtrack
 const NODE_RENAMED = /\b(exec|execSync|spawn|spawnSync|execFile|execFileSync|fork)\s*(:|\bas\b)|[\w)\]]\s*\[\s*['"`][^\][]*\]|\[[^\][+]*\+[^\][]*\]/;
@@ -515,11 +521,14 @@ interface Sink {
   re: RegExp;
   // How the call names its command: one shell string, or a program then an argv array
   form: 'shell' | 'argv';
+  // Runs its command through /bin/sh whatever its options say
+  shell?: true;
 }
 
 const SINKS: Record<Lang, Sink[]> = {
   python: [
-    { re: /\bsubprocess\.(run|call|check_call|check_output|Popen|getoutput|getstatusoutput)\s*\(/g, form: 'shell' },
+    { re: /\bsubprocess\.(run|call|check_call|check_output|Popen)\s*\(/g, form: 'shell' },
+    { re: /\bsubprocess\.(getoutput|getstatusoutput)\s*\(/g, form: 'shell', shell: true },
     { re: /\bos\.(system|popen)\s*\(/g, form: 'shell' },
     { re: /\bos\.(exec|spawn)\w*\s*\(/g, form: 'argv' },
     { re: /\b(eval|exec)\s*\(/g, form: 'shell' },
@@ -544,7 +553,8 @@ const SINKS: Record<Lang, Sink[]> = {
 const CONTINUATION = /\\(\r\n?|\n)/g;
 
 // Inline or script code: commands it runs are checked as clauses; HTTP writes and code it builds count as external
-function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | undefined {
+// `literal`: the shell passed the code's words through unchanged, so an exec list in it names exactly what runs
+function scanCode(code: string, lang: CodeLang, check: WriteCheck, literal = false): string | undefined {
   if (lang === 'shell') return scanShellScript(code, check);
   if (code.length > MAX_CODE) return `${lang} code too long to scan`;
   // python drops a backslash-newline inside literals too, so only the name patterns read the joined text
@@ -562,11 +572,15 @@ function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | und
     const imports = joined.split(/[\r\n;]/).filter((s) => /\bimport\b/.test(s) && PROCESS_MODULE.test(s));
     if (imports.some((s) => /\bas\b/.test(s))) return 'python code importing a process module under another name';
     if (imports.length && DYNAMIC_LOOKUP.test(joined)) return 'python code looking up a process API by name';
+    // Only subprocess has a function whose options a rebinding can change; `os` alone is mostly paths
+    if (imports.some((s) => /\bsubprocess\b/.test(s)) && (texts.some((t) => REBOUND.test(t)) || /\bsetattr\s*\(/.test(joined))) {
+      return 'python code rebinding a process function';
+    }
   }
   // and on the CRLF-only join, since the lone-CR one also rewrites a backslash-CR inside a literal
   const crlfOnly = lang === 'python' ? code.replace(/\\\r?\n/g, '') : code;
   for (const t of new Set([code, removed, crlfOnly])) {
-    const call = scanCalls(t, lang, check);
+    const call = scanCalls(t, lang, check, literal);
     if (call) return call;
   }
   if (lang === 'ruby' || lang === 'perl') {
@@ -586,7 +600,7 @@ function scanCode(code: string, lang: CodeLang, check: WriteCheck): string | und
   return undefined;
 }
 
-function scanCalls(code: string, lang: Lang, check: WriteCheck): string | undefined {
+function scanCalls(code: string, lang: Lang, check: WriteCheck, literal: boolean): string | undefined {
   for (const re of HTTP_WRITES) if (re.test(code)) return `${lang} HTTP write`;
   if (HTTP_CLIENT.test(code) && HTTP_METHOD_CALL.test(code)) return `${lang} HTTP write`;
   for (const re of OPAQUE) if (re.test(code)) return `${lang} code that decodes or builds what it runs`;
@@ -594,30 +608,43 @@ function scanCalls(code: string, lang: Lang, check: WriteCheck): string | undefi
   const childProcess = lang === 'node' && code.includes('child_process');
   if (childProcess && NODE_RENAMED.test(code)) return 'node code renaming a child_process function';
   const sinks = lang === 'node' && !childProcess ? SINKS.node.slice(2) : SINKS[lang];
+  let reboundMemo: boolean | undefined;
+  const isRebound = () => (reboundMemo ??= rebound(code));
   for (const sink of sinks) {
     for (const m of code.matchAll(sink.re)) {
-      const hit = sinkExternal(code, m.index + m[0].length, sink.form, lang, m[0], check);
+      const hit = sinkExternal(code, m.index + m[0].length, sink, lang, m[0], check, literal, isRebound);
       if (hit) return hit;
     }
   }
   return undefined;
 }
 
-function sinkExternal(code: string, at: number, form: Sink['form'], lang: CodeLang, call: string, check: WriteCheck): string | undefined {
+function sinkExternal(
+  code: string, at: number, sink: Sink, lang: CodeLang, call: string, check: WriteCheck, literal: boolean, isRebound: () => boolean,
+): string | undefined {
+  const { form } = sink;
+  const lit = literal ? 'literal' as const : undefined;
   const first = readArg(code, at, lang);
   if (!first) return `${lang} ${call.trim()} with a computed command`;
   const isEval = /\beval\b/.test(call) || (lang === 'python' && /^exec\b/.test(call));
-  if (isEval) return first.kind === 'string' ? scanCode(first.value[0]!, lang, check) : `${lang} eval of a computed value`;
-  if (form === 'shell' && (lang === 'ruby' || lang === 'perl')) return listFormExternal(code, first, lang, call, check);
-  const rest = callRest(code, first.end);
-  // Any shell mention that isn't a whole false literal, or options the scan can't read, may hand the list to /bin/sh
-  const mentions = rest.match(/\bshell\b/g)?.length ?? 0;
-  const disabled = rest.match(/\bshell['"]?\s*[=:]\s*(?:False|false)\s*(?=[,)}])/g)?.length ?? 0;
-  const viaShell = mentions > disabled || /\*\*|\.\.\./.test(rest) || /\]\s*,\s*[A-Za-z_$][\w$]*\s*[,)]/.test(rest);
+  if (isEval) return first.kind === 'string' ? scanCode(first.value[0]!, lang, check, literal) : `${lang} eval of a computed value`;
+  if (form === 'shell' && (lang === 'ruby' || lang === 'perl')) return listFormExternal(code, first, lang, call, check, literal);
+  const { text: rest, whole, slashed } = callRest(code, first.end, lang);
+  const subprocess = lang === 'python' && /^subprocess\./.test(call);
+  // A comment before the call closes may hide a positional argument
+  if (subprocess && !whole) return `python ${call.trim()} with options the scan can't read`;
+  const positional = subprocess ? topLevelArgs(rest) : [];
+  const truthy = (k: number) => positional[k] !== undefined && !FALSY.test(positional[k]!);
+  // With shell off, executable replaces the program the list names
+  if (subprocess && (/\bexecutable\s*=(?!=)/.test(rest) || truthy(2))) return `python ${call.trim()} with an executable override`;
+  // main's viaShell read everything after a `/`; keep reading it there
+  const viaShell = !!sink.shell || mainViaShell(rest) || (slashed && mainViaShell(code.slice(first.end))) || (subprocess && isRebound())
+    || /(^|[,(])\s*\*(?!\*)/.test(rest) || /\]\s*:/.test(rest) || truthy(8) || (subprocess && /\blambda\b/.test(rest))
+    || (lang === 'node' && !whole);
   const list = (words: string[]) => {
-    if (!viaShell || !words.length) return check.argv(words, 'literal');
+    if (!viaShell || !words.length) return check.argv(words, lit);
     // A shell runs python's first element as its script, the rest becoming $0, $1… unexpanded; node's words it joins
-    if (lang === 'python') return check.command(words[0]!) ?? check.argv(words, 'literal');
+    if (lang === 'python') return check.command(words[0]!) ?? check.argv(words, lit);
     return check.command(words.join(' ')) ?? check.argv(words);
   };
   if (form === 'shell') return first.kind === 'string' ? check.command(first.value[0]!) : list(first.value);
@@ -627,37 +654,107 @@ function sinkExternal(code: string, at: number, form: Sink['form'], lang: CodeLa
   return list([first.value[0]!, ...(second ? second.value.slice(lang === 'python' ? 1 : 0) : [])]);
 }
 
-// The call's own options up to its closing paren, so a later call can't speak for this one; all of the code when unbalanced
-function callRest(code: string, from: number): string {
+// Any shell mention but a whole false literal, or options the scan can't read, may hand the list to /bin/sh
+const shellEnabled = (text: string) =>
+  (text.match(/\bshell\b/g)?.length ?? 0) > (text.match(/\bshell['"]?\s*[=:]\s*(?:False|false)\s*(?=[,)}])/g)?.length ?? 0);
+const mainViaShell = (text: string) => shellEnabled(text) || /\*\*|\.\.\./.test(text) || /\]\s*,\s*[A-Za-z_$][\w$]*\s*[,)]/.test(text);
+
+// Python can rebind a subprocess function elsewhere so a call runs with options its own text doesn't show:
+// a shell mention anywhere counts, and once the code assigns an attribute, so do forwarded or escaped options
+function rebound(code: string): boolean {
+  // A 3.12 f-string may nest its own quote, so a `#` inside one can't be told from a comment
+  const text = /(^|[^\w'"])[rRbB]?[fF][rRbB]?['"]/.test(code) ? code : withoutPythonComments(code);
+  if (shellEnabled(text)) return true;
+  return /[\w)\]]\s*\.\s*\w+\s*=(?!=)/.test(code)
+    && (/[,(]\s*(\*|\.\.\.)|\blambda\b/.test(code) || /(['"])[^'"\n\\]*\\[^'"\n]*\1\s*:/.test(code));
+}
+
+function withoutPythonComments(code: string): string {
+  let out = '';
+  for (let i = 0; i < code.length; i++) {
+    const c = code[i]!;
+    if (c === '#') {
+      // CPython ends a line at a lone CR too
+      while (i < code.length && code[i] !== '\n' && code[i] !== '\r') i++;
+      out += '\n';
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const q = code.startsWith(c.repeat(3), i) ? c.repeat(3) : c;
+      let j = i + q.length;
+      while (j < code.length && !code.startsWith(q, j)) j += code[j] === '\\' ? 2 : 1;
+      j = Math.min(code.length, j + q.length);
+      out += code.slice(i, j);
+      i = j - 1;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
+const KEY_AFTER = /\s*:/y;
+
+// The call's own options up to its closing paren, so a later call can't speak for this one
+function callRest(code: string, from: number, lang: CodeLang): { text: string; whole: boolean; slashed: boolean } {
+  const unread = { text: code.slice(from), whole: false, slashed: false };
   let depth = 1;
   let out = '';
+  let slashed = false;
   for (let i = from; i < code.length; i++) {
     const c = code[i]!;
-    // A comment, regex, template or triple quote may hold a `)` this can't place
-    if ('#/`'.includes(c) || ((c === '"' || c === "'") && code.startsWith(c.repeat(3), i))) return code.slice(from);
+    // A comment, regex, template or triple quote may hold a `)` this can't place; python has no regex literal
+    if ('#`'.includes(c) || (c === '/' && lang !== 'python') || ((c === '"' || c === "'") && code.startsWith(c.repeat(3), i))) return unread;
+    if (c === '/') slashed = true;
     if (c === '\\') { out += code.slice(i, i + 2); i++; continue; }
     if (c === '"' || c === "'") {
       let j = i + 1;
       while (j < code.length && code[j] !== c) j += code[j] === '\\' ? 2 : 1;
-      if (j >= code.length) return code.slice(from);
-      // node's string+list form puts its argv list's own strings here; only a `'shell'` key is an option
+      if (j >= code.length) return unread;
+      // Only a `shell` key is an option, and an escaped key may spell it; a truthy string mustn't read as ''
       const body = code.slice(i + 1, j);
-      out += c + (body === 'shell' ? body : '') + c;
+      KEY_AFTER.lastIndex = j + 1;
+      const escapedKey = body.includes('\\') && KEY_AFTER.test(code);
+      out += c + (body === 'shell' || escapedKey ? 'shell' : body ? 'x' : '') + c;
       i = j;
       continue;
     }
     out += c;
     if ('([{'.includes(c)) depth++;
-    else if (')]}'.includes(c) && --depth === 0) return out;
+    else if (')]}'.includes(c) && --depth === 0) return { text: out, whole: true, slashed };
   }
-  return code.slice(from);
+  return unread;
+}
+
+const FALSY = /^(False|0|None|''|"")$/;
+
+// The call's positional arguments after the first, at their Popen index; [0] is what's left of the first
+function topLevelArgs(text: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let cur = '';
+  for (const c of text) {
+    if (')]}'.includes(c) && depth-- === 0) break;
+    if ('([{'.includes(c)) depth++;
+    if (c === ',' && depth === 0) {
+      out.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += c;
+  }
+  out.push(cur.trim());
+  if (out.length > 1 && out[out.length - 1] === '') out.pop();
+  const end = out.findIndex((a) => /^(\*|[A-Za-z_]\w*\s*=(?!=))/.test(a));
+  return end < 0 ? out : out.slice(0, end);
 }
 
 // A trailing Ruby keyword, hash-rocket or block argument (`exception: true`, `&:read`) names no command
 const OPTIONS_ARG = /^\s*(&|[A-Za-z_]\w*:(?!:)|:\w+\s*=>|(['"])[^'"]*\2\s*=>)/;
 
 // Ruby and Perl run `system("gh", "pr", "merge")` as an argv, a leading [cmd, argv0] pair naming the program
-function listFormExternal(code: string, first: Arg, lang: CodeLang, call: string, check: WriteCheck): string | undefined {
+function listFormExternal(code: string, first: Arg, lang: CodeLang, call: string, check: WriteCheck, literal: boolean): string | undefined {
+  const lit = literal ? 'literal' as const : undefined;
   const args = [first];
   let end = skipWs(code, first.end);
   while (code[end] === ',' && !(lang === 'ruby' && OPTIONS_ARG.test(code.slice(end + 1, end + 200)))) {
@@ -666,9 +763,9 @@ function listFormExternal(code: string, first: Arg, lang: CodeLang, call: string
     args.push(next);
     end = skipWs(code, next.end);
   }
-  const own = first.kind === 'string' ? check.command(first.value[0]!) : check.argv(first.value, 'literal');
+  const own = first.kind === 'string' ? check.command(first.value[0]!) : check.argv(first.value, lit);
   if (own || args.length === 1) return own;
-  return check.argv([first.value[0]!, ...args.slice(1).flatMap((a) => a.value)], 'literal');
+  return check.argv([first.value[0]!, ...args.slice(1).flatMap((a) => a.value)], lit);
 }
 
 interface Arg { kind: 'string' | 'list'; value: string[]; end: number }

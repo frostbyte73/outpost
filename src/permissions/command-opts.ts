@@ -264,6 +264,8 @@ export type InterpWalk =
   | { unaccounted: string }
   | {
       code: string[];
+      // Where each code string sits in argv, so the scan can ask whether the shell expanded it
+      codeAt: number[];
       operand: string | undefined;
       operandAt?: number;
       info: boolean;
@@ -281,11 +283,12 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
   const deno = prog === 'deno';
   const nodeItself = prog === 'node' || prog === 'nodejs';
   const code: string[] = [];
+  const codeAt: number[] = [];
   let info = false;
   let interactive = false;
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === '--') return { code, operand: argv[i + 1], operandAt: i + 1, info, interactive };
+    if (a === '--') return { code, codeAt, operand: argv[i + 1], operandAt: i + 1, info, interactive };
     // `deno eval <code>` (and node's own `eval` alias) takes its code as the next word
     if (lang === 'node' && a === 'eval') {
       let k = i + 1;
@@ -293,8 +296,8 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       const next = argv[k];
       if (next?.startsWith('-')) return { unaccounted: `${prog} eval option ${next}` };
       return next === undefined
-        ? { code, operand: a, operandAt: i, info, interactive }
-        : { code: [...code, next], operand: undefined, operandAt: k + 1, info, interactive };
+        ? { code, codeAt, operand: a, operandAt: i, info, interactive }
+        : { code: [...code, next], codeAt: [...codeAt, k], operand: undefined, operandAt: k + 1, info, interactive };
     }
     if (a === '-' || !a.startsWith('-')) {
       // A repl takes --eval code or reads stdin; bun exec runs a Bun shell script, whose syntax isn't bash's
@@ -302,7 +305,7 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       if (prog === 'bun' && a === 'exec') return { unaccounted: 'bun exec' };
       // `node inspect` runs the script under a debugger that reads stdin
       if (nodeItself && a === 'inspect') interactive = true;
-      return { code, operand: a, operandAt: i, info, interactive };
+      return { code, codeAt, operand: a, operandAt: i, info, interactive };
     }
     if (LANG_INFO[lang].has(a)) { info = true; continue; }
     if (a.startsWith('--')) {
@@ -311,10 +314,15 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       // node reads `_` and `-` in an option name alike
       const name = lang === 'node' ? `--${raw.slice(2).replace(/_/g, '-')}` : raw;
       // `node --run <script>` runs a package.json script, not a program on stdin
-      if (lang === 'node' && name === '--run') return { code, operand: undefined, info: true };
+      if (lang === 'node' && name === '--run') return { code, codeAt, operand: undefined, info: true };
       if (lang === 'node' && (name === '--eval' || name === '--print')) {
-        if (eq >= 0) code.push(a.slice(eq + 1));
-        else if (argv[i + 1] !== undefined && (name === '--eval' || !argv[i + 1]!.startsWith('-'))) code.push(argv[++i]!);
+        if (eq >= 0) {
+          code.push(a.slice(eq + 1));
+          codeAt.push(i);
+        } else if (argv[i + 1] !== undefined && (name === '--eval' || !argv[i + 1]!.startsWith('-'))) {
+          code.push(argv[++i]!);
+          codeAt.push(i);
+        }
         continue;
       }
       // node's URL parser drops control characters and spaces before reading the scheme
@@ -336,7 +344,7 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       const rest = a.slice(j + 1);
       if (lang === 'python' && c === 'm') {
         const mod = rest ? { name: rest, at: i + 1 } : { name: argv[i + 1] ?? '', at: i + 2 };
-        return { code, operand: undefined, info: true, interactive, module: mod };
+        return { code, codeAt, operand: undefined, info: true, interactive, module: mod };
       }
       if (c === 'i' && (lang === 'python' || nodeItself)) interactive = true;
       if (OCTAL_LETTERS[lang].includes(c)) {
@@ -367,7 +375,7 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
           return { unaccounted: 'deno option -c' };
         }
         // With a `-` in argv, reading the value as the operand keeps the stdin verdict
-        if (argv.includes('-')) return { code, operand: value, operandAt: i + 1, info, interactive };
+        if (argv.includes('-')) return { code, codeAt, operand: value, operandAt: i + 1, info, interactive };
         i++;
         break;
       }
@@ -378,11 +386,15 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       }
       if (CODE_LETTERS[lang].includes(c)) {
         // CPython hands everything after -c to the script as sys.argv
-        if (lang === 'python') return { code: [...code, rest || (argv[i + 1] ?? '')], operand: undefined, info, interactive };
+        if (lang === 'python') {
+          return { code: [...code, rest || (argv[i + 1] ?? '')], codeAt: [...codeAt, rest ? i : i + 1], operand: undefined, info, interactive };
+        }
         // node takes its code only as the next argument, so `-pe` is two flags, and `-p` before a flag is one too
         if (lang === 'node' && (rest || (c === 'p' && argv[i + 1]?.startsWith('-')))) continue;
-        if (lang !== 'node') code.push(rest || (argv[++i] ?? ''));
-        else if (argv[i + 1] !== undefined) code.push(argv[++i]!);
+        if (lang !== 'node' && rest) code.push(rest);
+        else if (lang !== 'node' || argv[i + 1] !== undefined) code.push(argv[++i] ?? '');
+        else break;
+        codeAt.push(i);
         break;
       }
       // perl reads a switch word's text after whitespace as more switches, so `-F: -e…` carries code
@@ -397,5 +409,5 @@ export function walkInterpreter(argv: readonly string[], lang: Lang, prog: strin
       if (!FLAG_LETTERS[lang].includes(c)) return { unaccounted: `${lang} option -${c}` };
     }
   }
-  return { code, operand: undefined, info, interactive };
+  return { code, codeAt, operand: undefined, info, interactive };
 }
