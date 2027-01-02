@@ -7,14 +7,22 @@ import { DEFAULT_EDITOR_COMMAND, VALID_THEMES } from './settings.js';
 const bool = (v) => (typeof v === 'boolean' ? v : undefined);
 const strings = (v) => Array.isArray(v) && v.every((r) => typeof r === 'string');
 const plainObject = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : undefined);
+
+function parseReviewIntake(v) {
+  if (!plainObject(v) || !strings(v.repos)) return undefined;
+  // `true` is the stored shape from before scoping existed
+  const mode = v.reviewRequested === true ? 'all' : ['all', 'scoped'].includes(v.reviewRequested) ? v.reviewRequested : 'off';
+  const scopes = strings(v.reviewRequestedScopes) ? v.reviewRequestedScopes : [];
+  return { repos: v.repos, reviewRequested: mode, reviewRequestedScopes: scopes };
+}
 const KEYS = {
   shellCommands: { fallback: false, parse: bool },
   improverAutoApply: { fallback: false, parse: bool },
   launchConcurrency: { fallback: 5, parse: (v) => (Number.isInteger(v) && v >= 1 ? v : undefined) },
   editorCommand: { fallback: DEFAULT_EDITOR_COMMAND, parse: (v) => (typeof v === 'string' && v.trim() ? v.trim() : undefined) },
   prReviewIntake: {
-    fallback: { repos: [], reviewRequested: false },
-    parse: (v) => (plainObject(v) && strings(v.repos) && typeof v.reviewRequested === 'boolean' ? v : undefined),
+    fallback: { repos: [], reviewRequested: 'off', reviewRequestedScopes: [] },
+    parse: parseReviewIntake,
   },
   prReviewers: { fallback: [], parse: (v) => (strings(v) ? v : undefined) },
   preapprovalDefaults: { fallback: {}, parse: plainObject },

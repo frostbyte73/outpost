@@ -61,21 +61,35 @@ describe('PreferencesStore', () => {
 
   describe('getPrReviewIntake', () => {
     it('defaults to both modes off', () => {
-      expect(newStore().getPrReviewIntake()).toEqual({ repos: [], reviewRequested: false });
+      expect(newStore().getPrReviewIntake()).toEqual({ repos: [], reviewRequested: 'off', reviewRequestedScopes: [] });
     });
 
     it('drops malformed values', () => {
       const s = newStore();
       s.merge({ prReviewIntake: 'yes' });
-      expect(s.getPrReviewIntake()).toEqual({ repos: [], reviewRequested: false });
-      s.merge({ prReviewIntake: { repos: 'a/b', reviewRequested: 'true' } });
-      expect(s.getPrReviewIntake()).toEqual({ repos: [], reviewRequested: false });
+      expect(s.getPrReviewIntake()).toEqual({ repos: [], reviewRequested: 'off', reviewRequestedScopes: [] });
+      s.merge({ prReviewIntake: { repos: 'a/b', reviewRequested: 'true', reviewRequestedScopes: 'livekit' } });
+      expect(s.getPrReviewIntake()).toEqual({ repos: [], reviewRequested: 'off', reviewRequestedScopes: [] });
     });
 
-    it('keeps valid repos, lowercased and deduped', () => {
+    it('reads a stored true as review requests everywhere', () => {
       const s = newStore();
-      s.merge({ prReviewIntake: { repos: ['Frostbyte73/Outpost', 'frostbyte73/outpost', 'nope', 3, ' a.b/c_d '], reviewRequested: true } });
-      expect(s.getPrReviewIntake()).toEqual({ repos: ['frostbyte73/outpost', 'a.b/c_d'], reviewRequested: true });
+      s.merge({ prReviewIntake: { repos: [], reviewRequested: true } });
+      expect(s.getPrReviewIntake().reviewRequested).toBe('all');
+    });
+
+    it('keeps valid repos and scopes, lowercased and deduped', () => {
+      const s = newStore();
+      s.merge({ prReviewIntake: {
+        repos: ['Frostbyte73/Outpost', 'frostbyte73/outpost', 'nope', 3, ' a.b/c_d '],
+        reviewRequested: 'scoped',
+        reviewRequestedScopes: ['LiveKit', 'livekit', 'a/b/c', 'Frostbyte73/Outpost'],
+      } });
+      expect(s.getPrReviewIntake()).toEqual({
+        repos: ['frostbyte73/outpost', 'a.b/c_d'],
+        reviewRequested: 'scoped',
+        reviewRequestedScopes: ['livekit', 'frostbyte73/outpost'],
+      });
     });
   });
 });

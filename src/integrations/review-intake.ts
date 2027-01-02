@@ -71,10 +71,17 @@ export class ReviewIntake {
   }
 
   async runOnce(): Promise<{ outcome: 'ok' | 'error' }> {
-    const { repos, reviewRequested } = this.deps.settings();
+    const { repos, reviewRequested, reviewRequestedScopes } = this.deps.settings();
     const searches = repos.map((r) => [`--repo=${r}`, '--', '-author:@me']);
     // `user-` excludes team requests, which CODEOWNERS orgs attach to nearly every PR
-    if (reviewRequested) searches.push(['--', 'user-review-requested:@me']);
+    const requested = 'user-review-requested:@me';
+    if (reviewRequested === 'all') searches.push(['--', requested]);
+    if (reviewRequested === 'scoped') {
+      for (const s of reviewRequestedScopes) {
+        // `user:` matches an org or a personal account, where `org:` misses the latter
+        searches.push(s.includes('/') ? [`--repo=${s}`, '--', requested] : ['--', `user:${s}`, requested]);
+      }
+    }
 
     const byUrl = new Map<string, IntakePr>();
     let failed = false;

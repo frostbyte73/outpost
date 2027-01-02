@@ -11,7 +11,8 @@ function ghPr(repo: string, number: number) {
 
 interface HarnessOpts {
   repos?: string[];
-  reviewRequested?: boolean;
+  reviewRequested?: 'off' | 'all' | 'scoped';
+  scopes?: string[];
   results?: Record<string, unknown[] | Error>;
   projects?: Record<string, string | null>;
   existing?: string[];
@@ -27,7 +28,7 @@ function harness(opts: HarnessOpts) {
   const settled: Array<[string, string]> = [];
   const existing = new Set(opts.existing ?? []);
   const intake = new ReviewIntake({
-    settings: () => ({ repos: opts.repos ?? [], reviewRequested: opts.reviewRequested ?? false }),
+    settings: () => ({ repos: opts.repos ?? [], reviewRequested: opts.reviewRequested ?? 'off', reviewRequestedScopes: opts.scopes ?? [] }),
     projects: () => Object.keys(opts.projects ?? {}),
     homeDir: '/home/testuser',
     unapprovedReviews: () => opts.unapproved ?? [],
@@ -64,7 +65,7 @@ describe('ReviewIntake', () => {
   });
 
   it('searches each watched repo excluding your own PRs, and direct review requests when on', async () => {
-    const h = harness({ repos: ['frostbyte73/outpost'], reviewRequested: true });
+    const h = harness({ repos: ['frostbyte73/outpost'], reviewRequested: 'all' });
     await h.intake.runOnce();
     const base = ['search', 'prs', '--state=open', '--draft=false', '--limit=100', '--json', 'url,number,title,repository,author'];
     expect(h.calls).toEqual([
@@ -73,10 +74,20 @@ describe('ReviewIntake', () => {
     ]);
   });
 
+  it('scopes direct review requests to each listed org or repo', async () => {
+    const h = harness({ reviewRequested: 'scoped', scopes: ['livekit', 'frostbyte73/outpost'] });
+    await h.intake.runOnce();
+    const base = ['search', 'prs', '--state=open', '--draft=false', '--limit=100', '--json', 'url,number,title,repository,author'];
+    expect(h.calls).toEqual([
+      [...base, '--', 'user:livekit', 'user-review-requested:@me'],
+      [...base, '--repo=frostbyte73/outpost', '--', 'user-review-requested:@me'],
+    ]);
+  });
+
   it('creates one job for a PR both searches return', async () => {
     const pr = ghPr('frostbyte73/outpost', 16);
     const h = harness({
-      repos: ['frostbyte73/outpost'], reviewRequested: true,
+      repos: ['frostbyte73/outpost'], reviewRequested: 'all',
       results: { '--repo=frostbyte73/outpost': [pr], 'user-review-requested:@me': [pr] },
     });
     await h.intake.runOnce();
@@ -112,7 +123,7 @@ describe('ReviewIntake', () => {
 
   it('prepends add-project for an unregistered repo and reviews against its clone', async () => {
     const h = harness({
-      reviewRequested: true,
+      reviewRequested: 'all',
       results: { 'user-review-requested:@me': [ghPr('livekit/protocol', 482)] },
       projects: { '/src/outpost': 'frostbyte73/outpost', '/src/broken': null },
     });

@@ -7,12 +7,24 @@ import type { PlanAutoApprove } from '../work/plan-auto-approve.js';
 
 export type PreferencesBlob = Record<string, unknown>;
 
+export type ReviewRequestedMode = 'off' | 'all' | 'scoped';
+
 export interface PrReviewIntake {
   repos: string[];
-  reviewRequested: boolean;
+  reviewRequested: ReviewRequestedMode;
+  // Each an `owner` or `owner/repo`; only read when reviewRequested is 'scoped'
+  reviewRequestedScopes: string[];
 }
 
 const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const SCOPE_RE = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?$/;
+
+function normalizedList(raw: unknown, re: RegExp): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw
+    .filter((r): r is string => typeof r === 'string' && re.test(r.trim()))
+    .map((r) => r.trim().toLowerCase()))];
+}
 
 // Schema-light client-preferences store synced across devices. The daemon does
 // not enumerate individual preferences — it stores one opaque JSON value per
@@ -71,14 +83,17 @@ export class PreferencesStore {
   getPrReviewIntake(): PrReviewIntake {
     const raw = (this.get() as { prReviewIntake?: unknown }).prReviewIntake;
     const o = raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? raw as { repos?: unknown; reviewRequested?: unknown }
+      ? raw as { repos?: unknown; reviewRequested?: unknown; reviewRequestedScopes?: unknown }
       : {};
-    const repos = Array.isArray(o.repos)
-      ? [...new Set(o.repos
-          .filter((r): r is string => typeof r === 'string' && REPO_RE.test(r.trim()))
-          .map((r) => r.trim().toLowerCase()))]
-      : [];
-    return { repos, reviewRequested: o.reviewRequested === true };
+    // `true` is the stored shape from before scoping existed
+    const reviewRequested: ReviewRequestedMode = o.reviewRequested === true || o.reviewRequested === 'all'
+      ? 'all'
+      : o.reviewRequested === 'scoped' ? 'scoped' : 'off';
+    return {
+      repos: normalizedList(o.repos, REPO_RE),
+      reviewRequested,
+      reviewRequestedScopes: normalizedList(o.reviewRequestedScopes, SCOPE_RE),
+    };
   }
 
   getPrReviewers(): string[] {
