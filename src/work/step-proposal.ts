@@ -28,7 +28,7 @@ export function withoutOversizedPlan(s: Step): Step {
   const artifacts = oversizedDiff
     ? Object.fromEntries(Object.entries(rest).filter(([k]) => !['implementation', 'review', 'reviewFixes'].includes(k)))
     : rest;
-  return { ...s, artifacts, specApprovedAt: undefined };
+  return { ...s, artifacts, specApprovedAt: undefined, ...(oversizedDiff ? { reviewSeen: undefined } : {}) };
 }
 
 // Everything else on a step is daemon or user state; letting a plan seed it grants what nobody approved.

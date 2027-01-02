@@ -1,4 +1,5 @@
 import type { Dispatch, OrchestratedStep, WorkspaceRef } from './work-types.js';
+import type { WriteDraft } from './write-draft.js';
 import { readonlyView } from './workspace.js';
 import { PASS_RE } from '../steps/review-convergence.js';
 import { nextPipelineStep, REVIEW_STAGE, type PipelineStep } from '../steps/review-pipeline.js';
@@ -19,6 +20,9 @@ export interface ReviewPipelineHost {
 
 const LIVE = new Set<Dispatch['status']>(['queued', 'running', 'awaiting_approval']);
 
+type Spare = (d: Dispatch) => boolean;
+const spareNone: Spare = () => false;
+
 // Cancels every live stage child; the running parents are returned for the caller to settle, which queues dispatch-done.
 export function stopReviews(dispatches: Dispatch[], now: number): { dispatches: Dispatch[]; sessions: string[]; parents: string[] } {
   const stops = (d: Dispatch) => LIVE.has(d.status) && !!d.parentDispatchId;
@@ -29,6 +33,24 @@ export function stopReviews(dispatches: Dispatch[], now: number): { dispatches: 
   };
 }
 
+// Cancels unspared live dispatches in place: once a step stops or restarts, their dispatch-done would be stale
+export function stopLiveDispatches(dispatches: Dispatch[], now: number, reason: string, spare: Spare = spareNone): Dispatch[] {
+  return dispatches.map((d) => LIVE.has(d.status) && !spare(d) ? { ...d, status: 'cancelled', finishedAt: now, failure: reason } : d);
+}
+
+// Session ids of the live dispatches stopLiveDispatches would cancel
+export function liveSessions(dispatches: Dispatch[], spare: Spare = spareNone): string[] {
+  return dispatches.filter((d) => LIVE.has(d.status) && !spare(d) && d.sessionId).map((d) => d.sessionId!);
+}
+
+// Killed midway, a dispatch running a write the user approved leaves nothing recording which calls landed
+export function runsApprovedWrite(drafts: WriteDraft[] | undefined, isWorking: (sessionId: string) => boolean): Spare {
+  // A pin is consumed as its call starts, so the last call still runs with every pin spent
+  return (d) => d.status === 'running' && (drafts ?? []).some((w) =>
+    !!w.approvedAt && w.raisedBy.kind === 'dispatch' && w.raisedBy.dispatchId === d.id
+    && ((!!d.sessionId && isWorking(d.sessionId)) || w.calls.some((c) => c.consumedAt === undefined)));
+}
+
 // Stamps a queued code.review-diff dispatch as a running pipeline, then drives its first stage.
 export async function startReviewPipeline(h: ReviewPipelineHost, jobId: string, stepId: string, parentId: string): Promise<void> {
   const step = h.getStep(jobId, stepId);
@@ -37,17 +59,27 @@ export async function startReviewPipeline(h: ReviewPipelineHost, jobId: string, 
   if (parent.pipeline) { advanceReviewPipeline(h, jobId, stepId, parentId); return; }
   if (parent.status !== 'queued') return;
 
+  const stopped = (s: OrchestratedStep) => s.cancelled || !!s.failure || !h.jobAcceptsWork(jobId);
+  const cancelParent = (s: OrchestratedStep): OrchestratedStep => ({
+    ...s, dispatches: s.dispatches.map((d) => d.id === parentId && d.status === 'queued' ? { ...d, status: 'cancelled', finishedAt: h.now() } : d),
+  });
+  const failProvision = (failure: string) => {
+    const cur = h.getStep(jobId, stepId);
+    if (!cur || stopped(cur)) h.mutateStep(jobId, stepId, cancelParent);
+    else h.settle(jobId, stepId, parentId, 'failed', { failure });
+  };
+
   let worktreePath = typeof parent.inputs?.worktreePath === 'string' ? parent.inputs.worktreePath : undefined;
   const provisioned = !worktreePath;
   if (!worktreePath) {
     try {
       worktreePath = await h.provision(parent.id, parent.workspace ?? readonlyView(step.workspace), step.inputs) ?? undefined;
     } catch (e) {
-      h.settle(jobId, stepId, parentId, 'failed', { failure: `workspace provision failed: ${(e as Error).message ?? e}` });
+      failProvision(`workspace provision failed: ${(e as Error).message ?? e}`);
       return;
     }
     if (!worktreePath) {
-      h.settle(jobId, stepId, parentId, 'failed', { failure: 'the review has no tree to read: pass inputs.worktreePath or a workspace' });
+      failProvision('the review has no tree to read: pass inputs.worktreePath or a workspace');
       return;
     }
   }
@@ -58,9 +90,7 @@ export async function startReviewPipeline(h: ReviewPipelineHost, jobId: string, 
   const pipeline = { pass, worktreePath, base };
   let stamped = false;
   h.mutateStep(jobId, stepId, (s) => {
-    if (s.cancelled || s.failure || !h.jobAcceptsWork(jobId)) {
-      return { ...s, dispatches: s.dispatches.map((d) => d.id === parentId && d.status === 'queued' ? { ...d, status: 'cancelled', finishedAt: h.now() } : d) };
-    }
+    if (stopped(s)) return cancelParent(s);
     return {
       ...s,
       dispatches: s.dispatches.map((d) => {

@@ -1582,12 +1582,12 @@ async function main() {
       if (first) {
         const mid = new Set([...(busy ?? runningSessions()), ...queuedTurns]);
         for (const id of ids) {
-          const key = owned.get(id);
+          const own = owned.get(id);
           // A user session with no transcript yet isn't archived, just new
           if (!owned.has(id) && sessionStore.findSession(id)?.session.archived) continue;
-          const wt = key ? worktreeManager.get(key) : undefined;
+          const wt = own?.key ? worktreeManager.get(own.key) : undefined;
           // Stands in until a transcript names the real cwd: a worktree-less owned session spawned here
-          const cwd = wt && !wt.archivedAt ? wt.worktreePath : process.cwd();
+          const cwd = wt && !wt.archivedAt ? wt.worktreePath : own?.cwd ?? process.cwd();
           try {
             remote!.adopt(id, () => manager.adopt(id, mid.has(id), cwd));
           } catch (e) {

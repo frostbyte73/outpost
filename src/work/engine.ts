@@ -37,7 +37,7 @@ import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, replanReq
 import { readonlyView, sameWorkspace, sessionWorkspaceError, workspaceError } from './workspace.js';
 import { waitSessionContext } from './wait-session-context.js';
 import {
-  ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, resumeLostSteps, rehydrateSessionBindings as rehydrateBindings, stallIdleSessions as stallIdle,
+  ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, resumeLostSteps, rehydrateSessionBindings as rehydrateBindings, stageTreeOf, stallIdleSessions as stallIdle,
   type RestartHost, type SessionRole,
 } from './restart-reconcile.js';
 import { hasUserSession, type SessionReport } from './work-launch.js';
@@ -57,7 +57,7 @@ import { deliverImmediate } from '../steps/orchestrated-inbox.js';
 import { ControllerCompactor } from './controller-compaction.js';
 import { estimateMiss, handWrittenSize, planSize, type Size } from '../steps/plan-size.js';
 import { REVIEW_DIFF, startsReviewPass } from '../steps/review-convergence.js';
-import { advanceReviewPipeline, startReviewPipeline, stopReviews, type ReviewPipelineHost } from './review-pipeline-host.js';
+import { advanceReviewPipeline, liveSessions, runsApprovedWrite, startReviewPipeline, stopLiveDispatches, stopReviews, type ReviewPipelineHost } from './review-pipeline-host.js';
 import { reconcile, validateDispositions } from './reconcile.js';
 import { decideJobTransitions, owesStepReview, linearIssueRef, type JobTransition } from '../jobs/lifecycle.js';
 import { AUTH_STOP_ERRORS, currentStalls } from './job-liveness.js';
@@ -778,7 +778,7 @@ export class WorkEngine {
     rehydrateBindings(this.restartHost());
   }
 
-  ownedSessionIds(): Map<string, string | undefined> {
+  ownedSessionIds(): Map<string, { key?: string; cwd?: string }> {
     return ownedSessionIds(this.opts.queue.list());
   }
 
@@ -890,7 +890,10 @@ export class WorkEngine {
     let markedFailed = false;
     for (const t of transitions) {
       if (t.kind === 'mark-done') {
-        this.mutate(jobId, (jj) => this.appendEvent({ ...jj, state: 'done' }, { kind: 'state_changed', who: 'orchestrator', body: 'all steps resolved' }));
+        this.mutate(jobId, (jj) => this.appendEvent(
+          { ...jj, state: 'done', steps: this.stopJobDispatches(jj.steps, 'job marked done') },
+          { kind: 'state_changed', who: 'orchestrator', body: 'all steps resolved' },
+        ));
         markedDone = true;
       } else if (t.kind === 'mark-failed') {
         this.mutate(jobId, (jj) => this.appendEvent({ ...jj, state: 'failed' }, { kind: 'state_changed', who: 'orchestrator', body: 'halted: a step failed' }));
@@ -1286,8 +1289,29 @@ export class WorkEngine {
     const j = this.opts.queue.get(jobId);
     if (!j) return;
     await this.terminateJobResources(j);
-    this.mutate(jobId, (jj) => this.appendEvent({ ...jj, state: 'abandoned' }, { kind: 'abandoned', who: 'user' }));
+    this.mutate(jobId, (jj) => this.appendEvent(
+      { ...jj, state: 'abandoned', steps: this.stopJobDispatches(jj.steps, 'job abandoned') },
+      { kind: 'abandoned', who: 'user' },
+    ));
     await this.releaseChildren(j);
+  }
+
+  // terminateJobResources closes these sessions; only the records would be left claiming to run
+  private stopJobDispatches(steps: Step[], reason: string): Step[] {
+    return steps.map((s) => s.type === 'orchestrated' ? this.stopStepDispatches(s, reason) : s);
+  }
+
+  // Nobody is left to approve a pending draft once its step or job stopped
+  private stopStepDispatches(s: OrchestratedStep, reason: string, spare?: (d: Dispatch) => boolean): OrchestratedStep {
+    return {
+      ...s,
+      dispatches: stopLiveDispatches(s.dispatches, this.ctx.now(), reason, spare),
+      drafts: (s.drafts ?? []).filter((d) => !!d.approvedAt),
+    };
+  }
+
+  private spareApprovedWrites(drafts: WriteDraft[] | undefined): (d: Dispatch) => boolean {
+    return runsApprovedWrite(drafts, (id) => this.opts.sessionManager.isWorking(id));
   }
 
   // Settle a job as done by hand — the work finished outside Outpost (CI fixed manually,
@@ -1308,7 +1332,7 @@ export class WorkEngine {
     this.mutate(jobId, (jj) => this.appendEvent({
       ...jj,
       state: 'done',
-      steps: jj.steps.map((s) => (s.cancelled || handlerFor(s).isResolved(s)
+      steps: this.stopJobDispatches(jj.steps, 'job marked done').map((s) => (s.cancelled || handlerFor(s).isResolved(s)
         ? s
         : ({ ...s, cancelled: true, updatedAt: now } as Step))),
     }, { kind: 'state_changed', ...by }));
@@ -1620,6 +1644,8 @@ export class WorkEngine {
     // ahead of it — which sank every insertion to the end of the plan.
     const keptById = new Map(recon.kept.map((k) => [k.stepId, k]));
     const retired: Array<string | undefined> = [];
+    const stoppedSessions: string[] = [];
+    const resetGates: string[] = [];
     const proposedOrdered: Step[] = j.pendingReconciliation.proposed.map((p, i) => {
       const kept = p.keepId ? keptById.get(p.keepId) : undefined;
       if (kept) {
@@ -1634,7 +1660,13 @@ export class WorkEngine {
         const base = cur.state === 'replan_requested' ? this.resetStep(cleared(), this.replanAttempt(cur))
           : cur.failure ? this.resetStep(cleared(), { at: this.ctx.now(), failure: cur.failure.reason })
           : cur;
-        if (base !== cur) retired.push(...sessionsDroppedByReset(cur));
+        if (base !== cur) {
+          retired.push(...sessionsDroppedByReset(cur));
+          if (cur.type === 'orchestrated') {
+            stoppedSessions.push(...liveSessions(cur.dispatches, this.spareApprovedWrites(cur.drafts)));
+            resetGates.push(cur.id);
+          }
+        }
         const patched = { ...base, ...kept.patch, updatedAt: this.ctx.now() } as Step;
         // A new delay on a step that hasn't started re-stamps when it is next.
         if ('delaySec' in kept.patch && !stepHasBegun(base) && (base.startAt == null || base.startAt > this.ctx.now())) {
@@ -1649,16 +1681,13 @@ export class WorkEngine {
       return opts.auto ? this.autoApprovedPreapprovals(j, fresh) : withUserPreapprovals(fresh, stepPreapprovals?.[`#${i}`]);
     });
 
-    const stageSessions: string[] = [];
-    const stoppedParents: Array<[string, string]> = [];
     const cancelledTail: Step[] = j.steps
       .filter((s) => cancelledSet.has(s.id) && s.state !== 'resolved')
       .map((s) => {
         if (s.type !== 'orchestrated') return { ...s, cancelled: true, updatedAt: this.ctx.now() } as Step;
-        const reviews = stopReviews(s.dispatches, this.ctx.now());
-        stageSessions.push(...reviews.sessions);
-        stoppedParents.push(...reviews.parents.map((id): [string, string] => [s.id, id]));
-        return { ...s, dispatches: reviews.dispatches, cancelled: true, updatedAt: this.ctx.now() };
+        const spare = this.spareApprovedWrites(s.drafts);
+        stoppedSessions.push(...liveSessions(s.dispatches, spare));
+        return { ...this.stopStepDispatches(s, 'step dropped from the plan', spare), cancelled: true, updatedAt: this.ctx.now() };
       });
     // A completed step the stale reconciliation dropped survives in place rather than
     // vanishing from the plan — it is history, and the timeline is the record of it.
@@ -1677,8 +1706,8 @@ export class WorkEngine {
       state: 'executing',
     }, { kind: 'plan_reconciled', who: opts.auto ? 'system' : 'user', ...(opts.why ? { body: opts.why } : {}) }));
     this.retireSessions(retired);
-    void this.closeSessions(stageSessions).catch((e) => console.error(`[work] closing cancelled review stages: ${(e as Error).message}`));
-    for (const [sid, id] of stoppedParents) this.settleDispatch(jobId, sid, id, 'cancelled', { failure: 'review stopped: its step was dropped from the plan' });
+    for (const id of resetGates) this.opts.decisions?.settle(gateKey(jobId, id));
+    void this.closeSessions(stoppedSessions).catch((e) => console.error(`[work] closing dropped steps' dispatches: ${(e as Error).message}`));
     this.detachCancelledChildren(jobId);
     void this.tickOne(jobId);
   }
@@ -1770,7 +1799,7 @@ export class WorkEngine {
       advanceReviewPipeline(this.reviewPipelineHost(), jobId, stepId, parent.id);
       return;
     }
-    pushInbox(this.orchestratedHost(), jobId, stepId, { kind: 'dispatch-done', dispatchId });
+    if (this.jobAcceptsWork(jobId)) pushInbox(this.orchestratedHost(), jobId, stepId, { kind: 'dispatch-done', dispatchId });
   }
 
   // A session POSTs /work/step-resolved (or calls submit_step_output). `payload.output` is
@@ -2607,6 +2636,7 @@ export class WorkEngine {
     if (!j || s?.type !== 'orchestrated') return;
     const d = s.dispatches.find((x) => x.id === dispatchId);
     if (!d || !d.sessionId) return;
+    if (!this.jobAcceptsWork(jobId)) return;
     const sessionId = d.sessionId;
     const workspace = d.workspace ?? readonlyView(s.workspace);
     let ws: { path: string | null };
@@ -2646,6 +2676,7 @@ export class WorkEngine {
         const target = cur?.type === 'orchestrated' ? cur.dispatches.find((x) => x.id === dispatchId) : undefined;
         if (!target || target.sessionId !== sessionId || target.status === 'done'
           || target.status === 'failed' || target.status === 'cancelled') return false;
+        if (!this.jobAcceptsWork(jobId)) return false;
         if (reminder && this.reminderStale(sessionId)) return false;
         this.roleBySession.set(sessionId, { role: 'dispatch', jobId, stepId, dispatchId });
         this.bindAction(sessionId, d.action);
@@ -2936,8 +2967,7 @@ export class WorkEngine {
 
   // A review stage runs in the tree it reviews, so that repo's CLAUDE.md is the one it loads
   private dispatchCwd(d: Dispatch, provisioned: string | null): string {
-    const stageTree = d.parentDispatchId && typeof d.inputs?.worktreePath === 'string' ? d.inputs.worktreePath : undefined;
-    return provisioned ?? stageTree ?? this.orchestratorCwd();
+    return provisioned ?? stageTreeOf(d) ?? this.orchestratorCwd();
   }
 
   private reviewPipelineHost(): ReviewPipelineHost {
@@ -2945,7 +2975,7 @@ export class WorkEngine {
     return {
       getStep: host.getStep,
       mutateStep: host.mutateStep,
-      jobAcceptsWork: (jobId) => this.jobAcceptsStepWork(jobId) && !this.terminatingJobs.has(jobId),
+      jobAcceptsWork: (jobId) => this.jobAcceptsWork(jobId),
       provision: async (id, ws, inputs) => (await this.opts.worktreeManager.provision(id, ws, { expectRepo: expectRepoOf(inputs) })).path,
       releaseTree: (id) => {
         void this.archiveWorktreeFor(id).catch((e) => console.error(`[work] releasing review tree ${id}: ${(e as Error).message}`));
@@ -3021,6 +3051,11 @@ export class WorkEngine {
   private jobAcceptsStepWork(jobId: string): boolean {
     const state = this.opts.queue.get(jobId)?.state;
     return state !== undefined && state !== 'abandoned' && state !== 'done';
+  }
+
+  // False during teardown too, so a settle racing terminateJobResources can't wake the step
+  private jobAcceptsWork(jobId: string): boolean {
+    return this.jobAcceptsStepWork(jobId) && !this.terminatingJobs.has(jobId);
   }
 
   // Each of these can park the step on a timed wait, or take it off one — re-sync the armed
@@ -3320,6 +3355,7 @@ export class WorkEngine {
     // A resume presupposes a session: the cold spawn is the handler's own `spawn-session`
     // decision (see orchestratedHandler.decide), never this path.
     if (!j || !s || s.type !== 'orchestrated' || !s.sessionId) return;
+    if (!this.jobAcceptsWork(jobId)) return;
     const sessionId = s.sessionId;
     const boundAction = action ?? s.controller;
     const round = selected ? s.pendingRound : { id: randomUUID(), action: boundAction, note, delivered: s.lastDelivered };
@@ -3366,7 +3402,7 @@ export class WorkEngine {
         if (cur.pendingRound.delivery && !explicitRetry) return false;
         if (reminder && this.reminderStale(sessionId)) return false;
         // The job can be abandoned/deleted between the resume and the fire, too.
-        if (!this.jobAcceptsStepWork(jobId)) return false;
+        if (!this.jobAcceptsWork(jobId)) return false;
         const refusal = this.runtimeRefusal(boundAction, this.opts.sessionManager.runtimeOf?.(sessionId) ?? 'claude');
         if (refusal) { this.onApiStop(sessionId, refusal); return false; }
         const envelopePath = writeEnvelope(this.ctx.jobsDir, jobId, stepId, {
@@ -3424,7 +3460,7 @@ export class WorkEngine {
   private async spawnDispatchSession(jobId: string, stepId: string, dispatch: Dispatch): Promise<void> {
     const j = this.opts.queue.get(jobId);
     const s = j?.steps.find((x) => x.id === stepId);
-    if (!j || !s || s.type !== 'orchestrated') return;
+    if (!j || !s || s.type !== 'orchestrated' || !this.jobAcceptsWork(jobId)) return;
     if (dispatch.action === REVIEW_DIFF) {
       await startReviewPipeline(this.reviewPipelineHost(), jobId, stepId, dispatch.id);
       return;
@@ -3471,7 +3507,7 @@ export class WorkEngine {
       key: `${jobId}#${stepId}#${dispatch.id}`, jobId, stepId, sessionId, action: dispatch.action, label: dispatch.action,
       run: () => {
         const cur = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
-        if (!cur || cur.type !== 'orchestrated' || cur.cancelled || cur.failure) return false;
+        if (!cur || cur.type !== 'orchestrated' || cur.cancelled || cur.failure || !this.jobAcceptsWork(jobId)) return false;
         // The real backstop: re-read the dispatch's own status at fire time, not just the
         // step's. `settleOrchestratedStep`'s governor.cancelStep() is what's supposed to keep
         // this launch from ever firing after it flips a queued dispatch to 'cancelled' — this
@@ -3537,6 +3573,10 @@ export class WorkEngine {
     // old session reading as driven in the timeline.
     if (cur?.sessionId) this.opts.interactive?.set(cur.sessionId, false);
     if (cur) this.retireSessions(sessionsDroppedByReset(cur));
+    if (cur?.type === 'orchestrated') {
+      this.opts.decisions?.settle(gateKey(jobId, stepId));
+      void this.closeSessions(liveSessions(cur.dispatches, this.spareApprovedWrites(cur.drafts))).catch((e) => console.error(`[work] closing retried step's dispatches: ${(e as Error).message}`));
+    }
     const trimmed = note?.trim() || undefined;
     this.mutateStep(jobId, stepId, (s) => {
       // Recorded even for a retry with no note, and even for one off a step whose failure the
@@ -3599,10 +3639,25 @@ export class WorkEngine {
       // A round left undelivered by the dead attempt would make onStepProgress refuse every
       // move the respawned session reports.
       ...(s.type === 'orchestrated'
-        ? { boundAction: undefined, roundsSpent: 0, consecutiveSelfRounds: 0, pendingRound: undefined, pendingPolicyStrike: false, supersededNotices: undefined }
+        ? {
+          boundAction: undefined, roundsSpent: 0, consecutiveSelfRounds: 0, pendingRound: undefined, pendingPolicyStrike: false, supersededNotices: undefined,
+          ...this.retryPlumbing(s),
+        }
         : {}),
       ...(s.type === 'action' && s.action === 'meta.job' ? { childJobId: undefined } : {}),
     } as Step;
+  }
+
+  // The user's messages are for the next attempt too; the rest of the inbox woke the dead one
+  private retryPlumbing(s: OrchestratedStep): Partial<OrchestratedStep> {
+    const spare = this.spareApprovedWrites(s.drafts);
+    const spared = new Set(s.dispatches.filter(spare).map((d) => d.id));
+    return {
+      inbox: s.inbox.filter((i) => i.kind === 'user-message'),
+      lastDelivered: undefined, waitingOn: undefined, gate: undefined,
+      dispatches: stopLiveDispatches(s.dispatches, this.ctx.now(), 'step retried', spare),
+      drafts: (s.drafts ?? []).filter((w) => !!w.approvedAt && w.raisedBy.kind === 'dispatch' && spared.has(w.raisedBy.dispatchId)),
+    };
   }
 
   private replanAttempt(s: Step): StepAttempt {
@@ -3688,11 +3743,15 @@ export class WorkEngine {
     // cancellable too — otherwise a conversation that went nowhere holds the job forever.
     const conversation = !isTerminalStep(step) && this.isConversationalStep(jobId, stepId) ? step.sessionId : undefined;
     if (!conversation && !stepAcceptsEdits(step)) return false;
+    const closing = step.type === 'orchestrated' ? liveSessions(step.dispatches, this.spareApprovedWrites(step.drafts)) : [];
+    if (conversation) closing.push(conversation);
     this.mutate(jobId, (jj) => this.appendEvent(
-      { ...jj, steps: jj.steps.map((s) => s.id === stepId ? { ...s, cancelled: true } : s) },
+      { ...jj, steps: jj.steps.map((s) => s.id !== stepId ? s : s.type === 'orchestrated'
+        ? { ...this.stopStepDispatches(s, 'step cancelled', this.spareApprovedWrites(s.drafts)), cancelled: true }
+        : { ...s, cancelled: true }) },
       { kind: 'plan_reconciled', who: 'user', body: 'step cancelled manually', stepId },
     ));
-    if (conversation) void this.closeSessions([conversation]);
+    if (closing.length) void this.closeSessions(closing);
     this.detachCancelledChildren(jobId);
     void this.tickOne(jobId);
     return true;

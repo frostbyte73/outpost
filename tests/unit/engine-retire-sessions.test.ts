@@ -97,4 +97,27 @@ describe('retiring step sessions', () => {
     expect(calls[0]).toBe('retired:planner,step-session');
     expect(calls.slice(1, 3)).toEqual(['close:planner', 'close:step-session']);
   });
+
+  it('cancels an abandoned job’s live dispatches, and a child exiting afterwards wakes nothing', async () => {
+    const { engine, queue } = makeEngine();
+    const { jobId, stepId } = seedStep(engine, queue, (s) => ({
+      ...s, type: 'orchestrated', controller: 'code.orchestrate-pr', state: 'waiting', sessionId: 'controller',
+      waitingOn: { reason: 'lenses', untilAllDispatchesDone: true }, roundsSpent: 1, consecutiveSelfRounds: 0, inbox: [],
+      dispatches: [
+        { id: 'd-run', action: 'read.investigate', brief: 'b1', status: 'running', sessionId: 'child-1', attempts: 1 },
+        { id: 'd-wait', action: 'read.investigate', brief: 'b2', status: 'awaiting_approval', sessionId: 'child-2', attempts: 1 },
+      ],
+      drafts: [{ id: 'draft-1', raisedBy: { kind: 'dispatch', dispatchId: 'd-wait' } }],
+    } as unknown as Step));
+
+    await engine.abandonJob(jobId);
+    engine.onStepFailed(jobId, 'd-run', 'session exited');
+
+    const step = queue.get(jobId)!.steps.find((s) => s.id === stepId)!;
+    if (step.type !== 'orchestrated') throw new Error('seeded an orchestrated step');
+    expect(step.dispatches.map((d) => d.status)).toEqual(['cancelled', 'cancelled']);
+    expect(step.drafts).toEqual([]);
+    expect(step.inbox).toEqual([]);
+    expect(step.pendingRound).toBeUndefined();
+  });
 });

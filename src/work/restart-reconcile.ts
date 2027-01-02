@@ -1,4 +1,4 @@
-import type { ActionStep, InboxItem, JobEvent, JobEventKind, JobRecord, PrFacts, Step } from './work-types.js';
+import type { ActionStep, Dispatch, InboxItem, JobEvent, JobEventKind, JobRecord, PrFacts, Step } from './work-types.js';
 import { coalesceExternal, drainForDelivery } from '../steps/orchestrated-inbox.js';
 import { isTerminalStep } from '../steps/index.js';
 
@@ -255,17 +255,21 @@ export function rehydrateSessionBindings(h: RestartHost): void {
   }
 }
 
-// Every session a job still answers for — the ones a restart must adopt rather than stop — and the
-// worktree key it runs in, if any.
-export function ownedSessionIds(jobs: JobRecord[]): Map<string, string | undefined> {
-  const ids = new Map<string, string | undefined>();
+// A review stage owns no worktree: it runs in the tree it reviews
+export function stageTreeOf(d: Dispatch): string | undefined {
+  return d.parentDispatchId && typeof d.inputs?.worktreePath === 'string' ? d.inputs.worktreePath : undefined;
+}
+
+// Sessions a restart must adopt rather than stop, with the worktree key each runs in or the cwd of a tree it doesn't own
+export function ownedSessionIds(jobs: JobRecord[]): Map<string, { key?: string; cwd?: string }> {
+  const ids = new Map<string, { key?: string; cwd?: string }>();
   for (const j of jobs) {
-    if (j.orchestratorSessionId) ids.set(j.orchestratorSessionId, undefined);
+    if (j.orchestratorSessionId) ids.set(j.orchestratorSessionId, {});
     for (const s of j.steps) {
-      if (s.sessionId && !isTerminalStep(s)) ids.set(s.sessionId, s.id);
+      if (s.sessionId && !isTerminalStep(s)) ids.set(s.sessionId, { key: s.id });
       if (s.type !== 'orchestrated') continue;
       for (const d of s.dispatches) {
-        if ((d.status === 'running' || d.status === 'awaiting_approval') && d.sessionId) ids.set(d.sessionId, d.id);
+        if ((d.status === 'running' || d.status === 'awaiting_approval') && d.sessionId) ids.set(d.sessionId, { key: d.id, cwd: stageTreeOf(d) });
       }
     }
   }
