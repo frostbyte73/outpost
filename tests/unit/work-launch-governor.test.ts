@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { LaunchGovernor, launchUnit, type LaunchRequest } from '../../src/work/launch-governor.js';
 import { evaluateHeadroom, type TokenUsageSnapshot } from '../../src/schedules/headroom.js';
 
@@ -380,6 +380,65 @@ describe('LaunchGovernor — the user pause', () => {
     sub('b', 'immediate');
     expect(gov.forceFireAll()).toBe(2);
     expect(fired.sort()).toEqual(['a', 'b']);
+  });
+});
+
+describe('LaunchGovernor — the update pause', () => {
+  function updatable() {
+    let user = false;
+    let update = true;
+    const setPaused = vi.fn((p: boolean) => { user = p; });
+    const fired: string[] = [];
+    const gov = new LaunchGovernor({
+      getSnapshot: () => healthy, getConcurrency: () => 4, now: () => NOW,
+      isPaused: () => user, setPaused, isUpdatePaused: () => update,
+    });
+    const sub = (key: string, priority: LaunchRequest['priority']) =>
+      gov.submit(req({ key, sessionId: key, priority, run: () => { fired.push(key); return true; } }));
+    return { gov, fired, sub, setPaused, setUser: (v: boolean) => { user = v; }, setUpdate: (v: boolean) => { update = v; } };
+  }
+
+  it('update pause parks queued and immediate launches but not user ones', () => {
+    const { gov, fired, sub } = updatable();
+    sub('q', 'queued');
+    sub('i', 'immediate');
+    sub('u', 'user');
+    expect(fired).toEqual(['u']);
+    expect(gov.summary()).toMatchObject({ paused: true, parked: 2 });
+  });
+
+  it('update pause reports its own reason', () => {
+    const { gov, sub } = updatable();
+    sub('q', 'queued');
+    expect(gov.summary().reason).toBe('Paused for an Outpost update');
+  });
+
+  it("clearing the update pause leaves the user's pause", () => {
+    const { gov, fired, sub, setPaused, setUser, setUpdate } = updatable();
+    setUser(true);
+    sub('q', 'queued');
+    setUpdate(false);
+    gov.updatePauseChanged();
+    expect(gov.summary()).toMatchObject({ paused: true, parked: 1, reason: 'Job queue paused' });
+    expect(fired).toEqual([]);
+    expect(setPaused).not.toHaveBeenCalled();
+  });
+
+  it('clearing the update pause drains', () => {
+    const { gov, fired, sub, setUpdate } = updatable();
+    sub('q', 'queued');
+    setUpdate(false);
+    gov.updatePauseChanged();
+    expect(fired).toEqual(['q']);
+  });
+
+  it("the user's resume doesn't lift the update pause", () => {
+    const { gov, fired, sub, setUser } = updatable();
+    setUser(true);
+    sub('q', 'queued');
+    gov.setPaused(false);
+    expect(fired).toEqual([]);
+    expect(gov.summary().reason).toBe('Paused for an Outpost update');
   });
 });
 

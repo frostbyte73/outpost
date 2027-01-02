@@ -93,3 +93,16 @@ describe('PreferencesStore', () => {
     });
   });
 });
+
+describe('PreferencesStore update-pause accessors', () => {
+  it('reads the update pause and a well-formed planned host restart only', () => {
+    const p = newStore();
+    expect(p.getUpdatePaused()).toBe(false);
+    expect(p.getHostRestartPlanned()).toBeUndefined();
+    p.merge({ updatePaused: true, hostRestartPlanned: { version: '5', at: 10 } });
+    expect(p.getUpdatePaused()).toBe(true);
+    expect(p.getHostRestartPlanned()).toEqual({ version: '5', at: 10 });
+    p.merge({ hostRestartPlanned: { version: 5 } });
+    expect(p.getHostRestartPlanned()).toBeUndefined();
+  });
+});

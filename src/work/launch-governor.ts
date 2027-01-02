@@ -30,6 +30,8 @@ export interface LaunchGovernorDeps {
   // here so it persists in the preferences table and survives a daemon restart.
   isPaused?: () => boolean;
   setPaused?: (paused: boolean) => void;
+  // Held while an update waits to restart the session host; separate so it never touches the user's.
+  isUpdatePaused?: () => boolean;
   getSnapshot: () => TokenUsageSnapshot | undefined;
   // The configured slot ceiling; usage tapers the live count down from it toward one.
   getConcurrency: () => number;
@@ -126,8 +128,16 @@ export class LaunchGovernor {
     return occupied.size < this.slots();
   }
 
-  private paused(): boolean {
+  private userPaused(): boolean {
     return this.deps.isPaused?.() ?? false;
+  }
+
+  private updatePaused(): boolean {
+    return this.deps.isUpdatePaused?.() ?? false;
+  }
+
+  private paused(): boolean {
+    return this.userPaused() || this.updatePaused();
   }
 
   private canLaunch(req: LaunchRequest, occupied?: Set<string>): boolean {
@@ -137,10 +147,15 @@ export class LaunchGovernor {
   }
 
   setPaused(paused: boolean): void {
-    if (paused === this.paused()) return;
+    if (paused === this.userPaused()) return;
     this.deps.setPaused?.(paused);
     this.emit();
-    if (!paused) this.drain();
+    if (!this.paused()) this.drain();
+  }
+
+  updatePauseChanged(): void {
+    this.emit();
+    if (!this.paused()) this.drain();
   }
 
   // The meter's "Ignore for 1h": the budget gate stays open until `ms` from now; 0 restores it.
@@ -293,7 +308,8 @@ export class LaunchGovernor {
 
   // Bare reason — the "Queued — " prefix is added once by the PWA (vm/tracked.js).
   private queuedReason(): string {
-    if (this.paused()) return 'Job queue paused';
+    if (this.updatePaused()) return 'Paused for an Outpost update';
+    if (this.userPaused()) return 'Job queue paused';
     const occupied = this.occupied();
     if (!this.slotOk(undefined, occupied)) return `${occupied.size}/${this.slots()} slots busy`;
     return this.headroom().reason;

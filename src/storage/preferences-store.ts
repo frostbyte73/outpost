@@ -66,6 +66,17 @@ export class PreferencesStore {
     return (this.get() as { launchQueuePaused?: unknown }).launchQueuePaused === true;
   }
 
+  // Set by an update that needs the session host restarted; the user's pause is launchQueuePaused.
+  getUpdatePaused(): boolean {
+    return (this.get() as { updatePaused?: unknown }).updatePaused === true;
+  }
+
+  // Written just before the daemon restarts the host, so the next attach knows the restart was planned.
+  getHostRestartPlanned(): { version: string; at: number } | undefined {
+    const raw = (this.get() as { hostRestartPlanned?: unknown }).hostRestartPlanned as { version?: unknown; at?: unknown } | undefined;
+    return raw && typeof raw.version === 'string' && typeof raw.at === 'number' ? { version: raw.version, at: raw.at } : undefined;
+  }
+
   // `!` in the composer runs whatever the user types with no allowlist and no approval card
   // (see session/shell-exec.ts), so it stays off until turned on in Settings > Permissions.
   // Absent reads as off — older stored preferences must not grant it.
