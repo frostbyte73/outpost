@@ -111,8 +111,7 @@ export interface FirstTurnSeed {
 }
 
 export type PermissionMode = 'default' | 'acceptEdits' | 'plan' | 'bypassPermissions';
-// A CLI alias (`opus`) or an exact id (`claude-mythos-5-2`); the WS entry point checks the
-// shape with isModelId (runtime/claude/models.ts).
+// A CLI alias (`opus`) or an exact id (`claude-mythos-5-2`)
 export type SessionModel = string;
 
 export interface TranscriptSegmentStart { id: string; prepareSeed: (queuedSeed?: FirstTurnSeed) => FirstTurnSeed }

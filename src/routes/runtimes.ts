@@ -91,8 +91,6 @@ export function registerRuntimesRoutes(server: Server, deps: RuntimesRoutesDeps)
     sendJson(res, { runtimes: await Promise.all(runtimes.all().map((rt) => describe(rt, deps))) });
   });
 
-  // The PWA seeds its model pickers with a built-in list and swaps this in when it answers,
-  // so a failure here only means the built-in list stays.
   server.route('GET', '/api/runtimes/claude/models', async (req, res) => {
     const refresh = new URL(req.url ?? '', 'http://internal').searchParams.get('refresh') === '1';
     try {

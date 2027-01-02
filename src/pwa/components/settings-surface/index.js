@@ -221,7 +221,9 @@ function renderModelDefaults(mount) {
     refreshBtn.disabled = loading;
     refreshBtn.textContent = loading ? 'Refreshing…' : 'Refresh';
     modelStatus.hidden = !error;
-    modelStatus.textContent = error ? `Couldn't load this account's models, showing the built-in list: ${error}` : '';
+    modelStatus.textContent = !error ? ''
+      : loaded ? `Couldn't refresh this account's models, showing the last loaded list: ${error}`
+      : `Couldn't load this account's models, showing the built-in list: ${error}`;
   }
   function paintApproval() {
     const current = settings.get().defaultApprovalMode ?? 'ask';

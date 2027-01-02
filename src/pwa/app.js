@@ -942,6 +942,7 @@ function loadSurfaceStores(id, runFilters) {
   import('./state/daemon-prefs.js').then(({ daemonPrefs }) => daemonPrefs.forBackend(id)?.load());
   import('./state/runs.js').then(({ runs }) => runs.forBackend(id)?.load(runFilters));
   import('./state/schedules.js').then(({ schedulesStore }) => schedulesStore.forBackend(id)?.load());
+  import('./state/claude-models.js').then(({ claudeModels }) => claudeModels.forBackend(id)?.load());
   // A proposal posted before this tab opened fires no actions_changed, and the cockpit counts pending ones.
   import('./state/actions.js').then(({ actions }) => actions.forBackend(id)?.load());
 }

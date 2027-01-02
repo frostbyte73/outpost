@@ -70,9 +70,9 @@ let baseBranch = null;
 let defaultBranch = null;
 let branchList = [];
 let branchesLoading = false;
-// A CLI alias or exact model id; null sends none, so the claude binary picks. Seeded from the
-// "Model defaults" setting; rides the session hint into the spawn WS query.
+// null sends no --model, so the claude binary picks
 let modelId = null;
+let modelSeeded = false;
 let unsubModels = null;
 let autocomplete = null; // { kind: 'skill'|'file', start, query, items, loading } | null
 let acIndex = 0;
@@ -123,6 +123,7 @@ export function openPalette(opts = {}) {
   branchList = [];
   branchesLoading = false;
   modelId = initialModelId();
+  modelSeeded = modelId !== null;
   autocomplete = null;
   acIndex = 0;
   submitting = false;
@@ -186,11 +187,19 @@ function initialModelId() {
   return pref && pref !== 'default' ? pref : null;
 }
 
+// A saved default may be retired, and only the account's loaded list can vouch for it
+function effectiveModelId() {
+  if (!modelSeeded) return modelId;
+  const { models, loaded } = claudeModels.get();
+  return loaded && models.some((m) => m.value === modelId) ? modelId : null;
+}
+
 function modelOptionsHtml() {
   const { models, loaded } = claudeModels.get();
-  const { latest, pinned } = modelChoices(models, modelId, { loaded });
-  const opt = (c) => `<option value="${escapeHtml(c.id)}"${c.id === modelId ? ' selected' : ''}>${escapeHtml(c.label)}</option>`;
-  return `<option value=""${modelId ? '' : ' selected'}>Default</option>`
+  const current = effectiveModelId();
+  const { latest, pinned } = modelChoices(models, current, { loaded });
+  const opt = (c) => `<option value="${escapeHtml(c.id)}"${c.id === current ? ' selected' : ''}>${escapeHtml(c.label)}</option>`;
+  return `<option value=""${current ? '' : ' selected'}>Default</option>`
     + `<optgroup label="Latest">${latest.map(opt).join('')}</optgroup>`
     + (pinned.length ? `<optgroup label="Pinned versions">${pinned.map(opt).join('')}</optgroup>` : '');
 }
@@ -198,9 +207,6 @@ function modelOptionsHtml() {
 function renderModelSelect() {
   const sel = modalEl?.querySelector('#p-model');
   if (!sel) return;
-  const { models, loaded } = claudeModels.get();
-  // A saved default the account no longer offers would fail at spawn; start on Default.
-  if (loaded && modelId && !models.some((m) => m.value === modelId)) modelId = null;
   sel.innerHTML = modelOptionsHtml();
 }
 
@@ -584,7 +590,7 @@ function renderStep2() {
   runtimeSelect.addEventListener('change', () => {
     modalEl.querySelector('.p-model').hidden = runtimeSelect.value !== 'claude';
   });
-  modalEl.querySelector('#p-model').addEventListener('change', (e) => { modelId = e.target.value || null; });
+  modalEl.querySelector('#p-model').addEventListener('change', (e) => { modelId = e.target.value || null; modelSeeded = false; });
   unsubModels?.();
   unsubModels = claudeModels.subscribe(renderModelSelect);
   renderModelSelect();
@@ -788,6 +794,7 @@ function cycleModel() {
   if (!sel || modalEl.querySelector('.p-model').hidden) return;
   sel.selectedIndex = (sel.selectedIndex + 1) % sel.options.length;
   modelId = sel.value || null;
+  modelSeeded = false;
 }
 
 function showLaunchError(text) {
@@ -831,7 +838,7 @@ async function launchSession() {
       spawnCwd: cwd,
       spawnMode: worktreeMode === 'worktree' ? 'worktree' : undefined,
       baseBranch: spawnBaseBranch,
-      model: modalEl?.querySelector('#p-runtime')?.value === 'claude' ? modelId ?? undefined : undefined,
+      model: modalEl?.querySelector('#p-runtime')?.value === 'claude' ? effectiveModelId() ?? undefined : undefined,
       runtime: modalEl?.querySelector('#p-runtime')?.value || undefined,
       approvalMode: defaultApprovalMode !== 'ask' ? defaultApprovalMode : undefined,
       title: deriveTitle(prompt, cwd),
@@ -904,7 +911,7 @@ async function launchTrack() {
     const metaLines = [
       `cwd: ${selectedCwd.cwd}`,
       usingWorktree ? `worktree: new, base ${effectiveBaseBranch}` : 'worktree: in-place',
-      `model: ${modelId ?? 'default'}`,
+      `model: ${effectiveModelId() ?? 'default'}`,
     ];
     const description = prompt ? `${prompt}\n\n---\n${metaLines.join('\n')}` : metaLines.join('\n');
 
@@ -947,7 +954,7 @@ async function launchSchedule() {
       cwd: selectedCwd?.cwd ?? null,
       worktree: usingWorktree,
       baseBranch: usingWorktree ? (baseBranch || defaultBranch || 'main') : null,
-      model: modelId,
+      model: effectiveModelId(),
     };
     nav.setSurface('schedules');
     closePalette();

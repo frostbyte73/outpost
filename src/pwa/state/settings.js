@@ -18,9 +18,7 @@ export function syncThemeColorMeta() {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta && bg) meta.setAttribute('content', bg);
 }
-// 'default' defers to whatever the `claude` binary picks (the daemon passes no --model flag);
-// anything else is an alias or exact id from the daemon's model list. Same shape check as the
-// daemon's isModelId (src/runtime/claude/models.ts), which is what actually guards the spawn.
+// 'default' passes no --model, so the claude binary picks
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._[\]-]{0,99}$/;
 export const isValidDefaultModel = (v) => typeof v === 'string' && MODEL_ID.test(v);
 // The command the DAEMON runs to open a checkout — it's the host that has the files, so
