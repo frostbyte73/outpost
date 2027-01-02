@@ -776,9 +776,16 @@ export class WorkEngine {
 
   // A restart the daemon chose, at a moment nothing was mid-turn, left no call half-decided — so unlike a crash it resumes itself.
   resumeLostSince(since: number): number {
-    const lost = jobsLostSince(this.opts.queue.list(), since);
-    for (const { jobId, stepId } of lost) this.onStepResume(jobId, stepId);
-    return lost.length;
+    let n = 0;
+    for (const { jobId, stepId } of jobsLostSince(this.opts.queue.list(), since)) {
+      try {
+        this.onStepResume(jobId, stepId, 'system');
+        n++;
+      } catch {
+        // Another failure in the job blocks Resume; the user settles it.
+      }
+    }
+    return n;
   }
 
   rehydrateSessionBindings(): void {
@@ -3615,13 +3622,13 @@ export class WorkEngine {
   }
 
   // The role binds before launch so a refused launch parks as a resumable stall, not an undriven step.
-  onStepResume(jobId: string, stepId: string): void {
+  onStepResume(jobId: string, stepId: string, who: 'user' | 'system' = 'user'): void {
     const plan = resumeLostSteps(this.opts.queue.get(jobId), stepId, this.ctx.now(), randomUUID);
     if (!plan) return;
-    this.mutate(jobId, () => this.appendEvent(plan.job, { kind: 'session_resumed', who: 'user', stepId, body: this.stepLabel(jobId, stepId) }));
+    this.mutate(jobId, () => this.appendEvent(plan.job, { kind: 'session_resumed', who, stepId, body: this.stepLabel(jobId, stepId) }));
     for (const s of plan.steps) {
       this.roleBySession.set(s.sessionId!, { role: 'step', jobId, stepId: s.id });
-      void this.resumeStepSession(jobId, s.id, true)
+      void this.resumeStepSession(jobId, s.id, who === 'user')
         .catch((e) => this.onStepFailed(jobId, s.id, `resume failed: ${(e as Error).message}`, { journal: false }));
     }
     void this.tickOne(jobId);

@@ -6,6 +6,7 @@ import { WorkEngine } from '../../src/work/engine.js';
 import { JobQueue } from '../../src/work/work-queue.js';
 import { withLiveness } from '../../src/work/job-liveness.js';
 import type { OrchestratedStep, ProposedStep } from '../../src/work/work-types.js';
+import { HOST_RESTART_STEP } from '../../src/work/restart-reconcile.js';
 
 // StopFailure (an API error ended the turn) parks the session instead of failing the step, and a
 // resume continues the SAME session through its role's warm path. Harness as engine-turn-end's.
@@ -171,5 +172,25 @@ describe('WorkEngine — a stalled planner resumes through the launch governor',
     engine.onApiStop('orch-1', 'overloaded');
     engine.resumeStalls(jobId);
     expect(priorities).toEqual(['queued', 'user']);
+  });
+});
+
+describe('WorkEngine — resuming after a planned host restart', () => {
+  it('resumes this restart\'s losses as the system and skips a job it cannot resume', async () => {
+    const { engine, queue, resumed, jobId, stepId } = makeEngine();
+    const otherId = engine.addStepManually(jobId, {
+      type: 'action', action: 'read.investigate', title: 'Investigate', description: 'd', goal: 'g', workspace: { kind: 'none' },
+    })!.id;
+    engine.rehydrateSessionBindings();
+    engine.onStepFailed(jobId, stepId, HOST_RESTART_STEP, { journal: false, resumable: true });
+    engine.onStepFailed(jobId, otherId, 'a real failure', { journal: false });
+    expect(engine.resumeLostSince(0)).toBe(0);
+
+    queue.mutate(jobId, (j) => ({ ...j, steps: j.steps.map((s) => s.id === otherId ? { ...s, failure: undefined, cancelled: true } : s) }));
+    expect(engine.resumeLostSince(0)).toBe(1);
+    await flush();
+    expect(resumed).toEqual([expect.objectContaining({ sessionId: 'sess-1' })]);
+    const evt = [...(queue.get(jobId)!.events ?? [])].reverse().find((e) => e.kind === 'session_resumed');
+    expect(evt?.who).toBe('system');
   });
 });

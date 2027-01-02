@@ -93,13 +93,16 @@ describe('HostRestarter', () => {
     expect(planned()).toBeUndefined();
   });
 
-  it('protocol mismatch arms the restart', async () => {
-    const { r, deps, paused } = make();
+  it('protocol mismatch arms the restart but never claims it was idle', async () => {
+    const { r, deps, paused, planned } = make();
     r.onProtocolMismatch();
     r.onProtocolMismatch();
     expect(paused()).toBe(true);
     await vi.advanceTimersByTimeAsync(POLL);
     expect(deps.kickstart).toHaveBeenCalledTimes(1);
+    expect(planned()).toBeUndefined();
+    expect(r.onHello('5')).toEqual({ kind: 'current' });
+    expect(paused()).toBe(false);
   });
 
   it('unsupervised never pauses or kickstarts', async () => {

@@ -132,9 +132,11 @@ describe('jobsLostSince', () => {
 
   it("picks only this restart's failures, one per job", () => {
     const jobs = [
-      { id: 'A', steps: [failed('a0', HOST_RESTART_STEP, 60), failed('a1', HOST_RESTART_STEP, 100), failed('a2', HOST_RESTART_STEP, 120)] },
+      { id: 'A', steps: [failed('a1', HOST_RESTART_STEP, 100), failed('a2', HOST_RESTART_STEP, 120)] },
+      { id: 'F', steps: [failed('f0', HOST_RESTART_STEP, 60), failed('f1', HOST_RESTART_STEP, 100)] },
       { id: 'B', steps: [failed('b1', HOST_RESTART_STEP, 50)] },
       { id: 'C', steps: [failed('c1', 'boom', 100), failed('c2', HOST_RESTART_STEP, 100, { cancelled: true })] },
+      { id: 'E', steps: [failed('e0', 'Session host restarted earlier', 10), failed('e1', HOST_RESTART_STEP, 100)] },
       { id: 'D', steps: [{ ...failed('d1', HOST_RESTART_STEP, 100), failure: { reason: HOST_RESTART_STEP, at: 100 } } as unknown as Step] },
     ] as JobRecord[];
     expect(jobsLostSince(jobs, 80)).toEqual([{ jobId: 'A', stepId: 'a1' }]);

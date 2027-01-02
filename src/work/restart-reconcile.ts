@@ -60,12 +60,14 @@ export function reconcileBootState(h: RestartHost): void {
   }
 }
 
-// The jobs a planned host restart at `since` stopped, one step each: resuming one resumes its job's lost steps together.
+// The jobs a planned host restart at `since` stopped, one step each. Resuming one resumes every lost step in its
+// job, so a job also holding a loss from before the restart is left for the user's own Resume.
 export function jobsLostSince(jobs: JobRecord[], since: number): Array<{ jobId: string; stepId: string }> {
   const out: Array<{ jobId: string; stepId: string }> = [];
   for (const j of jobs) {
-    const s = j.steps.find((st) => !st.cancelled && st.failure?.resumable && st.failure.reason === HOST_RESTART_STEP && st.failure.at >= since);
-    if (s) out.push({ jobId: j.id, stepId: s.id });
+    const lost = j.steps.filter((st) => !st.cancelled && st.failure?.resumable);
+    const ours = (st: Step) => st.failure!.reason === HOST_RESTART_STEP && st.failure!.at >= since;
+    if (lost.length && lost.every(ours)) out.push({ jobId: j.id, stepId: lost[0]!.id });
   }
   return out;
 }

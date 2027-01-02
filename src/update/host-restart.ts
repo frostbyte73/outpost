@@ -29,6 +29,8 @@ export type HelloOutcome = { kind: 'current' } | { kind: 'restarted'; since: num
 export class HostRestarter {
   lastError: string | null = null;
   private timer: NodeJS.Timeout | null = null;
+  // Whether idleness can be seen. A host too old to attach hides its sessions, so its restart never auto-resumes.
+  private verified = true;
 
   constructor(private readonly deps: HostRestarterDeps) {}
 
@@ -39,13 +41,14 @@ export class HostRestarter {
       if (this.deps.getPaused()) this.finishRestart();
       return { kind: 'current' };
     }
-    this.arm();
+    this.arm(true);
     return { kind: 'stale' };
   }
 
   // Too old to attach: its sessions are unreachable from here anyway.
   onProtocolMismatch(): void {
-    this.arm();
+    this.verified = false;
+    this.arm(false);
   }
 
   // The old daemon just pulled a host bump; the new daemon's first hello arms the restart itself.
@@ -76,8 +79,9 @@ export class HostRestarter {
     this.deps.onChange();
   }
 
-  private arm(): void {
+  private arm(verified: boolean): void {
     if (!this.deps.supervised || this.timer) return;
+    this.verified = verified;
     this.pause();
     this.deps.log('session host is older than this daemon; queue paused until it can restart');
     this.timer = setInterval(() => this.tick(), this.deps.pollMs ?? 30_000);
@@ -95,7 +99,7 @@ export class HostRestarter {
       return;
     }
     this.disarm();
-    this.deps.setPlanned({ version: this.deps.expected, at: this.deps.now?.() ?? Date.now() });
+    if (this.verified) this.deps.setPlanned({ version: this.deps.expected, at: this.deps.now?.() ?? Date.now() });
     this.deps.log('restarting the session host');
     this.deps.kickstart().catch((e: Error) => {
       this.lastError = `host restart failed: ${e.message}`;
