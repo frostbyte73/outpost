@@ -46,6 +46,7 @@ export interface UpdaterDeps {
   attachedHostVersion?: () => string | undefined;
   onHostBump?: () => void;
   hostPending?: () => { waitingOn: number } | null;
+  hostError?: () => string | null;
 }
 
 // Read from disk rather than imported: after a pull the running module still holds the old value.
@@ -93,6 +94,7 @@ export class Updater {
     const host = this.deps.hostPending?.() ?? null;
     return {
       ...this.s,
+      error: this.s.error ?? this.deps.hostError?.() ?? null,
       waitingOn: host ? host.waitingOn : this.s.phase === 'restart-pending' ? this.deps.busyCount() : 0,
       supervised: this.deps.supervised,
       autoUpdate: this.deps.getAuto(),

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest';
 // @ts-expect-error PWA modules are plain JS; tests import them at runtime.
-import { hotkeyRows, runtimeRow, settingsSections } from '../../src/pwa/vm/settings.js';
+import { hotkeyRows, runtimeRow, settingsSections, updateStatusLine } from '../../src/pwa/vm/settings.js';
 
 describe('settingsSections', () => {
   it('includes Hotkeys only on desktop', () => {
@@ -55,5 +55,19 @@ describe('hotkeyRows', () => {
     const cycle = palette.rows.find((r: any) => r.id === 'palette.cycleModel')!;
     expect(cycle.binding).toBe('mod+m');
     expect(cycle.isDefault).toBe(true);
+  });
+});
+
+describe('updateStatusLine — host update', () => {
+  const base = { phase: 'idle', supervised: true, current: 'abc', behind: 0, checkedAt: 1, blocked: null, error: null };
+  it('names the paused queue and what it waits on', () => {
+    expect(updateStatusLine({ ...base, hostUpdatePending: true, waitingOn: 2 }))
+      .toBe('Session host update — queue paused, waiting on 2 running tasks');
+    expect(updateStatusLine({ ...base, hostUpdatePending: true, waitingOn: 0 }))
+      .toBe('Session host update — restarting…');
+    expect(updateStatusLine({ ...base, phase: 'restart-pending', hostUpdatePending: true, waitingOn: 1 }))
+      .toBe('Session host update — queue paused, waiting on 1 running task');
+    expect(updateStatusLine({ ...base, phase: 'checking', hostUpdatePending: true, waitingOn: 1 }))
+      .toBe('Checking for updates…');
   });
 });

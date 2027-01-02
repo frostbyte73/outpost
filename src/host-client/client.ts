@@ -13,6 +13,8 @@ export interface HostClientOpts {
   db: OutpostDb;
   retryMs?: number;
   log?: (msg: string) => void;
+  // Every refused attach, not only the first logged one: the daemon restarts a host too old to attach.
+  onProtocolMismatch?: () => void;
 }
 
 export interface HostHandler {
@@ -83,11 +85,14 @@ export class HostClient {
   private batch: EventFrame[] = [];
   private readonly hooks = new Map<string, { runtime: HookRuntime; resolve: (body: string) => void }>();
 
+  private readonly onProtocolMismatch?: () => void;
+
   constructor(o: HostClientOpts) {
     this.paths = hostPaths(o.runtimeDir);
     this.retryMs = o.retryMs ?? 30_000;
     this.log = o.log ?? ((m) => console.log(`[host-client] ${m}`));
     this.cursor = new EventCursor(o.db);
+    this.onProtocolMismatch = o.onProtocolMismatch;
   }
 
   get isAttached(): boolean {
@@ -286,6 +291,7 @@ export class HostClient {
   }
 
   private mismatch(protocol: number): void {
+    this.onProtocolMismatch?.();
     this.once('protocol', `session host speaks protocol ${protocol}; this daemon speaks ${PROTOCOLS.join(' or ')}. Restart the host; retrying every ${this.retryMs / 1000}s`);
   }
 

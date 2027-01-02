@@ -199,6 +199,11 @@ describe('Updater sync and host bumps', () => {
     expect(readHostVersion(install)).toBe('5');
   });
 
+  it('shows a failed host restart as the error', () => {
+    expect(make({ hostError: () => 'host restart failed: boom' }).updater.status().error).toBe('host restart failed: boom');
+    expect(make({ hostError: () => null }).updater.status().error).toBeNull();
+  });
+
   it('reports a pending host restart', () => {
     const s = make({ hostPending: () => ({ waitingOn: 2 }) }).updater.status();
     expect(s.hostUpdatePending).toBe(true);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { DAEMON_RESTART_IDLE, HOST_RESTART_DISPATCH, HOST_RESTART_STEP, reconcileSessions, stallIdleSessions, type RestartHost } from '../../src/work/restart-reconcile.js';
+import { DAEMON_RESTART_IDLE, HOST_RESTART_DISPATCH, HOST_RESTART_STEP, jobsLostSince, reconcileSessions, stallIdleSessions, type RestartHost } from '../../src/work/restart-reconcile.js';
 import type { Dispatch, JobRecord, Step } from '../../src/work/work-types.js';
 
 // Under the session host a restart is decided per session against the host's live list
@@ -123,5 +123,20 @@ describe('reconcileSessions under the session host', () => {
     const { h, calls } = host([action('s1', 'live'), controller('s2', 'live-q', { pendingRound: { id: 'r' } })]);
     stallIdleSessions(h, new Set(['live', 'live-q']));
     expect(calls).toEqual([['stall', 'live', DAEMON_RESTART_IDLE]]);
+  });
+});
+
+describe('jobsLostSince', () => {
+  const failed = (id: string, reason: string, at: number, over: Record<string, unknown> = {}) =>
+    ({ ...action(id, `sess-${id}`, 'failed'), failure: { reason, at, resumable: true }, ...over }) as unknown as Step;
+
+  it("picks only this restart's failures, one per job", () => {
+    const jobs = [
+      { id: 'A', steps: [failed('a0', HOST_RESTART_STEP, 60), failed('a1', HOST_RESTART_STEP, 100), failed('a2', HOST_RESTART_STEP, 120)] },
+      { id: 'B', steps: [failed('b1', HOST_RESTART_STEP, 50)] },
+      { id: 'C', steps: [failed('c1', 'boom', 100), failed('c2', HOST_RESTART_STEP, 100, { cancelled: true })] },
+      { id: 'D', steps: [{ ...failed('d1', HOST_RESTART_STEP, 100), failure: { reason: HOST_RESTART_STEP, at: 100 } } as unknown as Step] },
+    ] as JobRecord[];
+    expect(jobsLostSince(jobs, 80)).toEqual([{ jobId: 'A', stepId: 'a1' }]);
   });
 });

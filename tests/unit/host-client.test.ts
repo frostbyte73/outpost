@@ -61,3 +61,26 @@ describe('HostClient', () => {
     expect(exit).not.toHaveBeenCalled();
   });
 });
+
+describe('HostClient protocol mismatch', () => {
+  it('tells the daemon each time a host speaks a protocol it can\'t', async () => {
+    const { createServer } = await import('node:net');
+    const { encodeFrame } = await import('../../src/host/protocol.js');
+    const dir = mkdtempSync(join(tmpdir(), 'ohc-mm-'));
+    const p = hostPaths(dir);
+    mkdirSync(p.stateDir);
+    writeFileSync(p.secretPath, 's');
+    const fake = createServer((s) => {
+      s.once('data', () => s.write(encodeFrame({ t: 'hello', host_version: '1', protocol: 99, sessions: [] } as never)));
+      s.on('error', () => {});
+    });
+    await new Promise<void>((r) => fake.listen(p.sockPath, r));
+    const onProtocolMismatch = vi.fn();
+    const c = new HostClient({ runtimeDir: dir, db: openScratchDb(), retryMs: 20, log: () => {}, onProtocolMismatch });
+    c.start();
+    await vi.waitFor(() => expect(onProtocolMismatch.mock.calls.length).toBeGreaterThanOrEqual(2));
+    c.close();
+    await new Promise((r) => fake.close(r));
+    rmSync(dir, { recursive: true, force: true });
+  });
+});

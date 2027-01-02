@@ -114,6 +114,8 @@ import { SessionSeenStore, sessionSeenImport } from './storage/session-seen-stor
 import { registerPreferencesRoutes } from './routes/preferences.js';
 import { registerUpdateRoutes } from './routes/update.js';
 import { Updater, isSupervised } from './update/updater.js';
+import { HostRestarter, kickstartHost } from './update/host-restart.js';
+import { HOST_VERSION } from './host/protocol.js';
 import { registerEvalsRoutes } from './routes/evals.js';
 import { RunsStore, runsImport } from './storage/runs-store.js';
 import { ActionRunsStore, actionRunsImport, type ActionRunRecord } from './storage/action-runs-store.js';
@@ -386,7 +388,9 @@ async function main() {
   const acpRuntimes = loadAcpAgents(acpAgentsPath).map(buildAcpRuntime);
   const runtimeLogDir = join(RUNTIME_DIR, 'runtime-logs');
   // Both agents start together at login, so a first attach that misses the host retries well inside a spawn's attach wait
-  const hostClient = SESSION_HOST ? new HostClient({ runtimeDir: RUNTIME_DIR, db: store.db, retryMs: 2000 }) : undefined;
+  const hostClient = SESSION_HOST
+    ? new HostClient({ runtimeDir: RUNTIME_DIR, db: store.db, retryMs: 2000, onProtocolMismatch: () => hostRestarter?.onProtocolMismatch() })
+    : undefined;
   const remote = hostClient && new RemoteRuntimes({
     client: hostClient, host: () => runtimeHost!, actionBody: (n) => actionRegistry.getAction(n)?.body, nativeId: nativeIds.read, logDir: runtimeLogDir,
     boot: { daemon_auth: secret, hook_port: HOOK_PORT, daemon_host: daemonHost, approval_timeout_ms: APPROVAL_TIMEOUT_MS, claude_projects_root: projectsRoot },
@@ -667,6 +671,7 @@ async function main() {
     heldUnits: () => heldLaunchUnits(jobQueue.list()),
     isPaused: () => preferencesStore.getLaunchQueuePaused(),
     setPaused: (paused) => { preferencesStore.merge({ launchQueuePaused: paused }); },
+    isUpdatePaused: () => preferencesStore.getUpdatePaused(),
     onChange: () => notifyLaunchStatesChanged(),
   });
   jobQueue.subscribe(() => launchGovernor.refresh());
@@ -1107,14 +1112,33 @@ async function main() {
   const evalStore = new EvalStore(store.db);
   const EVAL_SCRATCH_DIR = join(RUNTIME_DIR, 'eval-scratch');
   const evalQueue = new EvalQueue();
+  const busyCount = () => manager.workingCount() + evalQueue.pending;
   const updater = new Updater({
     repoDir: join(SRC_DIR, '..'),
     supervised: SUPERVISED,
     getAuto: () => preferencesStore.getAutoUpdate(),
     setAuto: (v) => { preferencesStore.merge({ autoUpdate: v }); },
-    busyCount: () => manager.workingCount() + evalQueue.pending,
+    busyCount,
     restart: () => shutdown('update'),
     onChange: (status) => { try { notifyAll({ type: 'update_status', status }); } catch { /* pre-startup */ } },
+    attachedHostVersion: () => hostClient?.hostVersion,
+    onHostBump: () => hostRestarter?.markBump(),
+    hostPending: () => hostRestarter?.pending() ?? null,
+    hostError: () => hostRestarter?.lastError ?? null,
+  });
+  // Adopted host sessions count in workingCount, so the hello's busy list (a one-off snapshot) isn't needed.
+  const hostRestarter = hostClient && new HostRestarter({
+    expected: HOST_VERSION,
+    supervised: SUPERVISED,
+    busyCount,
+    hostBusy: () => 0,
+    getPaused: () => preferencesStore.getUpdatePaused(),
+    setPaused: (on) => { preferencesStore.merge({ updatePaused: on || undefined }); },
+    getPlanned: () => preferencesStore.getHostRestartPlanned(),
+    setPlanned: (v) => { preferencesStore.merge({ hostRestartPlanned: v }); },
+    kickstart: () => kickstartHost(),
+    onChange: () => { updater.notify(); launchGovernor.updatePauseChanged(); },
+    log: (m) => console.log(`[update] ${m}`),
   });
   registerUpdateRoutes(server, { updater });
   const judge = claudeJudge();
@@ -1502,6 +1526,7 @@ async function main() {
     setTimeout(() => process.exit(0), 8000).unref();
     clearInterval(decisionSweeps);
     updater.stop();
+    hostRestarter?.stop();
     evalHalt.abort();
     killOneShots();
     scheduler.stop();
@@ -1600,7 +1625,12 @@ async function main() {
       for (const id of owned.keys()) if (!live.has(id)) queue.retireSession(id, 'Approval timed out — permission expired');
       // A turn that ended while detached is in the replay; idle is only decided once the replay is delivered
       idleAtHello = first && busy ? ids.filter((id) => live.has(id) && !busy.includes(id) && !queuedTurns.has(id)) : undefined;
+      const restart = hostRestarter?.onHello(hostClient!.hostVersion);
       engine.reconcileHostSessions(live);
+      if (restart?.kind === 'restarted') {
+        hostRestarter!.finishRestart();
+        console.log(`[update] session host restarted for the update; resumed ${engine.resumeLostSince(restart.since)} job(s)`);
+      }
       void engine.tick();
     } catch (e) {
       console.error(`[host-client] reconciling the session host's sessions failed: ${(e as Error).message}`);

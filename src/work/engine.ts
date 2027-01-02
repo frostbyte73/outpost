@@ -37,7 +37,7 @@ import { augmentEnvelopeWithLessons, buildActionCatalog, planStepView, replanReq
 import { readonlyView, sameWorkspace, sessionWorkspaceError, workspaceError } from './workspace.js';
 import { waitSessionContext } from './wait-session-context.js';
 import {
-  ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, resumeLostSteps, rehydrateSessionBindings as rehydrateBindings, stageTreeOf, stallIdleSessions as stallIdle,
+  jobsLostSince, ownedSessionIds, reconcileBootState as reconcileBoot, reconcileSessions, resumeLostSteps, rehydrateSessionBindings as rehydrateBindings, stageTreeOf, stallIdleSessions as stallIdle,
   type RestartHost, type SessionRole,
 } from './restart-reconcile.js';
 import { hasUserSession, type SessionReport } from './work-launch.js';
@@ -772,6 +772,13 @@ export class WorkEngine {
 
   stallIdleSessions(idle: ReadonlySet<string>): void {
     stallIdle(this.restartHost(), idle);
+  }
+
+  // A restart the daemon chose, at a moment nothing was mid-turn, left no call half-decided — so unlike a crash it resumes itself.
+  resumeLostSince(since: number): number {
+    const lost = jobsLostSince(this.opts.queue.list(), since);
+    for (const { jobId, stepId } of lost) this.onStepResume(jobId, stepId);
+    return lost.length;
   }
 
   rehydrateSessionBindings(): void {

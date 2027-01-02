@@ -261,6 +261,11 @@ export function updateStatusLine(s) {
   if (!s) return 'Loading…';
   if (s.phase === 'checking') return 'Checking for updates…';
   if (s.phase === 'applying') return 'Pulling the latest main…';
+  if (s.hostUpdatePending) {
+    return s.waitingOn
+      ? `Session host update — queue paused, waiting on ${plural(s.waitingOn, 'running task')}`
+      : 'Session host update — restarting…';
+  }
   if (s.phase === 'restart-pending') {
     if (!s.supervised) return `Updated to ${s.current} — restart Outpost to apply`;
     return s.waitingOn
