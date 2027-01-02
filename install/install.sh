@@ -13,6 +13,41 @@ if [[ "$(uname)" != "Darwin" ]]; then
   exec "$(dirname "$0")/install-systemd.sh" "$@"
 fi
 
+# Run from an Outpost session, this script is a descendant of the daemon or the host, and
+# unloading either kills it halfway: both agents stopped, neither reloaded. So the real run
+# happens in its own process session, and this copy only streams its output. setsid alone
+# isn't enough: a killed session's tool shell is killed with its whole process tree, so the
+# run double-forks to leave the tree, and reports its exit status through a file.
+if [[ -z "${OUTPOST_INSTALL_DETACHED:-}" ]]; then
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  log="${TMPDIR:-/tmp}/outpost-install.$$.log"
+  done_file="$log.status"
+  : > "$log"
+  rm -f "$done_file"
+  OUTPOST_INSTALL_DETACHED=1 OUTPOST_INSTALL_STATUS="$done_file" nohup perl -MPOSIX -e \
+    'exit 0 if fork; POSIX::setsid(); exit 0 if fork; exec @ARGV' \
+    /bin/bash "$self" "$@" > "$log" 2>&1 < /dev/null
+  tail -n +1 -f "$log" &
+  tailer=$!
+  # The run writes its pid first, so a run killed before its EXIT trap doesn't leave this waiting
+  while [[ ! -s "$done_file" ]]; do
+    sleep 0.2
+    pid="$(cat "$done_file.pid" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null && [[ ! -s "$done_file" ]]; then echo 1 > "$done_file"; fi
+  done
+  sleep 0.2
+  kill "$tailer" 2>/dev/null || true
+  wait "$tailer" 2>/dev/null || true
+  rm -f "$done_file.pid"
+  status="$(cat "$done_file")"
+  rm -f "$done_file"
+  exit "$status"
+fi
+if [[ -n "${OUTPOST_INSTALL_STATUS:-}" ]]; then
+  echo $$ > "$OUTPOST_INSTALL_STATUS.pid"
+  trap 'echo $? > "$OUTPOST_INSTALL_STATUS"' EXIT
+fi
+
 RESTART_HOST=""
 for arg in "$@"; do
   case "$arg" in
