@@ -44,6 +44,7 @@ interface RawContentBlock {
 export interface RawSessionRecord {
   uuid?: string;
   type?: string;
+  isMeta?: boolean;
   toolUseResult?: unknown;
   message?: {
     id?: string;
@@ -91,20 +92,22 @@ export class TranscriptItemParser {
     if (o.type !== 'user' && o.type !== 'assistant') return;
     const content = o.message?.content;
     const msgId = o.type === 'assistant' ? o.message?.id : undefined;
+    // Claude Code marks user records it wrote itself (scheduled/cron prompts, skill loadouts, tool image notes) isMeta
+    const meta = o.type === 'user' && o.isMeta === true;
     if (typeof content === 'string') {
-      this.text(o.type, content, msgId);
+      if (!meta) this.text(o.type, content, msgId);
       return;
     }
     if (!Array.isArray(content)) return;
     const before = this.items.length;
     for (const b of content) {
-      if (b.type === 'text' && typeof b.text === 'string') this.text(o.type, b.text, msgId);
+      if (b.type === 'text' && typeof b.text === 'string') { if (!meta) this.text(o.type, b.text, msgId); }
       else if (b.type === 'tool_use' && o.type === 'assistant') this.toolUse(b, msgId);
       else if (b.type === 'tool_result' && o.type === 'user') this.toolResult(b, raw.toolUseResult);
     }
     // A top-level image block in a user record is one the user attached (a Read of an image
     // nests inside its tool_result instead).
-    const images = o.type === 'user' ? content.filter((b) => b.type === 'image').length : 0;
+    const images = o.type === 'user' && !meta ? content.filter((b) => b.type === 'image').length : 0;
     if (images > 0) {
       const first = this.items.slice(before).find((i) => i.type === 'user_message');
       if (first && first.type === 'user_message') first.images = images;
