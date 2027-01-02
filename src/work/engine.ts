@@ -261,6 +261,8 @@ export class WorkEngine {
   // hook meanwhile. Failing on the Stop edge killed spec rounds that went on to submit
   // minutes later, so the check now waits for the session to actually fall silent.
   private readonly unresolvedTimers = new Map<string, NodeJS.Timeout>();
+  // Sessions already sent this round's one "call your submit tool" reminder; the next silence fails the step
+  private readonly remindedSessions = new Set<string>();
   private readonly linearInFlight = new Set<string>();
   private readonly compactor: ControllerCompactor;
 
@@ -445,8 +447,9 @@ export class WorkEngine {
   // hang the orchestrator. But a Stop only marks a *turn* boundary, not the end of the
   // round: a session that dispatches background subagents and yields until they report
   // gets re-invoked by the harness. So arm the failure instead of applying it, and let
-  // any further activity on the session (noteSessionActivity) call it off. Returns true
-  // iff a check was armed. Idempotent for already-resolved / failed / cancelled steps.
+  // any further activity on the session (noteSessionActivity) call it off; the first
+  // expiry in a round reminds the session to submit, and only a second one fails. Returns
+  // true iff a check was armed. Idempotent for already-resolved / failed / cancelled steps.
   armUnresolvedCheck(sessionId: string, reason: string): boolean {
     const handBack = (apply: boolean) => handBackRevisedDraft(this.draftHost(), this.roleBySession.get(sessionId), sessionId, apply);
     if (!this.unresolvedFailable(sessionId) && !handBack(false)) return false;
@@ -454,12 +457,98 @@ export class WorkEngine {
     const t = setTimeout(() => {
       this.unresolvedTimers.delete(sessionId);
       if (handBack(true)) return;
-      const role = this.unresolvedFailable(sessionId);
-      if (role) this.onStepFailed(role.jobId, role.stepId, reason);
+      const target = this.unresolvedFailable(sessionId);
+      if (!target) return;
+      const sm = this.opts.sessionManager;
+      const live = sm.isLive(sessionId);
+      if (live && (sm.isWorking(sessionId) || this.resumeQueued(sessionId))) {
+        this.armUnresolvedCheck(sessionId, reason);
+      } else if (this.remindedSessions.has(sessionId)) {
+        this.onStepFailed(target.jobId, target.stepId, `${reason}, again after a reminder to call ${this.submitToolFor(sessionId).primary}`);
+      } else if (!live) {
+        this.onStepFailed(target.jobId, target.stepId, reason);
+      } else if (!this.remindSession(sessionId, reason)) {
+        this.onStepFailed(target.jobId, target.stepId, reason);
+      }
     }, this.opts.unresolvedGraceMs ?? UNRESOLVED_GRACE_MS);
     t.unref?.();
     this.unresolvedTimers.set(sessionId, t);
     return true;
+  }
+
+  private submitToolFor(sessionId: string): { primary: string; fallback: string } {
+    const role = this.roleBySession.get(sessionId);
+    const step = role && role.role !== 'orchestrator'
+      ? this.opts.queue.get(role.jobId)?.steps.find((s) => s.id === role.stepId) : undefined;
+    if (role?.role === 'step' && step?.type === 'orchestrated') {
+      return { primary: 'mcp__outpost__submit_step_progress', fallback: 'mcp__outpost__submit_write_draft if the turn is raising a write' };
+    }
+    const action = this.actionBySession.get(sessionId);
+    const drafts = action && this.opts.actionRegistry?.getAction(action)?.frontmatter.outpost.side_effects === 'external-write';
+    const raiser: DraftRaisedBy = role?.role === 'dispatch' ? { kind: 'dispatch', dispatchId: role.dispatchId } : { kind: 'step' };
+    // submit_step_output settles a write action without its write ever running
+    if (drafts && !(step && currentDraftForRaiser(step, raiser)?.approvedAt)) {
+      return { primary: 'mcp__outpost__submit_write_draft', fallback: 'mcp__outpost__submit_step_failed if the work cannot be finished' };
+    }
+    return { primary: 'mcp__outpost__submit_step_output', fallback: 'mcp__outpost__submit_step_failed if the work cannot be finished' };
+  }
+
+  // A round queued but not yet delivered will wake the session; a reminder or a failure would only race it
+  private resumeQueued(sessionId: string): boolean {
+    const role = this.roleBySession.get(sessionId);
+    if (!role || role.role === 'orchestrator') return false;
+    if (role.role === 'step') {
+      const step = this.opts.queue.get(role.jobId)?.steps.find((s) => s.id === role.stepId);
+      if (step?.type === 'orchestrated' && step.pendingRound && !step.pendingRound.delivery) return true;
+    }
+    return this.launchPending(role.role === 'dispatch' ? `${role.jobId}#${role.stepId}#${role.dispatchId}` : `${role.jobId}#${role.stepId}`);
+  }
+
+  private launchPending(key: string): boolean {
+    return this.opts.governor?.describe(key).state === 'queued';
+  }
+
+  // Sends the round's one submit reminder as the step's next resume; false when none can be sent
+  private remindSession(sessionId: string, reason: string): boolean {
+    const role = this.roleBySession.get(sessionId);
+    if (!role || role.role === 'orchestrator') return false;
+    const step = this.opts.queue.get(role.jobId)?.steps.find((s) => s.id === role.stepId);
+    if (!step) return false;
+    const tool = this.submitToolFor(sessionId);
+    const reminder = `Your turn ended without calling ${tool.primary} (or ${tool.fallback}). The step is waiting on it. `
+      + 'Call it now with what this round produced. Ending the turn again without it fails the step.';
+    const fail = (id: string) => (e: unknown) => {
+      console.warn(`[work] submit reminder to ${sessionId.slice(0, 8)} failed: ${(e as Error).message ?? e}`);
+      this.onStepFailed(role.jobId, id, reason);
+    };
+    if (role.role === 'dispatch') {
+      void this.dispatchResume(role.jobId, role.stepId, role.dispatchId, reminder).catch(fail(role.dispatchId));
+    } else if (step.type === 'orchestrated') {
+      // Re-drive the silent round itself, so its own late submit is still accepted
+      const round = step.pendingRound ?? {
+        id: randomUUID(), action: step.boundAction ?? step.controller, delivered: step.lastDelivered,
+        delivery: { id: randomUUID(), state: 'accepted' as const },
+      };
+      if (!step.pendingRound) this.mutateStep(role.jobId, role.stepId, (st) => st.type === 'orchestrated' ? { ...st, pendingRound: round } : st);
+      void this.resumeControllerRound(role.jobId, role.stepId, round.action, round.note, round.id, true, reminder)
+        .catch(fail(role.stepId));
+    } else {
+      void this.dispatchActionResume(role.jobId, role.stepId, false, reminder).catch(fail(role.stepId));
+    }
+    return true;
+  }
+
+  private reminderStale(sessionId: string): boolean {
+    return !this.unresolvedFailable(sessionId) || this.opts.sessionManager.isWorking(sessionId);
+  }
+
+  private noteReminded(sessionId: string, action: string, jobId: string, stepId: string): void {
+    this.remindedSessions.add(sessionId);
+    this.opts.journalStore?.append({
+      action, jobId, stepId, outcome: 'reprompted',
+      lesson: `Ended a turn without ${this.submitToolFor(sessionId).primary}; the daemon had to remind it.`,
+      at: this.ctx.now(),
+    });
   }
 
   // Any tool call on the session proves it is still working, so a Stop that preceded it
@@ -750,6 +839,7 @@ export class WorkEngine {
   // owes them the same "needs you" push a Stop would have sent.
   onSessionExit(sessionId: string, code: number | null, exit: SessionExit): boolean {
     this.compactor.abandon(sessionId);
+    if (!exit.expected) this.remindedSessions.delete(sessionId);
     if (exit.expected === 'runtime-switch' || !exit.expected) this.owedStaleStops.delete(sessionId);
     if (exit.expected) return false;
     // Left `running`, the card says Claude is replying and Approve stays disabled forever; the
@@ -1292,6 +1382,7 @@ export class WorkEngine {
       this.roleBySession.delete(sid);
       this.actionBySession.delete(sid);
       this.owedStaleStops.delete(sid);
+      this.remindedSessions.delete(sid);
     }
   }
 
@@ -2448,7 +2539,7 @@ export class WorkEngine {
   // Resume a write-draft action's persistent session for its next turn (commit after
   // approval, or redraft after feedback). Rebuilds the envelope at the stable path so the
   // resumed session re-reads the current phase/draft/feedback, then sendOrResume's it.
-  private async dispatchActionResume(jobId: string, stepId: string, explicitRetry = false): Promise<void> {
+  private async dispatchActionResume(jobId: string, stepId: string, explicitRetry = false, reminder?: string): Promise<void> {
     const j = this.opts.queue.get(jobId);
     const s = j?.steps.find((x) => x.id === stepId);
     if (!j || !s || s.type !== 'action' || !s.sessionId) return;
@@ -2472,29 +2563,34 @@ export class WorkEngine {
       return;
     }
     const cwd = ws.path ?? this.orchestratorCwd();
+    const key = `${jobId}#${stepId}`;
+    if (reminder && (this.reminderStale(sessionId) || this.launchPending(key))) return;
     // A resume queued behind an in-flight turn leaves a trailing Stop for the superseded
     // round; record it so the Stop handler drops it rather than failing this live step.
     if (this.opts.sessionManager.isWorking(sessionId)) {
       this.owedStaleStops.set(sessionId, (this.owedStaleStops.get(sessionId) ?? 0) + 1);
     }
     this.submitLaunch({
-      key: `${jobId}#${stepId}`, jobId, stepId, sessionId, action: actionName, label: actionName,
+      key, jobId, stepId, sessionId, action: actionName, label: actionName,
       run: () => {
         const cur = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
         if (!cur || cur.type !== 'action' || cur.cancelled || cur.failure || cur.sessionId !== sessionId) return false;
+        if (reminder && this.reminderStale(sessionId)) return false;
         const refusal = this.runtimeRefusal(actionName, this.opts.sessionManager.runtimeOf?.(sessionId) ?? 'claude');
         if (refusal) { this.onApiStop(sessionId, refusal); return false; }
         this.roleBySession.set(sessionId, { role: 'step', jobId, stepId });
         this.bindAction(sessionId, actionName);
+        this.remindedSessions.delete(sessionId);
         try {
           this.opts.sessionManager.sendOrResume(
-            sessionId, cwd, { text: this.resumePrompt(sessionId, actionName), retryDelivery: explicitRetry },
+            sessionId, cwd, { text: reminder ?? this.resumePrompt(sessionId, actionName), retryDelivery: explicitRetry },
             { OUTPOST_ENVELOPE: envelopePath, JOB_ID: jobId, STEP_ID: stepId, STEP_TYPE: 'action' },
           );
         } catch (error) {
           this.onApiStop(sessionId, (error as Error).message);
           return false;
         }
+        if (reminder) this.noteReminded(sessionId, actionName, jobId, stepId);
         return true;
       },
     });
@@ -2505,7 +2601,7 @@ export class WorkEngine {
   // how to resume an ActionStep's session, not one keyed by a dispatch id under a controller.
   // Mirrors spawnDispatchSession's envelope so the resumed session reads the same shape it
   // would have gotten on a fresh dispatch.
-  private async dispatchResume(jobId: string, stepId: string, dispatchId: string): Promise<void> {
+  private async dispatchResume(jobId: string, stepId: string, dispatchId: string, reminder?: string): Promise<void> {
     const j = this.opts.queue.get(jobId);
     const s = j?.steps.find((x) => x.id === stepId);
     if (!j || s?.type !== 'orchestrated') return;
@@ -2536,25 +2632,30 @@ export class WorkEngine {
       job: { source: j.source, title: j.title, description: j.description, externalRef: j.externalRef },
       previousSteps: [], workspace, typePayload: { ...(writeGate ? { writeGate } : {}) },
     };
+    const key = `${jobId}#${stepId}#${dispatchId}`;
+    if (reminder && (this.reminderStale(sessionId) || this.launchPending(key))) return;
     const envelopePath = writeEnvelope(this.ctx.jobsDir, jobId, dispatchId, envelope);
     augmentEnvelopeWithLessons(envelopePath, this.opts.journalStore?.recent(d.action) ?? []);
     if (this.opts.sessionManager.isWorking(sessionId)) {
       this.owedStaleStops.set(sessionId, (this.owedStaleStops.get(sessionId) ?? 0) + 1);
     }
     this.submitLaunch({
-      key: `${jobId}#${stepId}#${dispatchId}`, jobId, stepId, sessionId, action: d.action, label: d.action,
+      key, jobId, stepId, sessionId, action: d.action, label: d.action,
       run: () => {
         const cur = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
         const target = cur?.type === 'orchestrated' ? cur.dispatches.find((x) => x.id === dispatchId) : undefined;
         if (!target || target.sessionId !== sessionId || target.status === 'done'
           || target.status === 'failed' || target.status === 'cancelled') return false;
+        if (reminder && this.reminderStale(sessionId)) return false;
         this.roleBySession.set(sessionId, { role: 'dispatch', jobId, stepId, dispatchId });
         this.bindAction(sessionId, d.action);
+        this.remindedSessions.delete(sessionId);
         this.opts.sessionManager.sendOrResume(
           sessionId, cwd,
-          { text: this.resumePrompt(sessionId, d.action) },
+          { text: reminder ?? this.resumePrompt(sessionId, d.action) },
           { OUTPOST_ENVELOPE: envelopePath, JOB_ID: jobId, STEP_ID: dispatchId, STEP_TYPE: 'action' },
         );
+        if (reminder) this.noteReminded(sessionId, d.action, jobId, dispatchId);
         return true;
       },
     });
@@ -2818,12 +2919,8 @@ export class WorkEngine {
     const s = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
     if (!s) return;
     const action = actionNameForStep(s);
-    // Excludes 'gated_denied' rather than matching 'blocked' specifically: the deferral is
-    // meant to catch ANY self-authored lesson (an action-specific outcome word like
-    // 'unfixable' or 'conflicted' counts, per submit_journal's contract), and only a
-    // mechanical 'gated_denied' hook entry represents no such self-explanation and must not
-    // suppress this step's real failure reason (review round 3, item 1).
-    if (journal.hasEntryForStep(action, jobId, stepId, { excludeOutcome: 'gated_denied' })) return;
+    // Any self-authored lesson defers to the session's own account; daemon-written entries explain nothing
+    if (journal.hasEntryForStep(action, jobId, stepId, { excludeOutcomes: ['gated_denied', 'reprompted'] })) return;
     journal.append({ action, jobId, stepId, outcome: 'blocked', lesson: reason });
   }
 
@@ -3216,7 +3313,7 @@ export class WorkEngine {
 
   private async resumeControllerRound(
     jobId: string, stepId: string, action: string | undefined, note: string | undefined,
-    selected?: string, explicitRetry = false,
+    selected?: string, explicitRetry = false, reminder?: string,
   ): Promise<void> {
     const j = this.opts.queue.get(jobId);
     const s = j?.steps.find((x) => x.id === stepId);
@@ -3247,6 +3344,10 @@ export class WorkEngine {
       this.onStepFailed(jobId, stepId, `workspace provision failed: ${reason}`, { journal: false });
       return;
     }
+    // A newer round took over while this one provisioned; parking now would evict its launch
+    const live = this.opts.queue.get(jobId)?.steps.find((x) => x.id === stepId);
+    if (live?.type !== 'orchestrated' || live.pendingRound?.id !== round.id) return;
+    if (reminder && this.reminderStale(sessionId)) return;
     this.stampBaseBranch(jobId, stepId);
     const cwd = ws.path ?? this.orchestratorCwd();
     this.submitLaunch({
@@ -3263,6 +3364,7 @@ export class WorkEngine {
           || cur.pendingRound?.id !== round.id) return false;
         if (isTerminalStep(cur)) return false;
         if (cur.pendingRound.delivery && !explicitRetry) return false;
+        if (reminder && this.reminderStale(sessionId)) return false;
         // The job can be abandoned/deleted between the resume and the fire, too.
         if (!this.jobAcceptsStepWork(jobId)) return false;
         const refusal = this.runtimeRefusal(boundAction, this.opts.sessionManager.runtimeOf?.(sessionId) ?? 'claude');
@@ -3284,9 +3386,10 @@ export class WorkEngine {
         this.mutateStep(jobId, stepId, (st) => st.type === 'orchestrated' ? {
           ...st, boundAction, pendingRound: { ...round, delivery: { id: deliveryId, state: 'admitted' } },
         } : st);
+        this.remindedSessions.delete(sessionId);
         try {
           this.opts.sessionManager.sendOrResume(sessionId, cwd, {
-            text: this.resumePrompt(sessionId, boundAction), deliveryId, retryDelivery: explicitRetry,
+            text: reminder ?? this.resumePrompt(sessionId, boundAction), deliveryId, retryDelivery: explicitRetry,
             onAccepted: (id) => this.mutateStep(jobId, stepId, (st) => {
               if (st.type !== 'orchestrated' || st.pendingRound?.delivery?.id !== id) return st;
               return { ...st, pendingRound: { ...st.pendingRound, delivery: { id, state: 'accepted' } } };
@@ -3296,6 +3399,7 @@ export class WorkEngine {
           this.onApiStop(sessionId, (error as Error).message);
           return false;
         }
+        if (reminder) this.noteReminded(sessionId, boundAction, jobId, stepId);
         return true;
       },
     });

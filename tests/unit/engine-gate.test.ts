@@ -1162,11 +1162,11 @@ describe('WriteDraft — hook backstop detail (draftStateFor / journalGatedDenia
         recent: () => [],
         hasEntryForStep: (
           action: string, jobId: string, stepId?: string,
-          opts: { outcome?: string; excludeOutcome?: string } = {},
+          opts: { outcome?: string; excludeOutcomes?: string[] } = {},
         ) => journalled.some((e) => e.action === action && e.jobId === jobId
           && (!e.stepId || !stepId || e.stepId === stepId)
           && (opts.outcome === undefined || e.outcome === opts.outcome)
-          && (opts.excludeOutcome === undefined || e.outcome !== opts.excludeOutcome)),
+          && !opts.excludeOutcomes?.includes(e.outcome)),
       },
     });
     const sessA = 'sess-dA';
@@ -1195,11 +1195,11 @@ describe('WriteDraft — hook backstop detail (draftStateFor / journalGatedDenia
         recent: () => [],
         hasEntryForStep: (
           action: string, jobId: string, stepId?: string,
-          opts: { outcome?: string; excludeOutcome?: string } = {},
+          opts: { outcome?: string; excludeOutcomes?: string[] } = {},
         ) => journalled.some((e) => e.action === action && e.jobId === jobId
           && (!e.stepId || !stepId || e.stepId === stepId)
           && (opts.outcome === undefined || e.outcome === opts.outcome)
-          && (opts.excludeOutcome === undefined || e.outcome !== opts.excludeOutcome)),
+          && !opts.excludeOutcomes?.includes(e.outcome)),
       },
     });
     const jobId = seedJob(queue, engine, [actionStep('g1', 'write.linear-issue')]);
@@ -1228,11 +1228,11 @@ describe('WriteDraft — hook backstop detail (draftStateFor / journalGatedDenia
         recent: () => journalled,
         hasEntryForStep: (
           action: string, jobId: string, stepId?: string,
-          opts: { outcome?: string; excludeOutcome?: string } = {},
+          opts: { outcome?: string; excludeOutcomes?: string[] } = {},
         ) => journalled.some((e) => e.action === action && e.jobId === jobId
           && (!e.stepId || !stepId || e.stepId === stepId)
           && (opts.outcome === undefined || e.outcome === opts.outcome)
-          && (opts.excludeOutcome === undefined || e.outcome !== opts.excludeOutcome)),
+          && !opts.excludeOutcomes?.includes(e.outcome)),
       },
     });
     const jobId = seedJob(queue, engine, [actionStep('g1', 'code.fix-ci')]);

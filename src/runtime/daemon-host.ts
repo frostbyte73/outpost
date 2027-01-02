@@ -170,7 +170,7 @@ export function createRuntimeHost(d: RuntimeHostDeps): RuntimeHost {
         // call on the session calls the check off (see WorkEngine.armUnresolvedCheck).
         if (engine.armUnresolvedCheck(
           sessionId,
-          'Session ended without submitting output via mcp__outpost__submit_step_output',
+          'Session ended without submitting output',
         )) {
           console.log(`[work] stop session=${sessionId.slice(0,8)} → unresolved-step check armed`);
         }

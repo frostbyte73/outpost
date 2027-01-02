@@ -17,9 +17,11 @@ function makeEngine(unresolvedGraceMs?: number, now: () => number = () => 1) {
   // Controls whether the shared session is reported mid-turn at resume time — the signal
   // the engine uses to detect a resume queued behind an in-flight (soon-to-be-stale) turn.
   const working = new Set<string>();
+  const dead = new Set<string>();
   const sessionManager = {
     spawnDetached() { /* not exercised by these transitions */ },
     sendTurn() { /* not exercised by these transitions */ },
+    isLive(sessionId: string) { return !dead.has(sessionId); },
     isWorking(sessionId: string) { return working.has(sessionId); },
     sendOrResume(sessionId: string, _cwd: string, turn: { text: string }) {
       resumed.push({ sessionId, content: turn.text });
@@ -37,7 +39,7 @@ function makeEngine(unresolvedGraceMs?: number, now: () => number = () => 1) {
     now,
     ...(unresolvedGraceMs === undefined ? {} : { unresolvedGraceMs }),
   });
-  return { engine, queue, resumed, working };
+  return { engine, queue, resumed, working, dead };
 }
 
 function addOrchestratedStep(engine: WorkEngine, jobId: string): OrchestratedStep {
@@ -156,12 +158,14 @@ describe('WorkEngine — stale turn-end Stop from a superseded round', () => {
 describe('WorkEngine.armUnresolvedCheck — a turn yielded to background subagents', () => {
   let engine: WorkEngine;
   let queue: JobQueue;
+  let dead: Set<string>;
+  let resumed: Array<{ sessionId: string; content: string }>;
   let jobId: string;
   let stepId: string;
 
   beforeEach(async () => {
     vi.useFakeTimers();
-    ({ engine, queue } = makeEngine(GRACE_MS));
+    ({ engine, queue, dead, resumed } = makeEngine(GRACE_MS));
     const job = engine.createJob({ source: 'manual', title: 't', description: 'd' });
     jobId = job.id;
     stepId = addOrchestratedStep(engine, jobId).id;
@@ -179,6 +183,10 @@ describe('WorkEngine.armUnresolvedCheck — a turn yielded to background subagen
 
   function step(): OrchestratedStep {
     return queue.get(jobId)!.steps.find((s) => s.id === stepId) as OrchestratedStep;
+  }
+
+  function reminders(): string[] {
+    return resumed.map((r) => r.content).filter((t) => t.startsWith('Your turn ended without'));
   }
 
   it('does not fail the step on the Stop edge', () => {
@@ -212,14 +220,40 @@ describe('WorkEngine.armUnresolvedCheck — a turn yielded to background subagen
     await vi.advanceTimersByTimeAsync(GRACE_MS * 0.8);
     engine.armUnresolvedCheck('sess-1', 'no submit');   // yielded again, still waiting
     await vi.advanceTimersByTimeAsync(GRACE_MS * 0.8);
-    expect(step().failure).toBeUndefined();
+    expect(reminders()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(GRACE_MS);
-    expect(step().failure?.reason).toBe('no submit');   // finally silent long enough
+    expect(reminders()).toHaveLength(1);                // finally silent long enough
   });
 
   it('a session that never comes back still fails, so the job cannot hang', async () => {
     engine.armUnresolvedCheck('sess-1', 'no submit');
     await vi.advanceTimersByTimeAsync(GRACE_MS);
+    expect(engine.consumeStaleTurnStop('sess-1')).toBe(false);   // the reminder's own Stop is live
+    engine.armUnresolvedCheck('sess-1', 'no submit');
+    await vi.advanceTimersByTimeAsync(GRACE_MS);
+    expect(step().failure?.reason).toMatch(/^no submit, again after a reminder/);
+  });
+
+  it('reminds once per round before failing, and never reminds a dead session', async () => {
+    engine.armUnresolvedCheck('sess-1', 'no submit');
+    await vi.advanceTimersByTimeAsync(GRACE_MS);
+    expect(step().failure).toBeUndefined();
+    expect(reminders()).toHaveLength(1);
+    expect(reminders()[0]).toContain('mcp__outpost__submit_step_progress');
+
+    engine.onStepProgress(jobId, stepId, { phase: 'spec', next: { kind: 'self-round' } });
+    await vi.advanceTimersByTimeAsync(0);               // the new round resets the allowance
+    engine.armUnresolvedCheck('sess-1', 'no submit');
+    await vi.advanceTimersByTimeAsync(GRACE_MS);
+    expect(step().failure).toBeUndefined();
+    expect(reminders()).toHaveLength(2);
+
+    dead.add('sess-1');
+    engine.onStepProgress(jobId, stepId, { phase: 'spec', next: { kind: 'self-round' } });
+    await vi.advanceTimersByTimeAsync(0);
+    engine.armUnresolvedCheck('sess-1', 'no submit');
+    await vi.advanceTimersByTimeAsync(GRACE_MS);
+    expect(reminders()).toHaveLength(2);
     expect(step().failure?.reason).toBe('no submit');
   });
 

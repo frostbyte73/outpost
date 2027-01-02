@@ -55,19 +55,19 @@ export class JournalStore {
   //
   // `opts.outcome` restricts the check to entries of exactly that outcome — used by a
   // denial's own repeat-suppression, which only cares whether IT already fired.
-  // `opts.excludeOutcome` restricts it to entries NOT of that outcome — used by the failure
-  // backstop, which must defer to any self-authored lesson but not to a mechanical
-  // 'gated_denied' hook entry, which represents no such self-explanation and must not
-  // suppress the step's real failure reason. At most one of the two is meaningful per call.
+  // `opts.excludeOutcomes` restricts it to entries NOT of those outcomes — used by the failure
+  // backstop, which must defer to any self-authored lesson but not to a mechanical daemon
+  // entry ('gated_denied', 'reprompted'), which represents no such self-explanation and must
+  // not suppress the step's real failure reason. At most one of the two is meaningful per call.
   hasEntryForStep(
     action: string, jobId: string, stepId?: string,
-    opts: { outcome?: string; excludeOutcome?: string } = {},
+    opts: { outcome?: string; excludeOutcomes?: string[] } = {},
   ): boolean {
     return this.recent(action, DEDUPE_SCAN).some((e) => {
       if (e.jobId !== jobId) return false;
       if (e.stepId && stepId && e.stepId !== stepId) return false;
       if (opts.outcome !== undefined && e.outcome !== opts.outcome) return false;
-      if (opts.excludeOutcome !== undefined && e.outcome === opts.excludeOutcome) return false;
+      if (opts.excludeOutcomes?.includes(e.outcome)) return false;
       return true;
     });
   }

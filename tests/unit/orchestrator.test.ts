@@ -1277,7 +1277,7 @@ describe('WorkEngine.rehydrateSessionBindings — running dispatches', () => {
     const queue = new JobQueue(dir, dbFor(dir));
     const engine = new WorkEngine({
       queue,
-      sessionManager: { spawnDetached() {}, sendTurn() {}, isWorking() { return false; }, sendOrResume() {}, close: async () => {} } as never,
+      sessionManager: { spawnDetached() {}, sendTurn() {}, isLive() { return true; }, isWorking() { return false; }, sendOrResume() {}, close: async () => {} } as never,
       worktreeManager: { provision: async () => ({ path: null }), get: () => undefined, archive: async () => {} } as never,
       linearWriter: { setState: async () => undefined } as never,
       actionsStore: {} as never,
@@ -1305,10 +1305,12 @@ describe('WorkEngine.rehydrateSessionBindings — running dispatches', () => {
 
     expect(engine.armUnresolvedCheck('child-sess', 'never submitted')).toBe(true);
     await new Promise((r) => setTimeout(r, 5));
+    engine.armUnresolvedCheck('child-sess', 'never submitted');   // the reminder's own Stop
+    await new Promise((r) => setTimeout(r, 5));
 
     const step = queue.get('job-1')!.steps[0] as OrchestratedStep;
     expect(step.dispatches.find((d) => d.id === 'disp-1')).toMatchObject({
-      status: 'failed', failure: 'never submitted',
+      status: 'failed', failure: expect.stringMatching(/^never submitted, again after a reminder/),
     });
     expect(step.failure).toBeUndefined();
     expect(step.state).not.toBe('failed');
