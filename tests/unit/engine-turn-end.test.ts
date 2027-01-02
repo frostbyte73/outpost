@@ -365,7 +365,7 @@ describe('WorkEngine.onControllerTurnEnded — an inbox item pushed mid-turn', (
 
   it('arms the quiet-period wake for a watcher event that arrived mid-turn', async () => {
     working.add('sess-1');
-    engine.pushStepInbox(jobId, stepId, { kind: 'external', source: 'pr-watcher', summary: 'CI failure', events: ['ci'] });
+    engine.pushStepInbox(jobId, stepId, { kind: 'external', source: 'pr-watcher', summary: '1 new comment', events: ['pr-comments'] });
     working.delete('sess-1');
     engine.onControllerTurnEnded('sess-1');
     expect(step().state).toBe('waiting');
@@ -376,7 +376,7 @@ describe('WorkEngine.onControllerTurnEnded — an inbox item pushed mid-turn', (
 
   it('redeliverParked recovers a held batch whose wake was never armed', async () => {
     working.add('sess-1');
-    engine.pushStepInbox(jobId, stepId, { kind: 'external', source: 'pr-watcher', summary: 'review approved', events: ['ci'] });
+    engine.pushStepInbox(jobId, stepId, { kind: 'external', source: 'pr-watcher', summary: '2 new comments', events: ['pr-comments'] });
     working.delete('sess-1');                     // no turn-end ever reports it
     await vi.advanceTimersByTimeAsync(EXTERNAL_QUIET_MS);
     expect(step().state).toBe('waiting');

@@ -834,6 +834,7 @@ async function main() {
     queue: jobQueue, engine, unpushedWork: (stepId) => engine.readUnpushedWork(stepId),
     requireApproval: (jobId, stepId) => engine.preapprovalsFor(jobId, stepId).requireApproval,
   });
+  prWatcher.startHotLoop();
   const prFilePatches = new PrFilePatches();
   const userPrsWatcher = new UserPrsWatcher({
     db: store.db,
@@ -1494,6 +1495,7 @@ async function main() {
     evalHalt.abort();
     killOneShots();
     scheduler.stop();
+    prWatcher.stopHotLoop();
     usagePoller.stop();
     killScripts();
     void (SESSION_HOST ? Promise.resolve(0) : manager.closeAll('shutdown')).then(async (n) => {

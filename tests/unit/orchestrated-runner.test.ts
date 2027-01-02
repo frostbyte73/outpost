@@ -481,16 +481,24 @@ describe('pushInbox / deliverInbox', () => {
   // pushes only when a signal MOVES, and a PR that has gone quiet moves nothing. Without this the
   // batch would sit in the inbox until the next unrelated event, or forever.
   it('arms the wake that ends a held quiet period', () => {
-    const { h } = host(step({ state: 'waiting', waitingOn: { reason: 'watching', events: ['ci'] } }));
-    pushInbox(h, 'j1', 's1', { kind: 'external', source: 'pr-watcher', summary: 'CI failure', events: ['ci'] });
+    const { h } = host(step({ state: 'waiting', waitingOn: { reason: 'watching', events: ['pr-comments'] } }));
+    pushInbox(h, 'j1', 's1', { kind: 'external', source: 'pr-watcher', summary: '1 new comment', events: ['pr-comments'] });
     expect(h.resumeController).not.toHaveBeenCalled();
     expect(h.scheduleDelivery).toHaveBeenCalledWith('j1', 's1', 1000 + EXTERNAL_QUIET_MS);
   });
 
   // The turn ending is itself a delivery re-check, so arming here would race it.
   it('does not arm one while the session is mid-turn', () => {
-    const { h } = host(step({ state: 'waiting', waitingOn: { reason: 'watching', events: ['ci'] } }), true);
-    pushInbox(h, 'j1', 's1', { kind: 'external', source: 'pr-watcher', summary: 'CI failure', events: ['ci'] });
+    const { h } = host(step({ state: 'waiting', waitingOn: { reason: 'watching', events: ['pr-comments'] } }), true);
+    pushInbox(h, 'j1', 's1', { kind: 'external', source: 'pr-watcher', summary: '1 new comment', events: ['pr-comments'] });
+    expect(h.scheduleDelivery).not.toHaveBeenCalled();
+  });
+
+  // CI settling is one event, not a burst, and the user is usually waiting on what follows it
+  it('delivers a lone CI event at once, with no hold to arm', () => {
+    const { h } = host(step({ state: 'waiting', waitingOn: { reason: 'watching', events: ['ci'] } }));
+    pushInbox(h, 'j1', 's1', { kind: 'external', source: 'pr-watcher', summary: 'CI success', events: ['ci'] });
+    expect(h.resumeController).toHaveBeenCalledTimes(1);
     expect(h.scheduleDelivery).not.toHaveBeenCalled();
   });
 

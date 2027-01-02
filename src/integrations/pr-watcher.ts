@@ -308,6 +308,10 @@ export function hashComments(cs: PrComment[]): string {
   return h.digest('hex');
 }
 
+function hasOpenPr(s: OrchestratedStep): boolean {
+  return !!s.pr?.prUrl && PR_URL_RE.test(s.pr.prUrl) && s.pr.prState === 'open';
+}
+
 export class PrWatcher {
   readonly id = 'pr-watcher';
   readonly name = 'GitHub — tracked PRs';
@@ -324,6 +328,12 @@ export class PrWatcher {
   private readonly discoveryFailures = new Map<string, { streak: number; skips: number }>();
   private static readonly ESCALATION_MS = [60_000, 5 * 60_000, 15 * 60_000];
   private static readonly MAX_DISCOVERY_SKIPS = 32;
+  // An open PR's CI, review and merge are what the user sits watching, and on the 5-minute sweep
+  // a green check could go unseen for most of that. Steps with an open PR get this loop on top;
+  // discovery and everything else stay on the sweep. Costs two GitHub calls per open PR per tick.
+  static readonly HOT_MS = 30_000;
+  private hotTimer?: NodeJS.Timeout;
+  private hotRunning = false;
 
   constructor(private readonly opts: PrWatcherOpts) {
     this.runGh = opts.runGh ?? defaultRunGh;
@@ -363,13 +373,40 @@ export class PrWatcher {
     this.escalationTimers.set(jobId, timers);
   }
 
+  startHotLoop(): void {
+    if (this.hotTimer) return;
+    this.hotTimer = setInterval(() => {
+      void this.syncHot().catch((e) => console.error(`[pr-watcher] hot sync: ${(e as Error).message}`));
+    }, PrWatcher.HOT_MS);
+    this.hotTimer.unref();
+  }
+
+  stopHotLoop(): void {
+    if (this.hotTimer) clearInterval(this.hotTimer);
+    this.hotTimer = undefined;
+  }
+
+  // Skips a tick rather than overlapping one still in flight: a slow `gh` would otherwise stack
+  // syncs of the same step, each reading the same stale `prev`.
+  async syncHot(): Promise<void> {
+    if (this.hotRunning) return;
+    this.hotRunning = true;
+    try {
+      for (const j of this.opts.queue.list()) {
+        if (j.steps.some((s) => s.type === 'orchestrated' && hasOpenPr(s))) await this.syncJob(j.id, true);
+      }
+    } finally {
+      this.hotRunning = false;
+    }
+  }
+
   async syncNow(): Promise<void> {
     for (const j of this.opts.queue.list()) {
       await this.syncJob(j.id);
     }
   }
 
-  async syncJob(jobId: string): Promise<void> {
+  async syncJob(jobId: string, openPrsOnly = false): Promise<void> {
     const j = this.opts.queue.get(jobId);
     if (!j || j.state === 'abandoned') return;
     // An unapproved plan has no controller to wake, and its readonly repoCwd may not be cloned yet
@@ -382,6 +419,7 @@ export class PrWatcher {
         this.discoveryFailures.delete(`${jobId}:${s.id}`);
         continue;
       }
+      if (openPrsOnly && !hasOpenPr(s)) continue;
       const ws = s.workspace;
       if (ws.kind === 'writable') {
         // Only a writable workspace can carry a branch, and only a branch can carry a PR.

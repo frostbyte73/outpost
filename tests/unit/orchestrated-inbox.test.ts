@@ -195,6 +195,17 @@ describe('shouldDeliver — the external quiet period', () => {
     expect(shouldDeliver(s, false, 1000 + EXTERNAL_QUIET_MS)).toBe(true);
   });
 
+  it.each<WatchedEvent>(['ci', 'review-state', 'pr-state', 'head-moved'])('does not hold a lone %s event', (e) => {
+    const s = waiting([ext(1000, [e])], { waitingOn: { reason: 'watching', events: [e] } });
+    expect(shouldDeliver(s, false, 1000)).toBe(true);
+  });
+
+  it('holds a CI event queued behind a comment burst', () => {
+    const s = waiting([ext(1000), ext(1100, ['ci'])]);
+    expect(shouldDeliver(s, false, 1100)).toBe(false);
+    expect(shouldDeliver(s, false, 1000 + EXTERNAL_QUIET_MS)).toBe(true);
+  });
+
   it('lets a user message through immediately, even mixed in with held events', () => {
     const said = item({ kind: 'user-message', body: 'stop' } as Partial<InboxItem> & { kind: 'user-message' });
     expect(shouldDeliver(waiting([ext(1000), said]), false, 1500)).toBe(true);

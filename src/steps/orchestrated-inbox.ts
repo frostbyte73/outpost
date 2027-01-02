@@ -56,11 +56,13 @@ export const EXTERNAL_QUIET_MS = 120_000;
 // being held back. Measured from the OLDEST held item so a PR that keeps churning still gets its
 // wake on schedule; deadline-from-newest would let sustained chatter defer it forever.
 //
-// Only a batch that is ENTIRELY watcher events is ever held. A user message, a settled dispatch, a
-// resolved gate, a policy rejection or a due soak timer is somebody actually waiting on the
-// controller, and none of them arrive in bursts, so batching them would buy nothing.
+// Only a batch that is ENTIRELY watcher events, and carries comments, is ever held. A user
+// message, a settled dispatch, a resolved gate, a policy rejection or a due soak timer is somebody
+// actually waiting on the controller. So is CI settling, a review decision, a merge or a push:
+// each lands as one event, and holding it only added two minutes to every "green → merge".
 export function externalHoldUntil(step: OrchestratedStep, now: number): number | undefined {
   if (!step.inbox.length || !step.inbox.every((i) => i.kind === 'external')) return undefined;
+  if (!step.inbox.some((i) => i.kind === 'external' && i.events.includes('pr-comments'))) return undefined;
   const resumeAt = step.waitingOn?.resumeAt;
   if (resumeAt !== undefined && now >= resumeAt) return undefined;
   const until = Math.min(...step.inbox.map((i) => i.at)) + EXTERNAL_QUIET_MS;
